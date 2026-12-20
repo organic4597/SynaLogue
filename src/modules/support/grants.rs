@@ -1,29 +1,20 @@
-use crate::platform::{App, Error, auth, bad, conflict, forbidden, missing};
+use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
-use axum::routing::{get, post};
-use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sqlx::Row;
-use sqlx::{Postgres, Transaction};
+use sqlx::{Postgres, Row, Transaction};
 use uuid::Uuid;
 
-pub fn routes() -> Router<App> {
-    Router::new()
-        .route("/support/operators", get(list_operators))
-        .route("/support/grants", get(list_grants).post(create_grant))
-        .route("/support/grants/{id}/revoke", post(revoke_grant))
-        .route("/support/grants/{id}/note", get(read_granted_note))
-}
+use crate::platform::{App, Error, auth, bad, conflict, forbidden, missing};
 
 #[derive(Deserialize)]
-struct ListQuery {
+pub(super) struct ListQuery {
     role: Option<String>,
 }
 
 #[derive(Deserialize)]
-struct CreateGrantInput {
+pub(super) struct CreateGrantInput {
     note_id: Uuid,
     operator_username: String,
     #[serde(default)]
@@ -60,7 +51,10 @@ async fn fetch_grant(
     .ok_or_else(missing)
 }
 
-async fn list_operators(State(a): State<App>, h: HeaderMap) -> Result<Json<Value>, Error> {
+pub(super) async fn list_operators(
+    State(a): State<App>,
+    h: HeaderMap,
+) -> Result<Json<Value>, Error> {
     let (mut tx, uid) = auth(&a, &h).await?;
     let operators = sqlx::query_scalar::<_, Value>(
         "SELECT coalesce(jsonb_agg(
@@ -77,7 +71,7 @@ async fn list_operators(State(a): State<App>, h: HeaderMap) -> Result<Json<Value
     Ok(Json(json!({ "operators": operators })))
 }
 
-async fn list_grants(
+pub(super) async fn list_grants(
     State(a): State<App>,
     h: HeaderMap,
     Query(q): Query<ListQuery>,
@@ -116,7 +110,7 @@ async fn list_grants(
     Ok(Json(json!({ "grants": grants })))
 }
 
-async fn create_grant(
+pub(super) async fn create_grant(
     State(a): State<App>,
     h: HeaderMap,
     Json(x): Json<CreateGrantInput>,
@@ -204,7 +198,7 @@ async fn create_grant(
     Ok(Json(grant))
 }
 
-async fn revoke_grant(
+pub(super) async fn revoke_grant(
     State(a): State<App>,
     h: HeaderMap,
     Path(id): Path<Uuid>,
@@ -239,65 +233,4 @@ async fn revoke_grant(
     let grant = fetch_grant(&mut tx, uid, id).await?;
     tx.commit().await?;
     Ok(Json(grant))
-}
-
-async fn read_granted_note(
-    State(a): State<App>,
-    h: HeaderMap,
-    Path(id): Path<Uuid>,
-) -> Result<Json<Value>, Error> {
-    let (mut tx, uid) = auth(&a, &h).await?;
-    let is_op: bool =
-        sqlx::query_scalar("SELECT operator FROM app.user_profiles WHERE user_id = $1")
-            .bind(uid)
-            .fetch_optional(&mut *tx)
-            .await?
-            .unwrap_or(false);
-    if !is_op {
-        return Err(forbidden());
-    }
-    let row = sqlx::query(
-        "SELECT note_id, operator_id, (revoked_at IS NOT NULL) AS revoked, (expires_at <= now()) AS expired
-         FROM app.support_grants WHERE id = $1",
-    )
-    .bind(id)
-    .fetch_optional(&mut *tx)
-    .await?
-    .ok_or_else(missing)?;
-    if row.try_get::<Uuid, _>("operator_id")? != uid
-        || row.try_get::<bool, _>("revoked")?
-        || row.try_get::<bool, _>("expired")?
-    {
-        return Err(forbidden());
-    }
-    let note_id: Uuid = row.try_get("note_id")?;
-    sqlx::query(&format!("SET LOCAL app.support_target = '{note_id}'"))
-        .execute(&mut *tx)
-        .await?;
-    let payload = sqlx::query_scalar::<_, Value>(
-        "SELECT jsonb_build_object(
-            'grant_id', g.id, 'expires_at', g.expires_at,
-            'requester_username', rp.username, 'requester_display_name', rp.display_name,
-            'note', jsonb_build_object('id', n.id, 'title', n.title, 'body', n.body, 'version', n.version)
-        )
-        FROM app.notes n
-        JOIN app.support_grants g ON g.id = $1 AND g.note_id = n.id
-        JOIN app.user_profiles rp ON rp.user_id = g.requester_id
-        WHERE n.id = $2 AND n.trashed_at IS NULL",
-    )
-    .bind(id)
-    .bind(note_id)
-    .fetch_optional(&mut *tx)
-    .await?;
-    sqlx::query("SET LOCAL app.support_target = ''")
-        .execute(&mut *tx)
-        .await?;
-    let payload = payload.ok_or_else(missing)?;
-    sqlx::query("INSERT INTO app.audit_logs (actor_id, action, target_id) VALUES ($1, 'support.grant.read', $2)")
-        .bind(uid)
-        .bind(id)
-        .execute(&mut *tx)
-        .await?;
-    tx.commit().await?;
-    Ok(Json(payload))
 }

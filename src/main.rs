@@ -2,12 +2,8 @@ use sqlx::postgres::PgPoolOptions;
 use tokio::sync::broadcast;
 
 mod modules;
-mod notifications;
 mod platform;
 mod routes;
-mod search;
-mod support;
-mod workspace;
 
 use platform::App;
 

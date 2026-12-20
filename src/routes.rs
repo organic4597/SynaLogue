@@ -2,10 +2,8 @@ use axum::{Router, middleware};
 use tower_http::services::ServeDir;
 
 use crate::{
-    modules::{delivery, documents, identity, social, team},
-    notifications,
+    modules::{delivery, documents, identity, search, social, support, team, workspace},
     platform::{App, guard, security_headers},
-    search, support, workspace,
 };
 
 pub(crate) fn router(a: App) -> Router {
@@ -14,7 +12,7 @@ pub(crate) fn router(a: App) -> Router {
         .merge(search::routes())
         .merge(team::files::routes())
         .merge(team::threads::routes())
-        .merge(notifications::routes())
+        .merge(delivery::notifications::routes())
         .merge(documents::catalog::routes())
         .merge(workspace::routes())
         .merge(identity::stepup::routes())
