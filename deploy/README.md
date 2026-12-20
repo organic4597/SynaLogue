@@ -144,9 +144,11 @@ are forward-only; do not restore a backup automatically during a code rollback.
 ## Backup and restore
 
 `synalogue-backup.timer` runs `scripts/backup.py --keep-days 1 --validate-dump`
-daily at 03:40 UTC (12:40 KST) with a random delay. It writes a custom-format
-`pg_dump`, verifies that `pg_restore --list` can read the staged dump, then
-writes the checksum and manifest. Only after those checks pass does it publish
+daily at 03:40 UTC (12:40 KST) with a random delay. `backup.env` supplies the
+`synalogue` database name; the `pg_dump` wrapper adds the container-local
+socket and `postgres` user. It writes a custom-format `pg_dump`, verifies that
+`pg_restore --list` can read the staged dump, then writes the checksum and
+manifest. Only after those checks pass does it publish
 the set and remove older recovery points, keeping one latest validated set as
 required by host policy (superseding the older seven-day project default).
 Attachments are stored as `bytea` in `app.team_files`, so the same dump

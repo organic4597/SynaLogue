@@ -22,5 +22,6 @@ done
 [ -n "$out" ] || exit 2
 : "${PGDATABASE:?}"
 umask 077
-exec /usr/bin/docker exec -i -u postgres -e PGDATABASE="$PGDATABASE" \
+exec /usr/bin/docker exec -i -u postgres \
+    -e PGDATABASE="$PGDATABASE" -e PGHOST=/var/run/postgresql -e PGUSER=postgres \
     synalogue-postgres pg_dump --format=custom --no-password > "$out"
