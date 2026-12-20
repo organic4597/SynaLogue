@@ -76,25 +76,13 @@ export function HomeView({ me }: { me: Me }) {
 
   return (
     <section className="home">
-      <div className="home-header">
-        <h2>내 작업 공간</h2>
-        <a
-          href="#문서"
-          style={{
-            display: "inline-flex",
-            alignItems: "center",
-            gap: 6,
-            fontSize: "0.875rem",
-            fontWeight: 600,
-            textDecoration: "none",
-          }}
-        >
-          <FilePlus2 size={15} aria-hidden="true" />
-          문서함 열기
-        </a>
-      </div>
-
-      {/* Priority 1: Recent Documents & Inbox */}
+      <header className="home-intro">
+        <div>
+          <time>{new Intl.DateTimeFormat('ko-KR', { month: 'long', day: 'numeric', weekday: 'long' }).format(new Date())}</time>
+          <h2>{me.display_name}님, 안녕하세요.</h2>
+        </div>
+        <div className="paper-flight" aria-hidden="true" />
+      </header>
       <div className="home-primary-grid">
         <section className="home-section" aria-label="이어서 작업">
           <div className="home-section-head">
@@ -102,9 +90,9 @@ export function HomeView({ me }: { me: Me }) {
               <FileText size={16} aria-hidden="true" className="muted" />
               이어서 작업
             </h3>
-            <a href="#문서" className="home-section-link">
+            {ownNotes.length > 0 && <a href="#문서" className="home-section-link">
               전체 보기 <ArrowRight size={13} aria-hidden="true" />
-            </a>
+            </a>}
           </div>
 
           {notesErr ? (
@@ -125,6 +113,7 @@ export function HomeView({ me }: { me: Me }) {
                     {n.title || "제목 없는 문서"}
                   </span>
                   <span className="version-badge">v{n.version}</span>
+                  <ArrowRight size={16} aria-hidden="true" />
                 </a>
               ))}
             </div>
@@ -205,9 +194,6 @@ export function HomeView({ me }: { me: Me }) {
             <Share2 size={16} aria-hidden="true" className="muted" />
             공유받은 문서
           </h3>
-          <a href="#문서" className="home-section-link">
-            문서로 이동 <ArrowRight size={13} aria-hidden="true" />
-          </a>
         </div>
 
         {notesErr ? (

@@ -33,6 +33,10 @@ test("서버 레일에서 서버를 바꾸면 옆 트레이의 채널도 바뀐�
   await page.setViewportSize({ width: 1366, height: 850 });
   await page.goto(base);
   await expect(page.getByRole('heading',{name:'홈',level:1})).toBeVisible();
+  for (const route of ['홈','대화','받은함']) {
+    await expect(page.locator(`aside a[href="#${route}"]:visible`)).toHaveCount(1);
+  }
+  await expect(page.locator('main a[href="#문서"]')).toHaveCount(1);
   await page.keyboard.press('Control+k');
   const quick = page.getByRole('searchbox',{name:'빠른 이동 검색'});
   await quick.fill('문서');
@@ -104,9 +108,12 @@ test("서버 레일에서 서버를 바꾸면 옆 트레이의 채널도 바뀐�
   await expect(tray).toBeInViewport();
   await expect(page.getByText("기획팀 안건", { exact: true })).toBeVisible();
   await page.locator('article').filter({hasText:'기획팀 안건'}).hover();
-  await page.getByRole('button', { name: '스레드', exact: true }).click();
+  await expect(page.locator('article').getByRole('button',{name:'작업 등록'})).toHaveCount(0);
+  await page.getByRole('button', { name: '스레드 및 메시지 작업', exact: true }).click();
   const panel = page.getByRole('complementary', { name: '스레드 및 메시지 작업' });
   await expect(panel.getByRole('button', { name: '스레드 새로고침' })).toBeVisible();
+  await expect(panel.getByRole('button',{name:'작업 등록',exact:true})).toBeVisible();
+  await expect(panel.getByRole('button',{name:'결정 기록',exact:true})).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(panel).toHaveCount(0);
   await railNav.getByRole('button', {name: '다크 모드로 전환'}).click();

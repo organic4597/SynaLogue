@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { FileText, MessageSquare, Moon, ShieldCheck, Sun } from "lucide-react";
+import { Moon, Sun } from "lucide-react";
 import { api } from "../lib/api";
 import logo from "../../../docs/assets/synalogue-logo.png";
 import { useColorMode } from "./ThemeContext";
@@ -40,53 +40,10 @@ export function LoginView({
         <Brand />
 
         <div className="login-aside-body">
-          <p className="login-aside-headline">
-            대화가 문서가 되고,
-            <br />
-            검토가 기록으로 남습니다.
-          </p>
-          <p className="login-aside-copy">
-            초대받은 팀이 채널 대화, 작업 관리, Markdown 문서 작성과 버전 검토를
-            하나의 차분한 공간에서 이어갑니다.
-          </p>
-
-          <ul className="login-pillars">
-            <li>
-              <span className="login-pillar-icon" aria-hidden="true">
-                <MessageSquare size={16} />
-              </span>
-              <div>
-                <div className="login-pillar-title">서버와 채널 중심 협업</div>
-                <div className="login-pillar-desc">
-                  대화에서 바로 작업과 결정을 만들고 스레드로 맥락을 유지합니다.
-                </div>
-              </div>
-            </li>
-            <li>
-              <span className="login-pillar-icon" aria-hidden="true">
-                <FileText size={16} />
-              </span>
-              <div>
-                <div className="login-pillar-title">버전 기반 Markdown 문서</div>
-                <div className="login-pillar-desc">
-                  연결이 끊겨도 초안을 보호하고 충돌 시 양쪽을 안전하게 비교합니다.
-                </div>
-              </div>
-            </li>
-            <li>
-              <span className="login-pillar-icon" aria-hidden="true">
-                <ShieldCheck size={16} />
-              </span>
-              <div>
-                <div className="login-pillar-title">서버 단위 권한 격리</div>
-                <div className="login-pillar-desc">
-                  개인 문서와 비공개 채널은 허가된 멤버 외에는 보이지 않습니다.
-                </div>
-              </div>
-            </li>
-          </ul>
+          <p className="login-aside-headline">대화에서 시작해<br />한 페이지에 담다.</p>
+          <p className="login-aside-copy">채널에서 나눈 이야기를 작업으로 옮기고,<br />팀과 함께 문서를 다듬으세요.</p>
         </div>
-
+        <div className="paper-flight" aria-hidden="true" />
         <small className="muted">SynaLogue · 초대제 팀 워크스페이스</small>
       </aside>
 
