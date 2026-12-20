@@ -11,6 +11,10 @@ Self-hosted collaborative workspace uniting messaging, tasks, structured Markdow
 
 워크스페이스는 각 사용자의 서버 분류함입니다. 회원·역할·소유권·용량은 서버 단위로 관리합니다. 설치형 앱과 외부 에이전트 연동은 웹 시범 버전 이후에 다룹니다.
 
+## 개발·운영 규칙
+
+- [브랜치·PR·커밋·릴리스 규칙](CONTRIBUTING.md)
+
 ## 구현된 기능 그룹
 
 - 초대, 이메일 가입·로그인, OAuth(Google·GitHub) 백엔드: 실제 공급자 인증 정보가 필요하며 실제 공급자 E2E는 미검증입니다.
