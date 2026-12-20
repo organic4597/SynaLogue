@@ -33,7 +33,7 @@ jobs:
           cache-dependency-path: web/package-lock.json
       - uses: dtolnay/rust-toolchain@1.100.1
         with:
-          components: clippy
+          components: rustfmt, clippy
       - name: Install web dependencies
         working-directory: web
         run: npm ci --no-audit --no-fund
@@ -42,6 +42,8 @@ jobs:
         run: npx playwright install --with-deps chromium
       - name: Shell syntax
         run: bash -n tests/*.sh && sh -n deploy/pg_dump deploy/pg_restore && bash -n scripts/package-release.sh
+      - name: Rust format
+        run: cargo fmt --check
       - name: Rust lint
         run: cargo clippy --locked
       - name: Rust tests
