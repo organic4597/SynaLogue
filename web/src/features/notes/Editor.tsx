@@ -23,6 +23,8 @@ import {
   Layers,
   Link2,
   Lock,
+  Maximize2,
+  Minimize2,
   Pencil,
   Plus,
   RefreshCw,
@@ -36,6 +38,7 @@ import {
   X,
 } from 'lucide-react';
 import { api, type Me } from '../../lib/api';
+import { useWorkspaceShell } from '../../app/InspectorContext';
 import Extras from './Extras';
 
 export interface Note {
@@ -1007,8 +1010,8 @@ function RichPreview({ content, notesByTitle, notesById, onNavigateWiki }: RichP
                           borderBottom: exists ? '1px solid currentColor' : '1px dashed var(--syna-warning)',
                           borderRadius: '3px',
                           background: exists
-                            ? 'rgba(59, 130, 246, 0.1)'
-                            : 'rgba(245, 158, 11, 0.12)',
+                            ? 'var(--syna-accent-soft)'
+                            : 'var(--syna-warning-bg)',
                           color: exists ? 'var(--syna-accent-ink)' : 'var(--syna-warning)',
                           cursor: 'pointer',
                           font: 'inherit',
@@ -1032,10 +1035,10 @@ function RichPreview({ content, notesByTitle, notesById, onNavigateWiki }: RichP
                 th: ({ children }) => (
                   <th
                     style={{
-                      border: '1px solid rgba(128,128,128,0.35)',
+                      border: '1px solid var(--syna-border-strong)',
                       padding: '0.4rem 0.6rem',
                       textAlign: 'left',
-                      background: 'rgba(128,128,128,0.08)',
+                      background: 'var(--syna-bg-subtle)',
                     }}
                   >
                     {children}
@@ -1044,7 +1047,7 @@ function RichPreview({ content, notesByTitle, notesById, onNavigateWiki }: RichP
                 td: ({ children }) => (
                   <td
                     style={{
-                      border: '1px solid rgba(128,128,128,0.35)',
+                      border: '1px solid var(--syna-border-strong)',
                       padding: '0.4rem 0.6rem',
                     }}
                   >
@@ -1057,7 +1060,7 @@ function RichPreview({ content, notesByTitle, notesById, onNavigateWiki }: RichP
                       overflowX: 'auto',
                       padding: '0.75rem',
                       borderRadius: '6px',
-                      background: 'rgba(128,128,128,0.1)',
+                      background: 'var(--syna-bg-subtle)',
                     }}
                   >
                     {children}
@@ -1075,6 +1078,7 @@ function RichPreview({ content, notesByTitle, notesById, onNavigateWiki }: RichP
 }
 
 export default function Editor({ me }: { me: Me }) {
+  const { sidebarCollapsed, toggleSidebar } = useWorkspaceShell();
   const [allNotes, setAllNotes] = useState<Note[]>([]);
   const [notes, setNotes] = useState<Note[]>([]);
   const [searchQ, setSearchQ] = useState('');
@@ -1451,6 +1455,18 @@ export default function Editor({ me }: { me: Me }) {
   useEffect(() => {
     void load('');
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Sync note selection when clicking recent docs in sidebar while on #문서
+  useEffect(() => {
+    const onHash = () => {
+      const parts = decodeURIComponent(location.hash.slice(1)).split('/');
+      if (parts[0] === '문서' && parts[1]) {
+        setSelectedId(parts[1]);
+      }
+    };
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, []);
 
   // Debounced sidebar search
   const handleSearchChange = (value: string) => {
@@ -1961,7 +1977,7 @@ export default function Editor({ me }: { me: Me }) {
             height: '100%',
             minHeight: '380px',
             fontSize: '0.95rem',
-            border: '1px solid rgba(128,128,128,0.28)',
+            border: '1px solid var(--syna-border)',
             borderRadius: '6px',
           },
           '.cm-scroller': {
@@ -2780,14 +2796,14 @@ export default function Editor({ me }: { me: Me }) {
                     className="scroll"
                     style={{
                       maxHeight: '220px',
-                      border: '1px solid rgba(128,128,128,0.25)',
+                      border: '1px solid var(--syna-border)',
                       borderRadius: '6px',
                       fontFamily: 'monospace',
                       fontSize: '0.82rem',
                     }}
                   >
                     {currentConflict.title !== selectedNote.title && (
-                      <div style={{ padding: '0.35rem 0.6rem', borderBottom: '1px solid rgba(128,128,128,0.2)' }}>
+                      <div style={{ padding: '0.35rem 0.6rem', borderBottom: '1px solid var(--syna-border)' }}>
                         제목 변경: <del>{selectedNote.title}</del> → <strong>{currentConflict.title}</strong>
                       </div>
                     )}
@@ -2799,9 +2815,9 @@ export default function Editor({ me }: { me: Me }) {
                           whiteSpace: 'pre-wrap',
                           background:
                             line.type === 'add'
-                              ? 'rgba(16, 185, 129, 0.14)'
+                              ? 'var(--syna-diff-add-bg)'
                               : line.type === 'del'
-                                ? 'rgba(239, 68, 68, 0.14)'
+                                ? 'var(--syna-diff-del-bg)'
                                 : 'transparent',
                         }}
                       >
@@ -2961,6 +2977,21 @@ export default function Editor({ me }: { me: Me }) {
 
                   <button
                     type="button"
+                    className={sidebarCollapsed ? 'selected' : ''}
+                    aria-pressed={sidebarCollapsed}
+                    onClick={toggleSidebar}
+                    title={sidebarCollapsed ? '사이드바 펼치기 (Ctrl+\\)' : '집중 편집 (Ctrl+\\)'}
+                    aria-label={sidebarCollapsed ? '집중 편집 해제' : '집중 편집'}
+                  >
+                    {sidebarCollapsed ? (
+                      <Minimize2 size={13} aria-hidden="true" />
+                    ) : (
+                      <Maximize2 size={13} aria-hidden="true" />
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
                     className={findOpen ? 'selected' : ''}
                     onClick={() => setFindOpen((v) => !v)}
                     title="문서 내 찾기/바꾸기 (Ctrl/Cmd+F)"
@@ -3024,7 +3055,7 @@ export default function Editor({ me }: { me: Me }) {
                   style={{
                     gap: '0.3rem',
                     paddingTop: '0.45rem',
-                    borderTop: '1px solid rgba(128,128,128,0.2)',
+                    borderTop: '1px solid var(--syna-border)',
                     fontSize: '0.78rem',
                   }}
                 >
@@ -3132,7 +3163,7 @@ export default function Editor({ me }: { me: Me }) {
                     gap: '0.4rem',
                     alignItems: 'center',
                     paddingTop: '0.45rem',
-                    borderTop: '1px solid rgba(128,128,128,0.2)',
+                    borderTop: '1px solid var(--syna-border)',
                   }}
                 >
                   <input
@@ -3536,7 +3567,7 @@ export default function Editor({ me }: { me: Me }) {
                           className="scroll"
                           style={{
                             maxHeight: '260px',
-                            border: '1px solid rgba(128,128,128,0.25)',
+                            border: '1px solid var(--syna-border)',
                             borderRadius: '6px',
                             fontFamily: 'monospace',
                             fontSize: '0.8rem',
@@ -3553,9 +3584,9 @@ export default function Editor({ me }: { me: Me }) {
                                 wordBreak: 'break-word',
                                 background:
                                   line.type === 'add'
-                                    ? 'rgba(16, 185, 129, 0.14)'
+                                    ? 'var(--syna-diff-add-bg)'
                                     : line.type === 'del'
-                                      ? 'rgba(239, 68, 68, 0.14)'
+                                      ? 'var(--syna-diff-del-bg)'
                                       : 'transparent',
                               }}
                             >

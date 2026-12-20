@@ -1,4 +1,12 @@
-import { useEffect, useState, type ReactNode } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import {
   FileText,
   FolderKanban,
@@ -7,18 +15,35 @@ import {
   Inbox,
   LifeBuoy,
   LogOut,
+  Menu,
   MessageSquare,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
+  Plus,
   Search,
   Shield,
   Sun,
+  X,
 } from "lucide-react";
-import type { Me } from "../lib/api";
+import { api, type Me } from "../lib/api";
 import { Brand } from "./LoginView";
 import { CommandPalette } from "./CommandPalette";
 import { useColorMode } from "./ThemeContext";
+import { useWorkspaceShell } from "./InspectorContext";
+
+const AccountDelete = lazy(() => import("../features/security/AccountDelete"));
+
+interface ServerItem {
+  id: string;
+  name: string;
+}
+
+interface RecentNote {
+  id: string;
+  title: string;
+  trashed?: boolean;
+}
 
 interface NavGroupDef {
   label: string;
@@ -44,6 +69,21 @@ const NAV_ICONS: Record<string, typeof Home> = {
   운영: Shield,
 };
 
+const MOBILE_TABS = ["홈", "문서", "서버", "대화", "받은함"];
+
+function serverInitials(name: string, allNames: string[]) {
+  const trimmed = name.trim();
+  if (!trimmed) return "S";
+  const prefix = trimmed.slice(0, 2);
+  const collides = allNames.some(
+    (other) => other.trim() !== trimmed && other.trim().slice(0, 2) === prefix,
+  );
+  if (collides && trimmed.length >= 2) {
+    return trimmed[0] + trimmed[trimmed.length - 1];
+  }
+  return prefix;
+}
+
 export function AppShellFrame({
   me,
   page,
@@ -61,126 +101,460 @@ export function AppShellFrame({
   onLogout: () => Promise<void>;
   children: ReactNode;
 }) {
-  const [collapsed, setCollapsed] = useState(false);
-  const [cmdOpen, setCmdOpen] = useState(false);
+  const {
+    sidebarCollapsed,
+    toggleSidebar,
+    inspector,
+    closeInspector,
+    setTraySlot,
+    registerMobileDrawerCloser,
+  } = useWorkspaceShell();
   const { mode, toggleMode } = useColorMode();
+
+  const [cmdOpen, setCmdOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+  const [servers, setServers] = useState<ServerItem[]>([]);
+  const [recentNotes, setRecentNotes] = useState<RecentNote[]>([]);
+  const [unreadCount, setUnreadCount] = useState(0);
+  const [activeServerId, setActiveServerId] = useState<string>(() =>
+    location.hash.startsWith("#서버/") ? location.hash.split("/")[1] || "" : "",
+  );
+  const profileRef = useRef<HTMLDivElement>(null);
+  const mobileMenuBtnRef = useRef<HTMLButtonElement>(null);
+  const desktopTrayRef = useRef<HTMLDivElement | null>(null);
+  const mobileTrayRef = useRef<HTMLDivElement | null>(null);
+  const wasDrawerOpenRef = useRef(false);
+  const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() =>
+    typeof window !== "undefined" ? window.matchMedia("(max-width: 740px)").matches : false,
+  );
+
+  const closeMobileDrawer = useCallback(() => {
+    setMobileDrawerOpen(false);
+  }, []);
+
+  useEffect(() => {
+    registerMobileDrawerCloser(closeMobileDrawer);
+  }, [registerMobileDrawerCloser, closeMobileDrawer]);
+
+  useEffect(() => {
+    const mq = window.matchMedia("(max-width: 740px)");
+    const sync = () => setIsMobileViewport(mq.matches);
+    sync();
+    mq.addEventListener("change", sync);
+    return () => mq.removeEventListener("change", sync);
+  }, []);
+
+  useEffect(() => {
+    if (isMobileViewport) {
+      setTraySlot(mobileDrawerOpen ? mobileTrayRef.current : null);
+    } else {
+      setTraySlot(desktopTrayRef.current);
+    }
+  }, [isMobileViewport, mobileDrawerOpen, setTraySlot]);
+
+  useEffect(() => {
+    if (wasDrawerOpenRef.current && !mobileDrawerOpen) {
+      window.requestAnimationFrame(() => {
+        mobileMenuBtnRef.current?.focus();
+      });
+    }
+    wasDrawerOpenRef.current = mobileDrawerOpen;
+  }, [mobileDrawerOpen]);
+
+  const loadShellData = useCallback(() => {
+    api<ServerItem[] | { servers: ServerItem[] }>("/servers")
+      .then((res) => setServers(Array.isArray(res) ? res : (res?.servers ?? [])))
+      .catch(() => {});
+    api<RecentNote[]>("/notes")
+      .then((res) =>
+        setRecentNotes((res ?? []).filter((n) => !n.trashed).slice(0, 6)),
+      )
+      .catch(() => {});
+    api<{ unread_count: number }>("/notifications/summary")
+      .then((res) => setUnreadCount(res?.unread_count ?? 0))
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    loadShellData();
+    const onSync = () => loadShellData();
+    const onHash = () => {
+      const parts = decodeURIComponent(location.hash.slice(1)).split("/");
+      setActiveServerId(parts[0] === "서버" && parts[1] ? parts[1] : "");
+      setMobileDrawerOpen(false);
+    };
+    const onServerSelected = (e: Event) => {
+      const ce = e as CustomEvent<string>;
+      if (typeof ce.detail === "string") setActiveServerId(ce.detail);
+    };
+    window.addEventListener("sync", onSync);
+    window.addEventListener("hashchange", onHash);
+    window.addEventListener("synalogue:server-selected", onServerSelected);
+    return () => {
+      window.removeEventListener("sync", onSync);
+      window.removeEventListener("hashchange", onHash);
+      window.removeEventListener("synalogue:server-selected", onServerSelected);
+    };
+  }, [loadShellData]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setCmdOpen((v) => !v);
+      } else if ((e.metaKey || e.ctrlKey) && e.key === "\\") {
+        e.preventDefault();
+        toggleSidebar();
+      } else if (e.key === "Escape") {
+        setProfileOpen(false);
+        setMobileDrawerOpen(false);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [toggleSidebar]);
 
-  const initial = (me.display_name || me.username || "U").slice(0, 1).toUpperCase();
+  useEffect(() => {
+    if (!profileOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (profileRef.current && !profileRef.current.contains(e.target as Node)) {
+        setProfileOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onDown);
+    return () => document.removeEventListener("mousedown", onDown);
+  }, [profileOpen]);
+
+  const initial = (me.display_name || me.username || "U")
+    .slice(0, 1)
+    .toUpperCase();
+  const usedMb = Math.ceil(me.used / 1e6);
+  const quotaMb = Math.max(1, Math.round(me.quota / 1e6));
+  const quotaPct = Math.min(
+    100,
+    Math.round((me.used / Math.max(1, me.quota)) * 100),
+  );
+
+  const renderProfileDetails = () => (
+    <div className="profile-popover" role="dialog" aria-label="계정 및 용량">
+      <div className="profile-popover-head">
+        <div className="user-meta">
+          <span className="user-name">{me.display_name}</span>
+          <span className="user-handle">@{me.username}</span>
+        </div>
+        <button
+          type="button"
+          className="ghost icon-btn"
+          onClick={() => setProfileOpen(false)}
+          aria-label="프로필 메뉴 닫기"
+        >
+          <X size={15} aria-hidden="true" />
+        </button>
+      </div>
+
+      <div className="quota-box">
+        <div className="quota-meta">
+          <span>개인 첨부 용량</span>
+          <span>
+            {usedMb} MB / {quotaMb} MB ({quotaPct}%)
+          </span>
+        </div>
+        <div
+          className="quota-track"
+          role="progressbar"
+          aria-label="개인 첨부 용량 사용률"
+          aria-valuenow={quotaPct}
+          aria-valuemin={0}
+          aria-valuemax={100}
+        >
+          <div className="quota-fill" style={{ width: `${quotaPct}%` }} />
+        </div>
+      </div>
+
+      <div className="row" style={{ justifyContent: "space-between" }}>
+        <span className="muted" style={{ fontSize: "0.84rem" }}>
+          화면 테마
+        </span>
+        <button type="button" onClick={toggleMode}>
+          {mode === "dark" ? (
+            <>
+              <Sun size={14} aria-hidden="true" /> 라이트 모드
+            </>
+          ) : (
+            <>
+              <Moon size={14} aria-hidden="true" /> 다크 모드
+            </>
+          )}
+        </button>
+      </div>
+
+      <div
+        style={{
+          paddingTop: 10,
+          borderTop: "1px solid var(--syna-border)",
+          display: "flex",
+          flexDirection: "column",
+          gap: 8,
+        }}
+      >
+        <Suspense fallback={<small className="muted">불러오는 중…</small>}>
+          <AccountDelete me={me} />
+        </Suspense>
+      </div>
+    </div>
+  );
+
+  const shellClass = [
+    "shell",
+    sidebarCollapsed ? "is-sidebar-collapsed" : "",
+    inspector ? "has-inspector" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
 
   return (
-    <div className={`app${collapsed ? " is-collapsed" : ""}`}>
-      <header className="app-sidebar">
-        <div className="sidebar-top">
-          <Brand compact={collapsed} />
+    <div className={shellClass}>
+      {/* Far-left Discord-style Server Switcher Rail (Desktop / Tablet) */}
+      <aside className="server-rail" aria-label="서버 전환 레일">
+        <a
+          href="#홈"
+          className={`rail-item${page === "홈" ? " is-active" : ""}`}
+          aria-label="시날로그 홈으로 이동"
+          title="홈"
+        >
+          <Home size={19} aria-hidden="true" />
+        </a>
+
+        <a
+          href="#받은함"
+          className={`rail-item${page === "받은함" ? " is-active" : ""}`}
+          aria-label="받은함으로 이동"
+          title="받은함"
+        >
+          <Inbox size={19} aria-hidden="true" />
+          {unreadCount > 0 && (
+            <span className="rail-badge" aria-hidden="true">
+              {unreadCount > 99 ? "99+" : unreadCount}
+            </span>
+          )}
+        </a>
+
+        <a
+          href="#대화"
+          className={`rail-item${page === "대화" ? " is-active" : ""}`}
+          aria-label="개인 및 그룹 대화로 이동"
+          title="대화"
+        >
+          <MessageSquare size={19} aria-hidden="true" />
+        </a>
+
+        <div className="rail-divider" aria-hidden="true" />
+
+        {servers.map((srv) => {
+          const isCurrent = page === "서버" && activeServerId === srv.id;
+          return (
+            <a
+              key={srv.id}
+              href={`#서버/${srv.id}`}
+              className={`rail-item rail-server${isCurrent ? " is-active" : ""}`}
+              aria-current={isCurrent ? "page" : undefined}
+              aria-label={`서버: ${srv.name}`}
+              title={srv.name}
+            >
+              {serverInitials(
+                srv.name,
+                servers.map((x) => x.name),
+              )}
+            </a>
+          );
+        })}
+
+        <a
+          href="#서버"
+          className={`rail-item${page === "서버" && !activeServerId ? " is-active" : ""}`}
+          aria-label="서버 만들기 또는 참여"
+          title="서버 관리"
+        >
+          <Plus size={19} aria-hidden="true" />
+        </a>
+
+        <div className="rail-bottom">
           <button
             type="button"
-            className="ghost icon-btn sidebar-collapse-btn"
-            onClick={() => setCollapsed((v) => !v)}
-            aria-label={collapsed ? "사이드바 펼치기" : "사이드바 접기"}
-            title={collapsed ? "사이드바 펼치기" : "사이드바 접기"}
+            className="rail-item"
+            onClick={toggleMode}
+            aria-label={mode === "dark" ? "라이트 모드로 전환" : "다크 모드로 전환"}
+            title={mode === "dark" ? "라이트 모드" : "다크 모드"}
           >
-            {collapsed ? (
-              <PanelLeftOpen size={17} aria-hidden="true" />
+            {mode === "dark" ? (
+              <Sun size={18} aria-hidden="true" />
             ) : (
-              <PanelLeftClose size={17} aria-hidden="true" />
+              <Moon size={18} aria-hidden="true" />
             )}
           </button>
         </div>
+      </aside>
 
-        <button
-          type="button"
-          className="sidebar-cmd"
-          onClick={() => setCmdOpen(true)}
-          aria-label="빠른 이동 열기 (Ctrl+K)"
-        >
-          <span className="sidebar-cmd-left">
-            <Search size={15} aria-hidden="true" />
-            <span className="sidebar-cmd-label">빠른 이동</span>
-          </span>
-          <kbd className="sidebar-cmd-kbd">⌘K</kbd>
-        </button>
+      {/* Collapsible Context Sidebar (Desktop / Tablet) */}
+      <aside className="context-sidebar" aria-label="탐색 사이드바">
+        <div className="sidebar-header">
+          <Brand />
+          <button
+            type="button"
+            className="ghost icon-btn"
+            onClick={toggleSidebar}
+            aria-label="사이드바 접기"
+            title="사이드바 접기 (Ctrl+\\)"
+          >
+            <PanelLeftClose size={16} aria-hidden="true" />
+          </button>
+        </div>
 
-        <nav className="app-nav" aria-label="작업 공간">
-          {NAV_GROUPS.map((group) => {
-            const visible = group.items.filter((k) => pageKeys.includes(k));
-            if (visible.length === 0) return null;
-            return (
-              <div key={group.label} className="nav-group">
-                <div className="nav-section-label">{group.label}</div>
-                {visible.map((k) => {
-                  const Icon = NAV_ICONS[k] ?? FileText;
-                  return (
-                    <a
-                      key={k}
-                      aria-current={k === page ? "page" : undefined}
-                      href={"#" + k}
-                      title={collapsed ? k : undefined}
+        <div className="sidebar-scroll">
+          {page === "서버" && (
+            <div
+              className="sidebar-context-slot"
+              ref={(el) => {
+                desktopTrayRef.current = el;
+                if (!isMobileViewport) setTraySlot(el);
+              }}
+            />
+          )}
+          <nav className="stack" aria-label="작업 공간" style={{ gap: 12 }}>
+            {NAV_GROUPS.map((group) => {
+              const visible = group.items.filter((k) => pageKeys.includes(k));
+              if (visible.length === 0) return null;
+              return (
+                <div key={group.label} className="nav-group">
+                  <div className="nav-group-label">{group.label}</div>
+                  {visible.map((k) => {
+                    const Icon = NAV_ICONS[k] ?? FileText;
+                    return (
+                      <a
+                        key={k}
+                        className="nav-link"
+                        aria-current={k === page ? "page" : undefined}
+                        href={"#" + k}
+                      >
+                        <span className="nav-link-main">
+                          <Icon size={16} strokeWidth={1.75} aria-hidden="true" />
+                          <span>{k}</span>
+                        </span>
+                        {k === "받은함" && unreadCount > 0 && (
+                          <span className="nav-count">{unreadCount}</span>
+                        )}
+                      </a>
+                    );
+                  })}
+                </div>
+              );
+            })}
+          </nav>
+
+          {recentNotes.length > 0 && (
+            <div className="nav-group">
+              <div className="nav-group-label">최근 문서</div>
+              {recentNotes.map((n) => (
+                <a
+                  key={n.id}
+                  className="nav-link"
+                  href={`#문서/${n.id}`}
+                  title={n.title || "제목 없는 문서"}
+                >
+                  <span className="nav-link-main">
+                    <FileText size={14} aria-hidden="true" className="muted" />
+                    <span
+                      style={{
+                        overflow: "hidden",
+                        textOverflow: "ellipsis",
+                        whiteSpace: "nowrap",
+                      }}
                     >
-                      <Icon size={17} strokeWidth={1.75} aria-hidden="true" />
-                      <span className="nav-link-label">{k}</span>
-                    </a>
-                  );
-                })}
-              </div>
-            );
-          })}
-        </nav>
-
-        <footer className="sidebar-footer">
-          <div className="user-card">
-            <div className="user-avatar" aria-hidden="true">
-              {initial}
+                      {n.title || "제목 없는 문서"}
+                    </span>
+                  </span>
+                </a>
+              ))}
             </div>
-            <div className="user-meta">
+          )}
+        </div>
+
+        <footer className="sidebar-footer" ref={profileRef}>
+          <button
+            type="button"
+            className="profile-trigger"
+            aria-expanded={profileOpen}
+            aria-label="프로필 및 용량 메뉴"
+            onClick={() => setProfileOpen((v) => !v)}
+          >
+            <span className="user-avatar" aria-hidden="true">
+              {initial}
+            </span>
+            <span className="user-meta">
               <span className="user-name">{me.display_name}</span>
               <span className="user-handle">@{me.username}</span>
-            </div>
-          </div>
+            </span>
+          </button>
 
-          <div className="sidebar-footer-actions">
-            <button
-              type="button"
-              className="ghost icon-btn"
-              onClick={toggleMode}
-              aria-label={mode === "dark" ? "라이트 모드로 전환" : "다크 모드로 전환"}
-              title={mode === "dark" ? "라이트 모드" : "다크 모드"}
-            >
-              {mode === "dark" ? (
-                <Sun size={16} aria-hidden="true" />
-              ) : (
-                <Moon size={16} aria-hidden="true" />
-              )}
-            </button>
-            <button
-              type="button"
-              className="logout-btn"
-              onClick={() => void onLogout()}
-              aria-label="로그아웃"
-            >
-              <LogOut size={15} aria-hidden="true" />
-              <span className="logout-label">로그아웃</span>
-            </button>
-          </div>
+          <button
+            type="button"
+            className="ghost"
+            style={{ fontSize: "0.82rem", padding: "6px 8px", minHeight: 34 }}
+            onClick={() => void onLogout()}
+            aria-label="로그아웃"
+            title="로그아웃"
+          >
+            <LogOut size={15} aria-hidden="true" />
+            <span>로그아웃</span>
+          </button>
+
+          {profileOpen && renderProfileDetails()}
         </footer>
-      </header>
+      </aside>
 
-      <main className="app-main">
-        <div className="main-topbar">
-          <div className="main-topbar-left">
+      {/* Main Generous Central Canvas */}
+      <main className="shell-main">
+        <div className="topbar">
+          <div className="topbar-left">
+            <button
+              ref={mobileMenuBtnRef}
+              type="button"
+              className="ghost icon-btn mobile-menu-btn"
+              aria-expanded={mobileDrawerOpen}
+              onClick={() => setMobileDrawerOpen(true)}
+              aria-label="메뉴 열기"
+            >
+              <Menu size={19} aria-hidden="true" />
+            </button>
+
+            {sidebarCollapsed && (
+              <button
+                type="button"
+                className="ghost icon-btn"
+                onClick={toggleSidebar}
+                aria-label="사이드바 펼치기"
+                title="사이드바 펼치기 (Ctrl+\\)"
+              >
+                <PanelLeftOpen size={17} aria-hidden="true" />
+              </button>
+            )}
+
             <h1>{page}</h1>
           </div>
-          <div className="main-topbar-right">
+
+          <div className="topbar-right">
+            <button
+              type="button"
+              className="cmd-trigger"
+              onClick={() => setCmdOpen(true)}
+              aria-label="빠른 이동 열기"
+            >
+              <Search size={14} aria-hidden="true" />
+              <span className="cmd-trigger-label">빠른 이동</span>
+              <kbd>⌘K</kbd>
+            </button>
+
             <span
               className="sync-pill"
               title={wsConnected ? "실시간 동기화 연결됨" : "재연결 대기 중"}
@@ -196,9 +570,9 @@ export function AppShellFrame({
           </div>
         </div>
 
-        <div className="main-content">
+        <div className="canvas">
           {error && (
-            <p role="alert" style={{ marginBottom: 16 }}>
+            <p role="alert" style={{ marginBottom: 14 }}>
               {error}
             </p>
           )}
@@ -206,10 +580,135 @@ export function AppShellFrame({
         </div>
       </main>
 
+      {/* On-demand Right Inspector / Thread Detail Panel */}
+      {inspector && (
+        <aside
+          className="inspector-panel"
+          aria-label={inspector.title || "상세 패널"}
+        >
+          <div className="inspector-head">
+            <h3>{inspector.title}</h3>
+            <button
+              type="button"
+              className="ghost icon-btn"
+              onClick={closeInspector}
+              aria-label="상세 패널 닫기"
+            >
+              <X size={17} aria-hidden="true" />
+            </button>
+          </div>
+          <div className="inspector-body">{inspector.content}</div>
+        </aside>
+      )}
+
+      {/* Mobile Slide-over Drawer (Servers + Secondary Nav + Account/Quota/Logout) */}
+      {mobileDrawerOpen && (
+        <div
+          className="mobile-drawer-backdrop"
+          role="presentation"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setMobileDrawerOpen(false);
+          }}
+        >
+          <div className="mobile-drawer" role="dialog" aria-modal="true" aria-label="전체 메뉴">
+            <div className="row" style={{ justifyContent: "space-between" }}>
+              <Brand />
+              <button
+                type="button"
+                className="ghost icon-btn"
+                onClick={() => setMobileDrawerOpen(false)}
+                aria-label="메뉴 닫기"
+              >
+                <X size={18} aria-hidden="true" />
+              </button>
+            </div>
+
+            {servers.length > 0 && (
+              <div className="stack" style={{ gap: 6 }}>
+                <div className="nav-group-label">참여 중인 서버</div>
+                <div className="mobile-drawer-servers">
+                  {servers.map((srv) => (
+                    <a
+                      key={srv.id}
+                      href={`#서버/${srv.id}`}
+                      className={`mobile-drawer-server${page === "서버" && activeServerId === srv.id ? " is-active" : ""}`}
+                    >
+                      <Hash size={14} aria-hidden="true" />
+                      {srv.name}
+                    </a>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {page === "서버" && (
+              <div
+                className="mobile-drawer-context-slot"
+                ref={(el) => {
+                  mobileTrayRef.current = el;
+                  if (isMobileViewport && mobileDrawerOpen) setTraySlot(el);
+                }}
+              />
+            )}
+
+            <div className="stack" style={{ gap: 4 }}>
+              <div className="nav-group-label">추가 메뉴</div>
+              {pageKeys
+                .filter((k) => !MOBILE_TABS.includes(k))
+                .map((k) => {
+                  const Icon = NAV_ICONS[k] ?? FileText;
+                  return (
+                    <a
+                      key={k}
+                      className="nav-link"
+                      aria-current={k === page ? "page" : undefined}
+                      href={"#" + k}
+                    >
+                      <span className="nav-link-main">
+                        <Icon size={17} aria-hidden="true" />
+                        <span>{k}</span>
+                      </span>
+                    </a>
+                  );
+                })}
+            </div>
+
+            <div className="stack" style={{ marginTop: "auto", gap: 10 }}>
+              {renderProfileDetails()}
+              <button
+                type="button"
+                onClick={() => void onLogout()}
+              >
+                <LogOut size={15} aria-hidden="true" />
+                로그아웃
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Mobile Persistent Bottom Tab Bar (5 Destinations, >= 44px Touch Targets) */}
+      <nav className="mobile-bottom-nav" aria-label="모바일 탐색">
+        {MOBILE_TABS.filter((k) => pageKeys.includes(k)).map((k) => {
+          const Icon = NAV_ICONS[k] ?? FileText;
+          return (
+            <a
+              key={k}
+              href={"#" + k}
+              aria-current={k === page ? "page" : undefined}
+            >
+              <Icon size={18} strokeWidth={1.75} aria-hidden="true" />
+              <span>{k}</span>
+            </a>
+          );
+        })}
+      </nav>
+
       <CommandPalette
         open={cmdOpen}
         onClose={() => setCmdOpen(false)}
         pages={pageKeys}
+        servers={servers}
       />
     </div>
   );

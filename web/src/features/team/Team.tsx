@@ -29,7 +29,9 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { createPortal } from 'react-dom';
 import { api, type Me } from '../../lib/api';
+import { useWorkspaceShell } from '../../app/InspectorContext';
 
 type Visibility = 'restricted' | 'server_all';
 type TaskStatus = 'todo' | 'doing' | 'done';
@@ -155,6 +157,9 @@ function renderMessageBody(body: string, myUsername: string, search: string) {
 }
 
 export default function Team({ me }: { me: Me }) {
+  const { traySlot, closeMobileDrawer } = useWorkspaceShell();
+  const pendingHashChannelRef = useRef<string | null>(null);
+  const [showServerForms, setShowServerForms] = useState(false);
   const [servers, setServers] = useState<Server[]>([]);
   const [selectedServerId, setSelectedServerId] = useState<string | null>(null);
   const [detail, setDetail] = useState<ServerDetail | null>(null);
@@ -308,9 +313,12 @@ export default function Team({ me }: { me: Me }) {
     try {
       const list = await api<Server[]>('/servers');
       setServers(list);
+      const hashParts = decodeURIComponent(location.hash.slice(1)).split('/');
+      const hashServerId = hashParts[0] === '서버' ? hashParts[1] : undefined;
       setSelectedServerId((prev) => {
+        if (hashServerId && list.some((s) => s.id === hashServerId)) return hashServerId;
         if (prev && list.some((s) => s.id === prev)) return prev;
-        return list.find(s=>s.id===location.hash.split("/")[1])?.id ?? list[0]?.id ?? null;
+        return list[0]?.id ?? null;
       });
     } catch (e) {
       if (!silent) setError(errMsg(e, '서버 목록을 불러오지 못했습니다.'));
@@ -326,9 +334,12 @@ export default function Team({ me }: { me: Me }) {
       const data = await api<ServerDetail>(`/servers/${sid}`);
       if (reqId !== detailReqRef.current) return;
       setDetail(data);
+      const requestedChan = pendingHashChannelRef.current ?? decodeURIComponent(location.hash.slice(1)).split('/')[2];
+      pendingHashChannelRef.current = null;
       setSelectedChannelId((prev) => {
+        if (requestedChan && data.channels.some((c) => c.id === requestedChan)) return requestedChan;
         if (prev && data.channels.some((c) => c.id === prev)) return prev;
-        return data.channels.find(c=>c.id===location.hash.split("/")[2])?.id ?? data.channels[0]?.id ?? null;
+        return data.channels[0]?.id ?? null;
       });
     } catch (e) {
       if (reqId !== detailReqRef.current) return;
@@ -360,6 +371,33 @@ export default function Team({ me }: { me: Me }) {
   useEffect(() => {
     void loadServers();
   }, [loadServers]);
+
+  useEffect(() => {
+    const onHash = () => {
+      const parts = decodeURIComponent(location.hash.slice(1)).split('/');
+      if (parts[0] !== '서버') return;
+      const sid = parts[1];
+      const cid = parts[2] || null;
+      if (sid) {
+        pendingHashChannelRef.current = cid;
+        setSelectedServerId((prev) => {
+          if (prev === sid && cid) {
+            setSelectedChannelId(cid);
+            setActiveTab('chat');
+          }
+          return sid;
+        });
+      }
+    };
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, []);
+
+  useEffect(() => {
+    window.dispatchEvent(
+      new CustomEvent('synalogue:server-selected', { detail: selectedServerId ?? '' })
+    );
+  }, [selectedServerId]);
 
   useEffect(() => {
     setDetail(null);
@@ -459,6 +497,8 @@ export default function Team({ me }: { me: Me }) {
       setServers((prev) => [...prev, created]);
       setSelectedServerId(created.id);
       setNewServerName('');
+      setShowServerForms(false);
+      window.dispatchEvent(new Event('sync'));
       setNotice(`서버 "${created.name}"을(를) 만들었습니다.`);
     } catch (err) {
       setError(errMsg(err, '서버를 만들지 못했습니다.'));
@@ -478,6 +518,8 @@ export default function Team({ me }: { me: Me }) {
       setServers((prev) => (prev.some((s) => s.id === joined.id) ? prev : [...prev, joined]));
       setSelectedServerId(joined.id);
       setJoinCode('');
+      setShowServerForms(false);
+      window.dispatchEvent(new Event('sync'));
       setNotice(`서버 "${joined.name}"에 참여했습니다.`);
       await loadDetail(joined.id);
     } catch (err) {
@@ -842,137 +884,150 @@ export default function Team({ me }: { me: Me }) {
     return Boolean(projectMap.get(ch.project_id)?.archived);
   }
 
-  return (
-    <div className="split">
-      <aside className="stack scroll" aria-label="서버 및 채널 탐색">
-        <div className="panel stack">
-          <div className="row">
-            <strong>팀 서버</strong>
-            <button
-              type="button"
-              onClick={() => void refreshActive(false)}
-              disabled={loadingServers || loadingDetail}
-              aria-label="새로고침"
-            >
-              <RefreshCw size={14} />
-            </button>
-          </div>
-          {loadingServers ? (
-            <p className="muted">서버를 불러오는 중...</p>
-          ) : servers.length === 0 ? (
-            <p className="muted">참여 중인 서버가 없습니다.</p>
-          ) : (
-            <nav className="stack" aria-label="서버 목록">
-              {servers.map((srv) => (
-                <button
-                  key={srv.id}
-                  type="button"
-                  className={srv.id === selectedServerId ? 'selected' : undefined}
-                  aria-current={srv.id === selectedServerId ? 'true' : undefined}
-                  onClick={() => setSelectedServerId(srv.id)}
-                >
-                  {srv.name}
-                  {srv.owner_id === me.id ? ' (소유자)' : ''}
-                </button>
-              ))}
-            </nav>
-          )}
-          <form className="row" onSubmit={(e) => void handleCreateServer(e)}>
-            <input
-              type="text"
-              value={newServerName}
-              onChange={(e) => setNewServerName(e.target.value)}
-              placeholder="새 서버 이름"
-              aria-label="새 서버 이름"
-              required
-            />
-            <button type="submit" className="primary" disabled={busyKey === 'create-server'}>
-              <Plus size={14} /> 생성
-            </button>
-          </form>
-          <form className="row" onSubmit={(e) => void handleJoinServer(e)}>
-            <input
-              type="text"
-              value={joinCode}
-              onChange={(e) => setJoinCode(e.target.value)}
-              placeholder="초대 코드 입력"
-              aria-label="초대 코드 입력"
-              required
-            />
-            <button type="submit" disabled={busyKey === 'join-server'}>
-              <UserPlus size={14} /> 참여
-            </button>
-          </form>
-        </div>
+  const serverFormsNode = (
+    <div className="stack" style={{ gap: 8 }}>
+      <form className="row" onSubmit={(e) => void handleCreateServer(e)}>
+        <input
+          type="text"
+          value={newServerName}
+          onChange={(e) => setNewServerName(e.target.value)}
+          placeholder="새 서버 이름"
+          aria-label="새 서버 이름"
+          required
+        />
+        <button type="submit" className="primary" disabled={busyKey === 'create-server'}>
+          <Plus size={14} aria-hidden="true" /> 생성
+        </button>
+      </form>
+      <form className="row" onSubmit={(e) => void handleJoinServer(e)}>
+        <input
+          type="text"
+          value={joinCode}
+          onChange={(e) => setJoinCode(e.target.value)}
+          placeholder="초대 코드 입력"
+          aria-label="초대 코드 입력"
+          required
+        />
+        <button type="submit" disabled={busyKey === 'join-server'}>
+          <UserPlus size={14} aria-hidden="true" /> 참여
+        </button>
+      </form>
+    </div>
+  );
 
-        {selectedServer && detail && (
-          <div className="panel stack">
-            <strong>공통 채널</strong>
-            <nav className="stack" aria-label="공통 채널 목록">
+  const trayContent = (
+    <div className="stack" style={{ gap: 10 }}>
+      <div className="tray-server-head">
+        <span className="tray-server-title" title={selectedServer?.name || '팀 서버'}>
+          {selectedServer?.name || '팀 서버'}
+        </span>
+        <div className="row" style={{ gap: 2, flexWrap: 'nowrap' }}>
+          <button
+            type="button"
+            className="ghost icon-btn"
+            onClick={() => void refreshActive(false)}
+            disabled={loadingServers || loadingDetail}
+            aria-label="새로고침"
+            title="새로고침"
+          >
+            <RefreshCw size={14} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className="ghost icon-btn"
+            onClick={() => setShowServerForms((v) => !v)}
+            aria-expanded={showServerForms}
+            aria-label="서버 만들기 또는 참여"
+            title="서버 만들기 또는 참여"
+          >
+            <Plus size={15} aria-hidden="true" />
+          </button>
+        </div>
+      </div>
+
+      {showServerForms && serverFormsNode}
+
+      {selectedServer && detail && (
+        <div className="stack" style={{ gap: 10 }}>
+          <div className="nav-group">
+            <div className="nav-group-label">공통 채널</div>
+            <nav className="stack" aria-label="공통 채널 목록" style={{ gap: 2 }}>
               {publicChannels.map((ch) => (
                 <button
                   key={ch.id}
                   type="button"
-                  className={
-                    ch.id === selectedChannelId && activeTab === 'chat' ? 'selected' : undefined
-                  }
+                  className={`tray-channel-btn${
+                    ch.id === selectedChannelId && activeTab === 'chat' ? ' selected' : ''
+                  }`}
                   aria-current={
                     ch.id === selectedChannelId && activeTab === 'chat' ? 'page' : undefined
                   }
                   onClick={() => {
                     setSelectedChannelId(ch.id);
                     setActiveTab('chat');
+                    closeMobileDrawer();
                   }}
                 >
-                  <Hash size={14} /> {ch.name}
+                  <Hash size={14} aria-hidden="true" />
+                  <span className="tray-channel-name">{ch.name}</span>
                 </button>
               ))}
-              {publicChannels.length === 0 && <small className="muted">공통 채널 없음</small>}
+              {publicChannels.length === 0 && (
+                <small className="muted" style={{ padding: '2px 8px' }}>
+                  공통 채널 없음
+                </small>
+              )}
             </nav>
+          </div>
 
-            <hr />
-            <strong>프로젝트 채널</strong>
-            {detail.projects.length === 0 ? (
-              <small className="muted">표시할 프로젝트가 없습니다.</small>
-            ) : (
-              detail.projects.map((proj) => {
+          {detail.projects.length > 0 && (
+            <div className="nav-group" style={{ gap: 6 }}>
+              <div className="nav-group-label">프로젝트 채널</div>
+              {detail.projects.map((proj) => {
                 const pChannels = channelsByProject.get(proj.id) ?? [];
                 return (
-                  <div key={proj.id} className="stack">
-                    <div className="row">
-                      {proj.visibility === 'restricted' ? <Lock size={13} /> : <Globe size={13} />}
-                      <strong>{proj.name}</strong>
+                  <div key={proj.id} className="tray-project-group">
+                    <div className="tray-project-label">
+                      {proj.visibility === 'restricted' ? (
+                        <Lock size={12} aria-hidden="true" />
+                      ) : (
+                        <Globe size={12} aria-hidden="true" />
+                      )}
+                      <span>{proj.name}</span>
                       {proj.archived && <small className="muted">(보관됨)</small>}
                     </div>
                     {pChannels.map((ch) => (
                       <button
                         key={ch.id}
                         type="button"
-                        className={
-                          ch.id === selectedChannelId && activeTab === 'chat'
-                            ? 'selected'
-                            : undefined
-                        }
+                        className={`tray-channel-btn${
+                          ch.id === selectedChannelId && activeTab === 'chat' ? ' selected' : ''
+                        }`}
                         aria-current={
                           ch.id === selectedChannelId && activeTab === 'chat' ? 'page' : undefined
                         }
                         onClick={() => {
                           setSelectedChannelId(ch.id);
                           setActiveTab('chat');
+                          closeMobileDrawer();
                         }}
                       >
-                        <Hash size={14} /> {ch.name}
+                        <Hash size={14} aria-hidden="true" />
+                        <span className="tray-channel-name">{ch.name}</span>
                       </button>
                     ))}
                   </div>
                 );
-              })
-            )}
+              })}
+            </div>
+          )}
 
-            {isOwner && (
-              <form className="stack" onSubmit={(e) => void handleCreateChannel(e)}>
-                <hr />
-                <strong>채널 추가</strong>
+          {isOwner && (
+            <details className="stack" style={{ gap: 6, paddingTop: 6, borderTop: '1px solid var(--syna-border)' }}>
+              <summary className="nav-group-label" style={{ cursor: 'pointer', listStyle: 'none' }}>
+                + 채널 추가
+              </summary>
+              <form className="stack" onSubmit={(e) => void handleCreateChannel(e)} style={{ gap: 6, marginTop: 6 }}>
                 <input
                   type="text"
                   value={newChannelName}
@@ -996,13 +1051,19 @@ export default function Team({ me }: { me: Me }) {
                     ))}
                 </select>
                 <button type="submit" className="primary" disabled={busyKey === 'create-channel'}>
-                  <Plus size={14} /> 채널 생성
+                  <Plus size={14} aria-hidden="true" /> 채널 생성
                 </button>
               </form>
-            )}
-          </div>
-        )}
-      </aside>
+            </details>
+          )}
+        </div>
+      )}
+    </div>
+  );
+
+  return (
+    <div className="team-layout">
+      {traySlot ? createPortal(trayContent, traySlot) : null}
 
       <section className="stack" aria-label="팀 작업 영역">
         {error && (
@@ -1020,11 +1081,12 @@ export default function Team({ me }: { me: Me }) {
         )}
 
         {!selectedServer ? (
-          <div className="panel stack">
+          <div className="panel stack" style={{ maxWidth: 520, gap: 14 }}>
             <h2>팀 협업 공간</h2>
             <p className="muted">
-              왼쪽에서 새 서버를 만들거나 초대 코드를 입력해 팀에 참여하세요.
+              새 서버를 만들거나 초대 코드를 입력해 팀에 참여하세요.
             </p>
+            {serverFormsNode}
           </div>
         ) : loadingDetail && !detail ? (
           <div className="panel">
@@ -1036,9 +1098,15 @@ export default function Team({ me }: { me: Me }) {
               <div className="row">
                 <h2>{selectedServer.name}</h2>
                 {selectedChannel && activeTab === 'chat' && (
-                  <span className="muted">
-                    <Hash size={14} /> {selectedChannel.name}
-                    {selectedProject ? ` · ${selectedProject.name}` : ' · 공통'}
+                  <span
+                    className="muted"
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                  >
+                    <Hash size={14} aria-hidden="true" />
+                    <span>
+                      {selectedChannel.name}
+                      {selectedProject ? ` · ${selectedProject.name}` : ' · 공통'}
+                    </span>
                   </span>
                 )}
                 {isSelectedArchived && activeTab === 'chat' && (

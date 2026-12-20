@@ -1,12 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import {
-  Compass,
-  FileText,
-  Moon,
-  Search,
-  Sun,
-  X,
-} from "lucide-react";
+import { Compass, FileText, Hash, Moon, Search, Sun, X } from "lucide-react";
 import { api } from "../lib/api";
 import { useColorMode } from "./ThemeContext";
 
@@ -17,14 +10,21 @@ interface NoteSummary {
   trashed?: boolean;
 }
 
+interface ServerSummary {
+  id: string;
+  name: string;
+}
+
 export function CommandPalette({
   open,
   onClose,
   pages,
+  servers,
 }: {
   open: boolean;
   onClose: () => void;
   pages: string[];
+  servers: ServerSummary[];
 }) {
   const [query, setQuery] = useState("");
   const [notes, setNotes] = useState<NoteSummary[]>([]);
@@ -36,7 +36,7 @@ export function CommandPalette({
     setQuery("");
     const timer = window.setTimeout(() => inputRef.current?.focus(), 10);
     api<NoteSummary[]>("/notes")
-      .then((list) => setNotes(list.filter((n) => !n.trashed)))
+      .then((list) => setNotes((list ?? []).filter((n) => !n.trashed)))
       .catch(() => setNotes([]));
     return () => window.clearTimeout(timer);
   }, [open]);
@@ -55,12 +55,22 @@ export function CommandPalette({
     () => (q ? pages.filter((p) => p.toLowerCase().includes(q)) : pages),
     [pages, q],
   );
-  const filteredNotes = useMemo(() => {
-    const base = q
-      ? notes.filter((n) => n.title.toLowerCase().includes(q))
-      : notes;
-    return base.slice(0, 8);
-  }, [notes, q]);
+  const filteredServers = useMemo(
+    () =>
+      (q ? servers.filter((s) => s.name.toLowerCase().includes(q)) : servers).slice(
+        0,
+        8,
+      ),
+    [servers, q],
+  );
+  const filteredNotes = useMemo(
+    () =>
+      (q ? notes.filter((n) => n.title.toLowerCase().includes(q)) : notes).slice(
+        0,
+        8,
+      ),
+    [notes, q],
+  );
 
   if (!open) return null;
 
@@ -85,7 +95,7 @@ export function CommandPalette({
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="화면, 문서 제목 검색…"
+            placeholder="화면, 서버, 문서 제목 검색…"
             aria-label="빠른 이동 검색"
           />
           <button
@@ -117,6 +127,29 @@ export function CommandPalette({
                     {p}
                   </span>
                   <small>#{p}</small>
+                </button>
+              ))}
+            </>
+          )}
+
+          {filteredServers.length > 0 && (
+            <>
+              <div className="cmd-group-title">팀 서버</div>
+              {filteredServers.map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  className="cmd-item"
+                  onClick={() => {
+                    location.hash = "#서버/" + s.id;
+                    onClose();
+                  }}
+                >
+                  <span className="cmd-item-left">
+                    <Hash size={15} aria-hidden="true" className="muted" />
+                    {s.name}
+                  </span>
+                  <small>서버</small>
                 </button>
               ))}
             </>
@@ -165,11 +198,16 @@ export function CommandPalette({
             <small>{mode === "dark" ? "Light" : "Dark"}</small>
           </button>
 
-          {filteredPages.length === 0 && filteredNotes.length === 0 && (
-            <p className="muted" style={{ padding: "12px 10px", fontSize: "0.875rem" }}>
-              일치하는 화면이나 문서가 없습니다.
-            </p>
-          )}
+          {filteredPages.length === 0 &&
+            filteredServers.length === 0 &&
+            filteredNotes.length === 0 && (
+              <p
+                className="muted"
+                style={{ padding: "12px 10px", fontSize: "0.875rem" }}
+              >
+                일치하는 화면, 서버, 문서가 없습니다.
+              </p>
+            )}
         </div>
       </div>
     </div>

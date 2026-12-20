@@ -251,7 +251,7 @@ export default function Teamfiles({ sid, cid, mid }: TeamfilesProps) {
           gap: '8px',
           padding: '6px 8px',
           borderRadius: '6px',
-          border: '1px solid rgba(128, 128, 128, 0.25)',
+          border: '1px solid var(--syna-border)',
         }}
       >
         <div className="row" style={{ alignItems: 'center', gap: '8px', minWidth: 0, flex: 1 }}>
@@ -426,7 +426,7 @@ export default function Teamfiles({ sid, cid, mid }: TeamfilesProps) {
           />
           <button
             type="button"
-            className="primary"
+            className=""
             onClick={() => fileInputRef.current?.click()}
             disabled={uploading || files.length >= maxPerMsg}
           >
