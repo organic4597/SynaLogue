@@ -1,3 +1,4 @@
+import { ContextTray } from '../../app/InspectorContext';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Ban, Clock, Eye, FileText, RefreshCw, Search, Shield } from 'lucide-react';
 import { api, type Me } from '../../lib/api';
@@ -121,7 +122,8 @@ export default function Support({ me }: { me: Me }) {
   }
 
   return (
-    <div className="split">
+    <div className="support-workspace">
+      <ContextTray>
       <aside className="stack scroll" aria-label="지원 권한 목록">
         <div className="row">
           <Shield size={18} aria-hidden="true" />
@@ -152,6 +154,7 @@ export default function Support({ me }: { me: Me }) {
           </button>
         ))}
       </aside>
+      </ContextTray>
 
       <section className="stack scroll" aria-label="지원 권한 상세 및 작업">
         {error && <div role="alert" className="panel danger">{error}</div>}

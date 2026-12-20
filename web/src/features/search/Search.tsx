@@ -1,3 +1,4 @@
+import { ContextTray } from '../../app/InspectorContext';
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   Bookmark,
@@ -306,7 +307,8 @@ export default function Search({ me }: { me: Me }) {
   };
 
   return (
-    <div className="split" aria-label="통합 검색 및 북마크">
+    <div aria-label="통합 검색 및 북마크">
+      <ContextTray>
       <aside className="stack scroll" aria-label="검색 필터">
         <div className="panel stack">
           <div className="stack">
@@ -429,6 +431,7 @@ export default function Search({ me }: { me: Me }) {
           </div>
         </div>
       </aside>
+      </ContextTray>
 
       <section className="stack scroll" aria-label="검색 결과 영역">
         <form className="panel row" role="search" onSubmit={handleSubmit}>

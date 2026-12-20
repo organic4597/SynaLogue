@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import {
   createContext,
   useCallback,
@@ -100,4 +101,9 @@ export function InspectorProvider({ children }: { children: ReactNode }) {
 
 export function useWorkspaceShell() {
   return useContext(Ctx);
+}
+
+export function ContextTray({ children }: { children: ReactNode }) {
+  const { traySlot } = useWorkspaceShell();
+  return traySlot ? createPortal(children, traySlot) : null;
 }

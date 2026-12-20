@@ -48,7 +48,7 @@ export function HomeView({ me }: { me: Me }) {
         if (alive) setNotesErr((e as Error).message);
       });
 
-    api<NotificationsPayload>("/notifications?limit=6")
+    api<NotificationsPayload>("/notifications?unread_only=true&limit=6")
       .then((res) => {
         if (alive) setInbox(res);
       })
@@ -57,7 +57,7 @@ export function HomeView({ me }: { me: Me }) {
       });
 
     const onSync = () => {
-      api<NotificationsPayload>("/notifications?limit=6")
+      api<NotificationsPayload>("/notifications?unread_only=true&limit=6")
         .then((res) => {
           if (alive) setInbox(res);
         })
@@ -77,12 +77,7 @@ export function HomeView({ me }: { me: Me }) {
   return (
     <section className="home">
       <div className="home-header">
-        <div>
-          <h2>{me.display_name}님의 작업 공간</h2>
-          <p className="muted">
-            최근 문서와 확인하지 않은 알림부터 바로 이어서 진행하세요.
-          </p>
-        </div>
+        <h2>내 작업 공간</h2>
         <a
           href="#문서"
           style={{
@@ -196,7 +191,7 @@ export function HomeView({ me }: { me: Me }) {
             <div className="home-empty">
               <span className="row" style={{ gap: 7 }}>
                 <Bell size={15} aria-hidden="true" />
-                확인할 미읽음 알림이 없습니다.
+                새 알림을 모두 확인했습니다.
               </span>
             </div>
           )}
@@ -244,7 +239,7 @@ export function HomeView({ me }: { me: Me }) {
       </section>
 
       {/* Priority 3: Workspace Folders & Tasks (cleanly collapsible) */}
-      <details className="home-secondary-details" open>
+      <details className="home-secondary-details">
         <summary>내 폴더 · 팀 할 일 · 개인 할 일</summary>
         <Suspense
           fallback={<div className="muted">워크스페이스를 불러오는 중…</div>}

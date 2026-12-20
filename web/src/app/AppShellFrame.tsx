@@ -118,12 +118,10 @@ export function AppShellFrame({
   const [recentNotes, setRecentNotes] = useState<RecentNote[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [activeServerId, setActiveServerId] = useState<string>(() =>
-    location.hash.startsWith("#서버/") ? location.hash.split("/")[1] || "" : "",
+    page === "서버" ? location.hash.split("/")[1] || "" : "",
   );
   const profileRef = useRef<HTMLDivElement>(null);
   const mobileMenuBtnRef = useRef<HTMLButtonElement>(null);
-  const desktopTrayRef = useRef<HTMLDivElement | null>(null);
-  const mobileTrayRef = useRef<HTMLDivElement | null>(null);
   const wasDrawerOpenRef = useRef(false);
   const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() =>
     typeof window !== "undefined" ? window.matchMedia("(max-width: 740px)").matches : false,
@@ -139,19 +137,14 @@ export function AppShellFrame({
 
   useEffect(() => {
     const mq = window.matchMedia("(max-width: 740px)");
-    const sync = () => setIsMobileViewport(mq.matches);
+    const sync = () => {
+      setIsMobileViewport(mq.matches);
+      if (!mq.matches) setMobileDrawerOpen(false);
+    };
     sync();
     mq.addEventListener("change", sync);
     return () => mq.removeEventListener("change", sync);
   }, []);
-
-  useEffect(() => {
-    if (isMobileViewport) {
-      setTraySlot(mobileDrawerOpen ? mobileTrayRef.current : null);
-    } else {
-      setTraySlot(desktopTrayRef.current);
-    }
-  }, [isMobileViewport, mobileDrawerOpen, setTraySlot]);
 
   useEffect(() => {
     if (wasDrawerOpenRef.current && !mobileDrawerOpen) {
@@ -182,7 +175,7 @@ export function AppShellFrame({
     const onHash = () => {
       const parts = decodeURIComponent(location.hash.slice(1)).split("/");
       setActiveServerId(parts[0] === "서버" && parts[1] ? parts[1] : "");
-      setMobileDrawerOpen(false);
+      if (!(parts[0] === "서버" && parts[1] && !parts[2])) setMobileDrawerOpen(false);
     };
     const onServerSelected = (e: Event) => {
       const ce = e as CustomEvent<string>;
@@ -315,6 +308,7 @@ export function AppShellFrame({
 
   return (
     <div className={shellClass}>
+      <a className="skip-content" href="#workspace-content" onClick={(event) => { event.preventDefault(); document.getElementById('workspace-content')?.focus(); }}>본문 바로가기</a>
       {/* Far-left Discord-style Server Switcher Rail (Desktop / Tablet) */}
       <aside className="server-rail" aria-label="서버 전환 레일">
         <a
@@ -405,6 +399,7 @@ export function AppShellFrame({
             className="ghost icon-btn"
             onClick={toggleSidebar}
             aria-label="사이드바 접기"
+            aria-expanded="true"
             title="사이드바 접기 (Ctrl+\\)"
           >
             <PanelLeftClose size={16} aria-hidden="true" />
@@ -412,13 +407,10 @@ export function AppShellFrame({
         </div>
 
         <div className="sidebar-scroll">
-          {page === "서버" && (
+          {page !== "홈" && (
             <div
               className="sidebar-context-slot"
-              ref={(el) => {
-                desktopTrayRef.current = el;
-                if (!isMobileViewport) setTraySlot(el);
-              }}
+              ref={isMobileViewport ? null : setTraySlot}
             />
           )}
           <nav className="stack" aria-label="작업 공간" style={{ gap: 12 }}>
@@ -514,7 +506,7 @@ export function AppShellFrame({
       </aside>
 
       {/* Main Generous Central Canvas */}
-      <main className="shell-main">
+      <main className="shell-main" id="workspace-content" tabIndex={-1} inert={mobileDrawerOpen || (!!inspector && isMobileViewport)}>
         <div className="topbar">
           <div className="topbar-left">
             <button
@@ -534,6 +526,7 @@ export function AppShellFrame({
                 className="ghost icon-btn"
                 onClick={toggleSidebar}
                 aria-label="사이드바 펼치기"
+                aria-expanded="false"
                 title="사이드바 펼치기 (Ctrl+\\)"
               >
                 <PanelLeftOpen size={17} aria-hidden="true" />
@@ -591,6 +584,7 @@ export function AppShellFrame({
             <button
               type="button"
               className="ghost icon-btn"
+              autoFocus
               onClick={closeInspector}
               aria-label="상세 패널 닫기"
             >
@@ -616,6 +610,7 @@ export function AppShellFrame({
               <button
                 type="button"
                 className="ghost icon-btn"
+                autoFocus
                 onClick={() => setMobileDrawerOpen(false)}
                 aria-label="메뉴 닫기"
               >
@@ -641,13 +636,10 @@ export function AppShellFrame({
               </div>
             )}
 
-            {page === "서버" && (
+            {page !== "홈" && (
               <div
                 className="mobile-drawer-context-slot"
-                ref={(el) => {
-                  mobileTrayRef.current = el;
-                  if (isMobileViewport && mobileDrawerOpen) setTraySlot(el);
-                }}
+                ref={isMobileViewport ? setTraySlot : null}
               />
             )}
 
@@ -688,7 +680,7 @@ export function AppShellFrame({
       )}
 
       {/* Mobile Persistent Bottom Tab Bar (5 Destinations, >= 44px Touch Targets) */}
-      <nav className="mobile-bottom-nav" aria-label="모바일 탐색">
+      <nav className="mobile-bottom-nav" aria-label="모바일 탐색" inert={mobileDrawerOpen || !!inspector}>
         {MOBILE_TABS.filter((k) => pageKeys.includes(k)).map((k) => {
           const Icon = NAV_ICONS[k] ?? FileText;
           return (

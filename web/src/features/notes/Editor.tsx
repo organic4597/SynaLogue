@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { basicSetup } from 'codemirror';
 import { EditorView, keymap, placeholder, type ViewUpdate } from '@codemirror/view';
@@ -1078,7 +1079,7 @@ function RichPreview({ content, notesByTitle, notesById, onNavigateWiki }: RichP
 }
 
 export default function Editor({ me }: { me: Me }) {
-  const { sidebarCollapsed, toggleSidebar } = useWorkspaceShell();
+  const { sidebarCollapsed, toggleSidebar, traySlot, closeMobileDrawer } = useWorkspaceShell();
   const [allNotes, setAllNotes] = useState<Note[]>([]);
   const [notes, setNotes] = useState<Note[]>([]);
   const [searchQ, setSearchQ] = useState('');
@@ -2391,7 +2392,7 @@ export default function Editor({ me }: { me: Me }) {
   }, [saveStatus, proposalSubmitting, selectedNote, isDirty, lastSavedAt]);
 
   return (
-    <div className="split" style={{ minHeight: 'calc(100vh - 64px)', gap: '1rem' }}>
+    <div className="document-workspace">
       {/* Hidden file inputs for Markdown import */}
       <input
         ref={importNewInputRef}
@@ -2416,11 +2417,10 @@ export default function Editor({ me }: { me: Me }) {
         }}
       />
 
-      {/* Left Sidebar */}
+      {traySlot && createPortal(
       <aside
-        className="stack panel scroll"
+        className="stack document-tray"
         aria-label="문서 탐색기"
-        style={{ padding: '0.75rem', gap: '0.65rem', maxHeight: 'calc(100vh - 64px)' }}
       >
         <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
           <strong style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
@@ -2444,13 +2444,13 @@ export default function Editor({ me }: { me: Me }) {
               type="button"
               className="primary"
               style={{ flex: 1, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '0.3rem' }}
-              onClick={() => void createNote('새 문서', '', newApprovalRequired)}
+              onClick={() => { closeMobileDrawer(); void createNote('새 문서', '', newApprovalRequired); }}
             >
               <Plus size={14} aria-hidden="true" />새 문서
             </button>
             <button
               type="button"
-              onClick={() => setTemplatesOpen((v) => !v)}
+              onClick={() => { closeMobileDrawer(); setTemplatesOpen((v) => !v); }}
               aria-expanded={templatesOpen}
               title="템플릿 선택"
             >
@@ -2458,7 +2458,7 @@ export default function Editor({ me }: { me: Me }) {
             </button>
             <button
               type="button"
-              onClick={() => importNewInputRef.current?.click()}
+              onClick={() => { importNewInputRef.current?.click(); closeMobileDrawer(); }}
               title="마크다운 파일 가져오기 (새 문서)"
               aria-label="마크다운 파일 새 문서로 가져오기"
             >
@@ -2543,7 +2543,7 @@ export default function Editor({ me }: { me: Me }) {
                   type="button"
 
                   className={`stack ${isSelected ? 'selected' : ''}`}
-                  onClick={() => setSelectedId(n.id)}
+                  onClick={() => { setSelectedId(n.id); closeMobileDrawer(); }}
                   style={{
                     textAlign: 'left',
                     padding: '0.5rem 0.6rem',
@@ -2585,7 +2585,7 @@ export default function Editor({ me }: { me: Me }) {
             })
           )}
         </div>
-      </aside>
+      </aside>, traySlot)}
 
       {/* Main Workspace */}
       <section className="stack" style={{ flex: 1, minWidth: 0, gap: '0.75rem' }}>

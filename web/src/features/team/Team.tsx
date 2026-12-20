@@ -157,7 +157,7 @@ function renderMessageBody(body: string, myUsername: string, search: string) {
 }
 
 export default function Team({ me }: { me: Me }) {
-  const { traySlot, closeMobileDrawer } = useWorkspaceShell();
+  const { traySlot, closeMobileDrawer, openInspector, closeInspector } = useWorkspaceShell();
   const pendingHashChannelRef = useRef<string | null>(null);
   const [showServerForms, setShowServerForms] = useState(false);
   const [servers, setServers] = useState<Server[]>([]);
@@ -166,6 +166,7 @@ export default function Team({ me }: { me: Me }) {
   const [selectedChannelId, setSelectedChannelId] = useState<string | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [activeTab, setActiveTab] = useState<ViewTab>('chat');
+  useEffect(() => closeInspector, [selectedServerId, selectedChannelId, activeTab, closeInspector]);
 
   const [loadingServers, setLoadingServers] = useState(true);
   const [loadingDetail, setLoadingDetail] = useState(false);
@@ -1164,13 +1165,14 @@ export default function Team({ me }: { me: Me }) {
             </header>
 
             {activeTab === 'chat' && (
-              <div className="stack">
+              <div className="channel-conversation">
                 {!selectedChannel ? (
                   <div className="panel">
                     <p className="muted">접근 가능한 채널을 선택하세요.</p>
                   </div>
                 ) : (
                   <>
+                    <div className="channel-tools">
                     <form
                       className="panel row"
                       onSubmit={(e) => {
@@ -1208,7 +1210,8 @@ export default function Team({ me }: { me: Me }) {
                     </form>
 
                     <Teamfiles key={selectedChannel.id} sid={selectedServer.id} cid={selectedChannel.id}/>
-<div className="panel scroll stack" aria-label="메시지 목록" aria-live="polite">
+                    </div>
+                    <div className="message-log stack" aria-label="메시지 목록" aria-live="polite">
                       {loadingMessages && messages.length === 0 ? (
                         <p className="muted">메시지를 불러오는 중...</p>
                       ) : messages.length === 0 ? (
@@ -1257,7 +1260,6 @@ export default function Team({ me }: { me: Me }) {
 
                               <div>{renderMessageBody(msg.body, me.username, appliedQuery)}</div>
 <Teamfiles sid={selectedServer.id} cid={selectedChannel.id} mid={msg.id}/>
-<Threads me={me} sid={selectedServer.id} cid={selectedChannel.id} message={msg} refresh={()=>void refreshActive()}/>
 
                               {linkedTasks.length > 0 && (
                                 <div className="row">
@@ -1275,8 +1277,15 @@ export default function Team({ me }: { me: Me }) {
                                 </div>
                               )}
 
-                              {!isSelectedArchived && (
-                                <div className="row">
+                              <div className="row message-actions">
+                                <button type="button" onClick={() => openInspector('스레드 및 메시지 작업',
+                                  <Threads key={msg.id} me={me} sid={selectedServer.id}
+                                    cid={selectedChannel.id} message={msg}
+                                    refresh={() => window.dispatchEvent(new Event('sync'))} />
+                                )}>
+                                  <Reply size={14} /> 스레드
+                                </button>
+                                {!isSelectedArchived && <>
                                   <button
                                     type="button"
                                     onClick={() => {
@@ -1292,8 +1301,8 @@ export default function Team({ me }: { me: Me }) {
                                   <button type="button" onClick={() => openTaskDraft(msg, true)}>
                                     <Flag size={12} /> 결정 기록
                                   </button>
-                                </div>
-                              )}
+                                </>}
+                              </div>
                             </article>
                           );
                         })
@@ -1367,7 +1376,7 @@ export default function Team({ me }: { me: Me }) {
                       </form>
                     )}
 
-                    <form className="panel stack" onSubmit={(e) => void handleSendMessage(e)}>
+                    <form className="message-composer stack" onSubmit={(e) => void handleSendMessage(e)}>
                       {isSelectedArchived && (
                         <p className="muted">
                           보관된 프로젝트의 채널은 읽기 전용입니다. 메시지를 보낼 수 없습니다.

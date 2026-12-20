@@ -1,3 +1,4 @@
+import { ContextTray, useWorkspaceShell } from '../../app/InspectorContext';
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   AlertTriangle,
@@ -646,8 +647,10 @@ export default function Social({ me }: { me: Me }) {
     setter(list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
   };
 
+  const { closeMobileDrawer } = useWorkspaceShell();
   return (
-    <div className="split" aria-label="소셜 및 대화">
+    <div className="social-workspace" aria-label="소셜 및 대화">
+      <ContextTray>
       <aside className="stack" aria-label="소셜 탐색">
         <div className="row" role="tablist" aria-label="소셜 메뉴">
           <button
@@ -686,6 +689,7 @@ export default function Social({ me }: { me: Me }) {
               type="button"
               className="primary"
               onClick={() => {
+                closeMobileDrawer();
                 setShowNewGroup((v) => !v);
                 setError(null);
               }}
@@ -708,6 +712,7 @@ export default function Social({ me }: { me: Me }) {
                     style={{ textAlign: 'left', width: '100%' }}
                     onClick={() => {
                       setShowNewGroup(false);
+                      closeMobileDrawer();
                       setSelectedConvId(conv.id);
                     }}
                   >
@@ -769,6 +774,7 @@ export default function Social({ me }: { me: Me }) {
           </div>
         )}
       </aside>
+      </ContextTray>
 
       <section className="stack" aria-label="상세 영역">
         {error && (
