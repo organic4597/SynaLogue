@@ -59,6 +59,10 @@ test("가입 후 한글 문서 작성과 화면 전환", async ({ page }) => {
   await page.getByRole("button",{name:"마크다운 파일 새 문서로 가져오기"}).click();
   await (await chooser).setFiles({name:"원문.md",mimeType:"text/markdown",buffer});
   await expect(page.locator(".cm-content").first()).toContainText("원문");
+  const trash = page.getByRole('button',{name:'휴지통으로 이동',exact:true});
+  await expect(trash).toHaveCount(0);
+  await page.locator('.document-options summary').click();
+  await expect(trash).toBeVisible();
   const download=page.waitForEvent("download");
   await page.getByRole("button",{name:"내보내기",exact:true}).click();
   expect(await readFile(await (await download).path())).toEqual(buffer);

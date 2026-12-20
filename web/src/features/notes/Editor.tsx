@@ -2833,7 +2833,7 @@ export default function Editor({ me }: { me: Me }) {
             )}
 
             {/* Document Header: Editable Title + Primary Actions */}
-            <div className="panel stack" style={{ padding: '0.75rem', gap: '0.6rem' }}>
+            <div className="panel stack document-heading" style={{ gap: '0.6rem' }}>
               <div className="row" style={{ alignItems: 'center', gap: '0.5rem' }}>
                 <input
                   type="text"
@@ -2851,9 +2851,6 @@ export default function Editor({ me }: { me: Me }) {
                   style={{
                     flex: 1,
                     minWidth: '180px',
-                    fontSize: '1.25rem',
-                    fontWeight: 700,
-                    padding: '0.35rem 0.5rem',
                   }}
                 />
 
@@ -2896,17 +2893,7 @@ export default function Editor({ me }: { me: Me }) {
                     </button>
                   )}
 
-                {selectedNote.owner && !selectedNote.trashed && (
-                  <button
-                    type="button"
-                    className="danger"
-                    onClick={() => void handleToggleTrash(selectedNote, true)}
-                    title="휴지통으로 이동"
-                    aria-label="휴지통으로 이동"
-                  >
-                    <Trash2 size={14} aria-hidden="true" />
-                  </button>
-                )}
+
               </div>
 
               {/* Status & View Mode Bar */}
@@ -3000,49 +2987,65 @@ export default function Editor({ me }: { me: Me }) {
                     <Search size={13} aria-hidden="true" />
                   </button>
 
-                  <button
-                    type="button"
-                    className={linksPanelOpen ? 'selected' : ''}
-                    onClick={() => setLinksPanelOpen((v) => !v)}
-                    style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', fontSize: '0.78rem' }}
-                  >
-                    <Link2 size={13} aria-hidden="true" />
-                    링크 ({outgoingLinks.length}/{backlinks.length})
-                  </button>
+                  <details className="document-options">
+                    <summary>더보기</summary>
+                    <div className="row">
+                      <button
+                        type="button"
+                        className={linksPanelOpen ? 'selected' : ''}
+                        onClick={() => setLinksPanelOpen((v) => !v)}
+                        style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', fontSize: '0.78rem' }}
+                      >
+                        <Link2 size={13} aria-hidden="true" />
+                        링크 ({outgoingLinks.length}/{backlinks.length})
+                      </button>
 
-                  {selectedNote.owner && (
-                    <button
-                      type="button"
-                      className={versionsOpen ? 'selected' : ''}
-                      onClick={handleToggleVersions}
-                      style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', fontSize: '0.78rem' }}
-                    >
-                      <History size={13} aria-hidden="true" />
-                      버전
-                    </button>
-                  )}
+                      {selectedNote.owner && (
+                        <button
+                          type="button"
+                          className={versionsOpen ? 'selected' : ''}
+                          onClick={handleToggleVersions}
+                          style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', fontSize: '0.78rem' }}
+                        >
+                          <History size={13} aria-hidden="true" />
+                          버전
+                        </button>
+                      )}
 
-                  {canModifyCurrent && (
-                    <button
-                      type="button"
-                      onClick={() => importReplaceInputRef.current?.click()}
-                      title="현재 문서로 마크다운 파일 불러오기"
-                      style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', fontSize: '0.78rem' }}
-                    >
-                      <Upload size={13} aria-hidden="true" />
-                      불러오기
-                    </button>
-                  )}
+                      {canModifyCurrent && (
+                        <button
+                          type="button"
+                          onClick={() => importReplaceInputRef.current?.click()}
+                          title="현재 문서로 마크다운 파일 불러오기"
+                          style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', fontSize: '0.78rem' }}
+                        >
+                          <Upload size={13} aria-hidden="true" />
+                          불러오기
+                        </button>
+                      )}
 
-                  <button
-                    type="button"
-                    onClick={handleExportFile}
-                    title="마크다운 파일로 내보내기 (미수정 시 원본 바이트 유지)"
-                    style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', fontSize: '0.78rem' }}
-                  >
-                    <Download size={13} aria-hidden="true" />
-                    내보내기
-                  </button>
+                      <button
+                        type="button"
+                        onClick={handleExportFile}
+                        title="마크다운 파일로 내보내기 (미수정 시 원본 바이트 유지)"
+                        style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', fontSize: '0.78rem' }}
+                      >
+                        <Download size={13} aria-hidden="true" />
+                        내보내기
+                      </button>
+                      {selectedNote.owner && !selectedNote.trashed && (
+                        <button
+                          type="button"
+                          className="danger"
+                          onClick={() => void handleToggleTrash(selectedNote, true)}
+                          title="휴지통으로 이동"
+                          aria-label="휴지통으로 이동"
+                        >
+                          <Trash2 size={14} aria-hidden="true" /> 휴지통으로 이동
+                        </button>
+                      )}
+                    </div>
+                  </details>
                 </div>
               </div>
 
