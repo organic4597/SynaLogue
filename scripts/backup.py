@@ -364,8 +364,30 @@ def pg_custom_dump(
     runner(command, check=True, env=environment)
 
 
+def pg_restore_list(path: Path, *, runner: Optional[Callable] = None) -> None:
+    """Check that PostgreSQL can read the dump's table of contents."""
+    if runner is None:
+        runner = subprocess.run
+    try:
+        runner(
+            ["pg_restore", "--list", os.fspath(path)],
+            check=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+        )
+    except subprocess.CalledProcessError as error:
+        detail = (error.stderr or b"").decode("utf-8", "replace").strip()
+        raise BackupError(
+            "pg_restore --list failed: {}".format(detail or error)
+        ) from error
+
+
 def create_backup_set(
-    root: Path, now: datetime, dump_fn: Callable[[Path], None]
+    root: Path,
+    now: datetime,
+    dump_fn: Callable[[Path], None],
+    *,
+    validate_dump: Optional[Callable[[Path], None]] = None,
 ) -> BackupSet:
     """Write a complete set in staging, then publish it with one rename."""
     now = now.astimezone(timezone.utc)
@@ -385,6 +407,8 @@ def create_backup_set(
             raise ValueError("pg_dump did not create a regular file")
         if initial.st_size <= 0:
             raise ValueError("pg_dump created an empty file")
+        if validate_dump is not None:
+            validate_dump(dump_path)
         os.chmod(str(dump_path), 0o600, follow_symlinks=False)
         dump_info = _private_file(dump_path)
         _fsync_file(dump_path)
@@ -451,6 +475,7 @@ def run_backup(
     database_url: Optional[str] = None,
     dry_run: bool = False,
     dump_fn: Optional[Callable[[Path], None]] = None,
+    validate_dump: Optional[Callable[[Path], None]] = None,
     keep_days: int = KEEP_DAYS,
     out=None,
 ) -> Optional[Path]:
@@ -501,7 +526,9 @@ def run_backup(
             def dump_fn(destination: Path) -> None:
                 pg_custom_dump(destination, database_url_for_dump)
 
-        selected = create_backup_set(root, current, dump_fn)
+        selected = create_backup_set(
+            root, current, dump_fn, validate_dump=validate_dump
+        )
         print("created {}".format(selected.name), file=out)
 
     rotate_backups(root, keep_days=keep_days, dry_run=False, out=out)
@@ -539,6 +566,11 @@ def build_argument_parser() -> argparse.ArgumentParser:
         metavar="N",
         help="successful daily sets to retain (default: %(default)s)",
     )
+    parser.add_argument(
+        "--validate-dump",
+        action="store_true",
+        help="run pg_restore --list on the staged dump before publishing it",
+    )
     return parser
 
 
@@ -561,6 +593,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         run_backup(
             backup_directory,
             dry_run=arguments.dry_run,
+            validate_dump=pg_restore_list if arguments.validate_dump else None,
             keep_days=arguments.keep_days,
         )
     except (BackupError, OSError) as error:

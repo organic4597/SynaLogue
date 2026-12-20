@@ -41,7 +41,7 @@ jobs:
         working-directory: web
         run: npx playwright install --with-deps chromium
       - name: Shell syntax
-        run: bash -n tests/*.sh && sh -n deploy/pg_dump && bash -n scripts/package-release.sh
+        run: bash -n tests/*.sh && sh -n deploy/pg_dump deploy/pg_restore && bash -n scripts/package-release.sh
       - name: Rust lint
         run: cargo clippy --locked
       - name: Rust tests

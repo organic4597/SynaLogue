@@ -63,16 +63,32 @@ for required in \
     synalogue/web/dist/index.html \
     synalogue/migrations/0018_hardening.sql \
     synalogue/scripts/backup.py \
+    synalogue/scripts/retention.sql \
+    synalogue/scripts/package-release.sh \
     synalogue/deploy/synalogue.service \
+    synalogue/deploy/synalogue-postgres.service \
+    synalogue/deploy/synalogue-backup.service \
+    synalogue/deploy/synalogue-backup.timer \
     synalogue/deploy/synalogue-retention.service \
     synalogue/deploy/synalogue-retention.timer \
     synalogue/deploy/bootstrap-roles.sql \
     synalogue/deploy/bootstrap-maintenance.sql \
     synalogue/deploy/bootstrap-operator.sql \
+    synalogue/deploy/app.env.example \
+    synalogue/deploy/postgres.env.example \
+    synalogue/deploy/backup.env.example \
+    synalogue/deploy/README.md \
     synalogue/deploy/pg_dump \
+    synalogue/deploy/pg_restore \
+    synalogue/README.md \
+    synalogue/LICENSE \
+    synalogue/docs/architecture.md \
     synalogue/BUILD-PROVENANCE.txt \
     synalogue/SHA256SUMS
 do
     tar -tzf "$archive" "$required" >/dev/null
+done
+for migration in migrations/*.sql; do
+    tar -tzf "$archive" "synalogue/$migration" >/dev/null
 done
 printf 'release package: %s\nsource commit: %s\n' "$archive" "$commit"

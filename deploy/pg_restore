@@ -1,0 +1,7 @@
+#!/bin/sh
+# The Python backup runner passes --list and a host-side dump path. Read the
+# dump through the container's pg_restore without exposing DB credentials.
+set -eu
+[ "$#" -eq 2 ] && [ "$1" = "--list" ] || exit 2
+exec /usr/bin/docker exec -i -u postgres synalogue-postgres \
+    pg_restore --list < "$2"

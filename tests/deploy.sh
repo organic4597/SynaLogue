@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-db=$(docker run --rm -d --network none --tmpfs /var/lib/postgresql:rw -e POSTGRES_HOST_AUTH_METHOD=trust postgres:18.7-alpine)
+db=$(docker run --rm -d --network none --tmpfs /var/lib/postgresql:rw -e POSTGRES_PASSWORD=test-postgres-password postgres:18.7-alpine)
 trap 'docker stop -t 3 "$db" >/dev/null 2>&1 || true' EXIT
 for attempt in {1..60}; do
   if docker exec "$db" pg_isready -h 127.0.0.1 -U postgres >/dev/null 2>&1; then break; fi
@@ -22,5 +22,7 @@ sql -d synalogue -c "SET ROLE synalogue_owner; SELECT app.set_server_secret('$(p
 [[ $(sql -d synalogue -c "SELECT count(*) FROM app.signup_invites WHERE code_hash=sha256(convert_to('bootstrap-test-code','UTF8'))") == 1 ]]
 [[ $(sql -d synalogue -c "SELECT rolbypassrls FROM pg_roles WHERE rolname='synalogue_maintenance'") == t ]]
 [[ $(sql -d synalogue -c "SELECT rolbypassrls FROM pg_roles WHERE rolname='synalogue_app'") == f ]]
-sql -d synalogue -c 'SET ROLE synalogue_maintenance;' -f - < scripts/retention.sql >/dev/null
+[[ $(docker exec -e PGPASSWORD=test-app-password "$db" psql -XqAt -h 127.0.0.1 -U synalogue_app -d synalogue -c 'SELECT 1') == 1 ]]
+[[ $(docker exec "$db" psql -XqAt -U synalogue_maintenance -d synalogue -c 'SELECT 1') == 1 ]]
+docker exec -i "$db" psql -XqAt -v ON_ERROR_STOP=1 -U synalogue_maintenance -d synalogue -f - < scripts/retention.sql >/dev/null
 echo 'PASS: bootstrap roles, migrations, operator invite, maintenance grants, retention'

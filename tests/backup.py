@@ -6,6 +6,7 @@ from datetime import date, datetime, timezone
 import io
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -201,6 +202,34 @@ class BackupTests(unittest.TestCase):
         self.assertEqual(self.valid_days(), expected_days)
         self.assertEqual(len(self.valid_sets()), 7)
 
+    def test_structural_validation_runs_before_publish_and_failure_keeps_prior_set(self):
+        first = self.run_for(
+            date(2026, 3, 1), dump_fn=self.fake_dump("2026-03-01")
+        )
+        seen = []
+
+        def validator(path):
+            seen.append(Path(path).name)
+
+        self.run_for(
+            date(2026, 3, 2),
+            dump_fn=self.fake_dump("2026-03-02"),
+            validate_dump=validator,
+        )
+        self.assertEqual(seen, [backup.DUMP_NAME])
+
+        def broken_validator(path):
+            raise RuntimeError("unreadable dump")
+
+        with self.assertRaises(backup.BackupError):
+            self.run_for(
+                date(2026, 3, 3),
+                dump_fn=self.fake_dump("2026-03-03"),
+                validate_dump=broken_validator,
+            )
+        self.assertTrue(first.is_dir())
+        self.assertEqual(self.valid_days(), ["2026-03-01", "2026-03-02"])
+
     def test_failed_dump_publishes_nothing_and_does_not_rotate(self):
         first = self.run_for(
             date(2026, 3, 1), dump_fn=self.fake_dump("2026-03-01")
@@ -264,8 +293,57 @@ class BackupTests(unittest.TestCase):
 
         self.assertEqual(result, 0)
         run.assert_called_once_with(
-            str(self.backup_root), dry_run=True, keep_days=1
+            str(self.backup_root),
+            dry_run=True,
+            validate_dump=None,
+            keep_days=1,
         )
+
+    def test_pg_restore_list_checks_the_staged_dump_and_reports_stderr(self):
+        calls = []
+
+        def fake_runner(command, check, stdout, stderr):
+            calls.append((command, check, stdout, stderr))
+            return object()
+
+        backup.pg_restore_list(
+            Path("/private/database.dump"), runner=fake_runner
+        )
+        self.assertEqual(
+            calls,
+            [
+                (
+                    ["pg_restore", "--list", "/private/database.dump"],
+                    True,
+                    subprocess.DEVNULL,
+                    subprocess.PIPE,
+                )
+            ],
+        )
+
+        def failed_runner(command, check, stdout, stderr):
+            raise subprocess.CalledProcessError(
+                1, command, stderr=b"invalid dump"
+            )
+
+        with self.assertRaises(backup.BackupError) as caught:
+            backup.pg_restore_list(
+                Path("/private/database.dump"), runner=failed_runner
+            )
+        self.assertIn("invalid dump", str(caught.exception))
+
+    def test_cli_validate_dump_forwards_structural_validator(self):
+        with mock.patch.object(backup, "run_backup", return_value=None) as run:
+            result = backup.main(
+                [
+                    "--validate-dump",
+                    "--backup-dir",
+                    str(self.backup_root),
+                ]
+            )
+
+        self.assertEqual(result, 0)
+        self.assertIs(run.call_args.kwargs["validate_dump"], backup.pg_restore_list)
 
     def test_pg_dump_uses_custom_format_and_keeps_dsn_out_of_process_arguments(self):
         calls = []

@@ -2,7 +2,7 @@
 Description=Daily SynaLogue backup
 
 [Timer]
-OnCalendar=*-*-* 03:40:00
+OnCalendar=*-*-* 03:40:00 UTC
 Persistent=true
 RandomizedDelaySec=10m
 

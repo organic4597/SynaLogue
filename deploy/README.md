@@ -87,7 +87,8 @@ these deployment files, and an internal checksum manifest.
    `SYNALOGUE_PUBLIC_ORIGIN=https://synalogue.pyochang.online` and
    `SYNALOGUE_COOKIE_SECURE=1`. Do not set any OAuth variable.
 6. Install the units from this directory into `/etc/systemd/system`, install
-   `pg_dump` as `/home1/synalogue/bin/pg_dump` (mode `0755`), and create
+   `pg_dump` and `pg_restore` as `/home1/synalogue/bin/pg_dump` and
+   `/home1/synalogue/bin/pg_restore` (mode `0755`), and create
    `config/backup.env` from the example. Enable
    `synalogue-postgres.service`, `synalogue.service`,
    `synalogue-backup.timer`, and `synalogue-retention.timer`.
@@ -142,17 +143,19 @@ are forward-only; do not restore a backup automatically during a code rollback.
 
 ## Backup and restore
 
-`synalogue-backup.timer` runs `scripts/backup.py --keep-days 1` daily at 03:40
-with a random delay. It writes a custom-format `pg_dump`, checksum, and
-manifest, then keeps only the latest validated recovery set, following the
-host backup policy (which supersedes the older seven-day project default).
+`synalogue-backup.timer` runs `scripts/backup.py --keep-days 1 --validate-dump`
+daily at 03:40 UTC (12:40 KST) with a random delay. It writes a custom-format
+`pg_dump`, verifies that `pg_restore --list` can read the staged dump, then
+writes the checksum and manifest. Only after those checks pass does it publish
+the set and remove older recovery points, keeping one latest validated set as
+required by host policy (superseding the older seven-day project default).
 Attachments are stored as `bytea` in `app.team_files`, so the same dump
 contains the database and attachment bytes at one recovery point. The backup
 service runs as root because it uses the Docker socket and a root-only NAS
 directory; the app role has no access to the backup path.
 
-`synalogue-retention.timer` runs `scripts/retention.sql` daily at 04:10 as the
-`synalogue_maintenance` role. It removes expired trash, drafts, audit rows, and
+`synalogue-retention.timer` runs `scripts/retention.sql` daily at 04:10 UTC as
+the `synalogue_maintenance` role. It removes expired trash, drafts, audit rows, and
 sessions according to the retention policy.
 
 Validate a set with `sha256sum -c SHA256SUMS`, `pg_restore --list`, and a
