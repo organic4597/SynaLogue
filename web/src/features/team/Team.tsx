@@ -13,6 +13,8 @@ import {
   Archive,
   Check,
   CheckSquare,
+  ChevronRight,
+  FolderOpen,
   Copy,
   Flag,
   Folder,
@@ -191,7 +193,12 @@ export default function Team({ me }: { me: Me }) {
 
   const [searchInput, setSearchInput] = useState('');
   const [appliedQuery, setAppliedQuery] = useState('');
-  const [draft, setDraft] = useState('');
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const draftKey = `${selectedServerId}/${selectedChannelId}`;
+  const draft = drafts[draftKey] ?? '';
+  function setDraft(value: string) {
+    setDrafts(prev => ({ ...prev, [draftKey]: value }));
+  }
   const [caretPos, setCaretPos] = useState(0);
   const [mentionIdx, setMentionIdx] = useState(0);
   const [replyTo, setReplyTo] = useState<Message | null>(null);
@@ -252,6 +259,24 @@ export default function Team({ me }: { me: Me }) {
   );
 
   const isSelectedArchived = Boolean(selectedProject?.archived);
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [creation, setCreation] = useState<'project' | 'channel' | null>(null);
+  const creationDialog = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    const id = selectedProject?.id;
+    if (id) setExpanded(prev => ({ ...prev, [id]: true }));
+  }, [selectedProject?.id, selectedChannelId]);
+
+  function startCreation(kind: 'project' | 'channel', projectId = '') {
+    setError(null);
+    setNewChannelProjectId(projectId);
+    setCreation(kind);
+  }
+
+  useEffect(() => {
+    if (creation) creationDialog.current?.showModal();
+  }, [creation]);
 
   const eligibleMembersForChannel = useCallback(
     (channelId: string | null): Member[] => {
@@ -342,6 +367,7 @@ export default function Team({ me }: { me: Me }) {
         if (prev && data.channels.some((c) => c.id === prev)) return prev;
         return data.channels[0]?.id ?? null;
       });
+      return data;
     } catch (e) {
       if (reqId !== detailReqRef.current) return;
       if (!silent) setError(errMsg(e, '서버 정보를 불러오지 못했습니다.'));
@@ -379,20 +405,27 @@ export default function Team({ me }: { me: Me }) {
       if (parts[0] !== '서버') return;
       const sid = parts[1];
       const cid = parts[2] || null;
-      if (sid) {
+      if (!sid) { setShowServerForms(true); return; }
+      setShowServerForms(false);
+      setActiveTab('chat');
+      if (sid === selectedServerId) {
+        setSelectedChannelId(current => current === cid && cid ? current :
+          detail?.channels.find(c => c.id === cid)?.id ?? detail?.channels[0]?.id ?? null);
+      } else {
         pendingHashChannelRef.current = cid;
-        setSelectedServerId((prev) => {
-          if (prev === sid && cid) {
-            setSelectedChannelId(cid);
-            setActiveTab('chat');
-          }
-          return sid;
-        });
+        setSelectedServerId(sid);
       }
     };
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
-  }, []);
+  }, [selectedServerId, detail]);
+
+  function chooseChannel(id: string) {
+    location.hash = `서버/${selectedServerId}/${id}`;
+    setSelectedChannelId(id);
+    setActiveTab('chat');
+    closeMobileDrawer();
+  }
 
   useEffect(() => {
     window.dispatchEvent(
@@ -405,6 +438,11 @@ export default function Team({ me }: { me: Me }) {
     setSelectedChannelId(null);
     setInviteCode(null);
     setEditingProjectId(null);
+    setCreation(null);
+    setNewChannelName('');
+    setNewProjectName('');
+    setNewProjectQuota('');
+    setNewProjectVis('');
     setTaskDraft(null);
     setReplyTo(null);
     setSearchInput('');
@@ -496,6 +534,7 @@ export default function Team({ me }: { me: Me }) {
     try {
       const created = await api<Server>('/servers', 'POST', { name });
       setServers((prev) => [...prev, created]);
+      location.hash = `서버/${created.id}`;
       setSelectedServerId(created.id);
       setNewServerName('');
       setShowServerForms(false);
@@ -517,6 +556,7 @@ export default function Team({ me }: { me: Me }) {
     try {
       const joined = await api<Server>('/servers/join', 'POST', { code });
       setServers((prev) => (prev.some((s) => s.id === joined.id) ? prev : [...prev, joined]));
+      location.hash = `서버/${joined.id}`;
       setSelectedServerId(joined.id);
       setJoinCode('');
       setShowServerForms(false);
@@ -569,9 +609,9 @@ export default function Team({ me }: { me: Me }) {
         name,
         project_id: newChannelProjectId || null,
       });
-      await loadDetail(selectedServerId, true);
-      setSelectedChannelId(ch.id);
-      setActiveTab('chat');
+      if (!await loadDetail(selectedServerId, true)) return;
+      setCreation(null);
+      chooseChannel(ch.id);
       setNewChannelName('');
       setNotice(`채널 "#${ch.name}"을(를) 만들었습니다.`);
     } catch (err) {
@@ -601,8 +641,12 @@ export default function Team({ me }: { me: Me }) {
       });
       setNewProjectName('');
       setNewProjectQuota(''); setNewProjectVis('');
-      setNotice(`프로젝트 "${proj.name}"과(와) 기본 채널을 만들었습니다.`);
-      await loadDetail(selectedServerId, true);
+      const updated = await loadDetail(selectedServerId, true);
+      if (!updated) return;
+      setCreation(null);
+      setNotice(`${proj.name} 프로젝트와 기본 채널을 만들었습니다.`);
+      const first = updated.channels.find(c => c.project_id === proj.id);
+      if (first) chooseChannel(first.id);
     } catch (err) {
       setError(errMsg(err, '프로젝트를 만들지 못했습니다.'));
     } finally {
@@ -715,8 +759,10 @@ export default function Team({ me }: { me: Me }) {
           client_id: clientId,
         }
       );
+      setDrafts(prev => prev[draftKey] === draft ? { ...prev, [draftKey]: '' } : prev);
+      // A delayed send must not change another channel's conversation.
+      if (pendingClientIdRef.current !== clientId) return;
       pendingClientIdRef.current = null;
-      setDraft('');
       setCaretPos(0);
       setReplyTo(null);
       setMessages((prev) => {
@@ -833,7 +879,7 @@ export default function Team({ me }: { me: Me }) {
   function jumpToMessage(channelId: string, messageId: string) {
     setActiveTab('chat');
     if (selectedChannelId !== channelId) {
-      setSelectedChannelId(channelId);
+      chooseChannel(channelId);
       setSearchInput('');
       setAppliedQuery('');
     }
@@ -916,6 +962,17 @@ export default function Team({ me }: { me: Me }) {
     </div>
   );
 
+  function channelButton(ch: Channel) {
+    return (
+      <button key={ch.id} type="button" className="tray-channel-btn" title={ch.name}
+        aria-current={ch.id === selectedChannelId && activeTab === 'chat' ? 'page' : undefined}
+        onClick={() => chooseChannel(ch.id)}>
+        <Hash size={14} aria-hidden="true" />
+        <span className="tray-channel-name">{ch.name}</span>
+      </button>
+    );
+  }
+
   const trayContent = (
     <div className="stack" style={{ gap: 10 }}>
       <div className="tray-server-head">
@@ -950,113 +1007,48 @@ export default function Team({ me }: { me: Me }) {
 
       {selectedServer && detail && (
         <div className="stack" style={{ gap: 10 }}>
-          <div className="nav-group">
-            <div className="nav-group-label">공통 채널</div>
-            <nav className="stack" aria-label="공통 채널 목록" style={{ gap: 2 }}>
-              {publicChannels.map((ch) => (
-                <button
-                  key={ch.id}
-                  type="button"
-                  className={`tray-channel-btn${
-                    ch.id === selectedChannelId && activeTab === 'chat' ? ' selected' : ''
-                  }`}
-                  aria-current={
-                    ch.id === selectedChannelId && activeTab === 'chat' ? 'page' : undefined
-                  }
-                  onClick={() => {
-                    setSelectedChannelId(ch.id);
-                    setActiveTab('chat');
-                    closeMobileDrawer();
-                  }}
-                >
-                  <Hash size={14} aria-hidden="true" />
-                  <span className="tray-channel-name">{ch.name}</span>
-                </button>
-              ))}
-              {publicChannels.length === 0 && (
-                <small className="muted" style={{ padding: '2px 8px' }}>
-                  공통 채널 없음
-                </small>
-              )}
-            </nav>
-          </div>
-
-          {detail.projects.length > 0 && (
-            <div className="nav-group" style={{ gap: 6 }}>
-              <div className="nav-group-label">프로젝트 채널</div>
-              {detail.projects.map((proj) => {
-                const pChannels = channelsByProject.get(proj.id) ?? [];
-                return (
-                  <div key={proj.id} className="tray-project-group">
-                    <div className="tray-project-label">
-                      {proj.visibility === 'restricted' ? (
-                        <Lock size={12} aria-hidden="true" />
-                      ) : (
-                        <Globe size={12} aria-hidden="true" />
-                      )}
-                      <span>{proj.name}</span>
-                      {proj.archived && <small className="muted">(보관됨)</small>}
-                    </div>
-                    {pChannels.map((ch) => (
-                      <button
-                        key={ch.id}
-                        type="button"
-                        className={`tray-channel-btn${
-                          ch.id === selectedChannelId && activeTab === 'chat' ? ' selected' : ''
-                        }`}
-                        aria-current={
-                          ch.id === selectedChannelId && activeTab === 'chat' ? 'page' : undefined
-                        }
-                        onClick={() => {
-                          setSelectedChannelId(ch.id);
-                          setActiveTab('chat');
-                          closeMobileDrawer();
-                        }}
-                      >
-                        <Hash size={14} aria-hidden="true" />
-                        <span className="tray-channel-name">{ch.name}</span>
-                      </button>
-                    ))}
-                  </div>
-                );
-              })}
+          <nav className="channel-tree" aria-label="서버 채널">
+            <div className="tree-heading">
+              공통 채널
+              {isOwner && <button type="button" className="ghost icon-btn" aria-label="공통 채널 추가"
+                title="공통 채널 추가" onClick={() => startCreation('channel')}><Plus size={16} /></button>}
             </div>
-          )}
-
-          {isOwner && (
-            <details className="stack" style={{ gap: 6, paddingTop: 6, borderTop: '1px solid var(--syna-border)' }}>
-              <summary className="nav-group-label" style={{ cursor: 'pointer', listStyle: 'none' }}>
-                + 채널 추가
-              </summary>
-              <form className="stack" onSubmit={(e) => void handleCreateChannel(e)} style={{ gap: 6, marginTop: 6 }}>
-                <input
-                  type="text"
-                  value={newChannelName}
-                  onChange={(e) => setNewChannelName(e.target.value)}
-                  placeholder="채널 이름"
-                  aria-label="새 채널 이름"
-                  required
-                />
-                <select
-                  value={newChannelProjectId}
-                  onChange={(e) => setNewChannelProjectId(e.target.value)}
-                  aria-label="채널 소속 프로젝트"
-                >
-                  <option value="">서버 공통</option>
-                  {detail.projects
-                    .filter((p) => !p.archived)
-                    .map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name}
-                      </option>
-                    ))}
-                </select>
-                <button type="submit" className="primary" disabled={busyKey === 'create-channel'}>
-                  <Plus size={14} aria-hidden="true" /> 채널 생성
-                </button>
-              </form>
-            </details>
-          )}
+            {publicChannels.map(channelButton)}
+            {!publicChannels.length && <small className="muted">공통 채널 없음</small>}
+            <div className="tree-heading">프로젝트</div>
+            {detail.projects.map(proj => {
+              const channels = channelsByProject.get(proj.id) ?? [];
+              const open = !!expanded[proj.id];
+              const Icon = proj.archived ? Archive : open ? FolderOpen : Folder;
+              return (
+                <div key={proj.id} className="project-branch">
+                  <div className="project-row">
+                    <button type="button" className="project-toggle" aria-expanded={open}
+                      aria-controls={`channels-${proj.id}`} title={proj.name}
+                      aria-label={`${proj.name}${proj.archived ? ' (보관됨)' : ''}${proj.visibility === 'restricted' ? ' (제한됨)' : ''}`}
+                      data-active={selectedProject?.id === proj.id && activeTab === 'chat'}
+                      onClick={() => setExpanded(prev => ({ ...prev, [proj.id]: !open }))}>
+                      <ChevronRight size={14} aria-hidden="true" />
+                      <Icon size={16} aria-hidden="true" />
+                      <span className="tray-channel-name">{proj.name}</span>
+                      {proj.visibility === 'restricted' && <Lock size={12} aria-hidden="true" />}
+                      <small>{proj.archived ? '보관됨' : channels.length}</small>
+                    </button>
+                    {isOwner && !proj.archived && <button type="button" className="ghost icon-btn"
+                      aria-label={`${proj.name}에 채널 추가`} title={`${proj.name}에 채널 추가`}
+                      onClick={() => startCreation('channel', proj.id)}><Plus size={15} /></button>}
+                  </div>
+                  <div id={`channels-${proj.id}`} className="project-children" hidden={!open}>
+                    {channels.map(channelButton)}
+                    {!channels.length && <small className="muted">채널 없음</small>}
+                  </div>
+                </div>
+              );
+            })}
+            {isOwner && <button type="button" className="tray-channel-btn create-project"
+              onClick={() => startCreation('project')}><Plus size={15} /> 프로젝트 만들기</button>}
+            {!isOwner && !detail.projects.length && <small className="muted">참여 중인 프로젝트 없음</small>}
+          </nav>
         </div>
       )}
     </div>
@@ -1065,6 +1057,41 @@ export default function Team({ me }: { me: Me }) {
   return (
     <div className="team-layout">
       {traySlot ? createPortal(trayContent, traySlot) : null}
+      {creation && isOwner && detail && createPortal(
+        <dialog className="creation-dialog" ref={creationDialog} aria-labelledby="creation-title"
+          onCancel={e => { if (busyKey) e.preventDefault(); else setCreation(null); }}>
+          <form className="stack" onSubmit={creation === 'project' ? handleCreateProject : handleCreateChannel}>
+            <h2 id="creation-title">{creation === 'project' ? '새 프로젝트 만들기' : '새 채널 만들기'}</h2>
+            {creation === 'project' ? <>
+              <label>프로젝트 이름<input autoFocus required value={newProjectName}
+                onChange={e => setNewProjectName(e.target.value)} /></label>
+              <label>공개 범위<select required value={newProjectVis}
+                onChange={e => setNewProjectVis(e.target.value as Visibility)}>
+                <option value="" disabled>공개 범위 선택</option>
+                <option value="server_all">서버 전체 공개</option>
+                <option value="restricted">선택한 멤버만</option>
+              </select></label>
+              <label>프로젝트 저장 한도 (MB)<input type="number" min={1} max={9007199254} required
+                value={newProjectQuota} onChange={e => setNewProjectQuota(e.target.value)} /></label>
+              <small className="muted">프로젝트 안에 기본 채널이 함께 만들어집니다.</small>
+            </> : <>
+              <label>새 채널 이름<input autoFocus required value={newChannelName}
+                onChange={e => setNewChannelName(e.target.value)} /></label>
+              <label>채널 소속 프로젝트<select value={newChannelProjectId}
+                onChange={e => setNewChannelProjectId(e.target.value)}>
+                <option value="">서버 공통</option>
+                {detail.projects.filter(p => !p.archived).map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+              </select></label>
+            </>}
+            {error && <span role="alert" className="danger">{error}</span>}
+            <div className="row">
+              <button type="button" disabled={!!busyKey} onClick={() => setCreation(null)}>취소</button>
+              <button type="submit" className="primary" disabled={!!busyKey || !(creation === 'project' ? newProjectName : newChannelName).trim()}>만들기</button>
+            </div>
+          </form>
+        </dialog>,
+        document.body
+      )}
 
       <section className="stack" aria-label="팀 작업 영역">
         {error && (
@@ -1103,11 +1130,10 @@ export default function Team({ me }: { me: Me }) {
                     className="muted"
                     style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
                   >
-                    <Hash size={14} aria-hidden="true" />
-                    <span>
-                      {selectedChannel.name}
-                      {selectedProject ? ` · ${selectedProject.name}` : ' · 공통'}
-                    </span>
+                    <ChevronRight size={14} aria-hidden="true" />
+                    {selectedProject?.name ?? '공통'}
+                    <ChevronRight size={14} aria-hidden="true" />
+                    <Hash size={14} aria-hidden="true" /> {selectedChannel.name}
                   </span>
                 )}
                 {isSelectedArchived && activeTab === 'chat' && (
@@ -1150,7 +1176,7 @@ export default function Team({ me }: { me: Me }) {
                   className={activeTab === 'projects' ? 'selected' : undefined}
                   onClick={() => setActiveTab('projects')}
                 >
-                  <Folder size={14} /> 프로젝트 ({detail?.projects.length ?? 0})
+                  <Folder size={14} /> {isOwner ? '프로젝트 관리' : '프로젝트 목록'}
                 </button>
                 <button
                   type="button"
@@ -1233,11 +1259,14 @@ export default function Team({ me }: { me: Me }) {
                               tabIndex={-1}
                               className={isHighlighted ? 'panel selected stack' : 'panel stack'}
                             >
+                              <span className="message-avatar" aria-hidden="true">
+                                {Array.from(author?.display_name || '멤버')[0]}
+                              </span>
                               <div className="row">
                                 <strong>
                                   {author ? author.display_name : '멤버'}
-                                  {author ? ` (@${author.username})` : ''}
                                 </strong>
+                                {author && <small className="muted">@{author.username}</small>}
                                 <small className="muted">
                                   <time dateTime={msg.created_at}>{formatTime(msg.created_at)}</time>
                                   {' · #'}
@@ -1259,7 +1288,7 @@ export default function Team({ me }: { me: Me }) {
                               )}
 
                               <div>{renderMessageBody(msg.body, me.username, appliedQuery)}</div>
-<Teamfiles sid={selectedServer.id} cid={selectedChannel.id} mid={msg.id}/>
+                              <Teamfiles sid={selectedServer.id} cid={selectedChannel.id} mid={msg.id}/>
 
                               {linkedTasks.length > 0 && (
                                 <div className="row">
@@ -1428,7 +1457,7 @@ export default function Team({ me }: { me: Me }) {
                           placeholder={
                             isSelectedArchived
                               ? '읽기 전용 채널입니다.'
-                              : '메시지 입력 (@로 멘션, Enter 전송, Shift+Enter 줄바꿈)'
+                              : `#${selectedChannel.name}에 메시지 보내기`
                           }
                           aria-label="메시지 입력"
                           onChange={(e) => {
@@ -1548,45 +1577,9 @@ export default function Team({ me }: { me: Me }) {
             {activeTab === 'projects' && detail && (
               <div className="stack">
                 {isOwner && (
-                  <form className="panel stack" onSubmit={(e) => void handleCreateProject(e)}>
-                    <strong>새 프로젝트 만들기</strong>
-                    <div className="row">
-                      <input
-                        type="text"
-                        value={newProjectName}
-                        onChange={(e) => setNewProjectName(e.target.value)}
-                        placeholder="프로젝트 이름"
-                        aria-label="프로젝트 이름"
-                        required
-                      />
-                      <select
-                        value={newProjectVis}
-                        onChange={(e) => setNewProjectVis(e.target.value as Visibility)}
-                        aria-label="공개 범위" required
-                      >
-                        <option value="" disabled>공개 범위 선택</option>
-                        <option value="server_all">서버 전체 공개</option>
-                        <option value="restricted">제한됨 (선택 멤버만)</option>
-                      </select>
-                      <input
-                        type="number"
-                        min={1}
-                        max={9007199254}
-                        value={newProjectQuota}
-                        onChange={(e) => setNewProjectQuota(e.target.value)}
-                        placeholder="저장 한도 (MB)"
-                        aria-label="프로젝트 저장 한도 (MB)"
-                        required
-                      />
-                      <button
-                        type="submit"
-                        className="primary"
-                        disabled={busyKey === 'create-project'}
-                      >
-                        <Plus size={14} /> 생성
-                      </button>
-                    </div>
-                  </form>
+                  <button type="button" className="primary" onClick={() => startCreation('project')}>
+                    <Plus size={16} /> 프로젝트 만들기
+                  </button>
                 )}
 
                 <div className="panel scroll stack" aria-label="프로젝트 목록">

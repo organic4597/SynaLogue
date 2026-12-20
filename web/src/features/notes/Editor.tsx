@@ -1378,7 +1378,7 @@ export default function Editor({ me }: { me: Me }) {
       try {
         await api('/drafts', 'PUT', { target, body: serialized });
         setDrafts((prev) => ({ ...prev, [target]: serialized }));
-        setConflictOpen(true);
+        setConflictOpen(!window.matchMedia('(max-width: 900px)').matches);
       } catch (err) {
         setError(
           `충돌 복구 초안 저장 실패: ${err instanceof Error ? err.message : '알 수 없는 오류'}`,
@@ -1700,7 +1700,7 @@ export default function Editor({ me }: { me: Me }) {
     });
 
     const hasConflict = Boolean(drafts[`${CONFLICT_PREFIX}${note.id}`]);
-    setConflictOpen(hasConflict);
+    setConflictOpen(hasConflict && !window.matchMedia('(max-width: 900px)').matches);
 
     if (note.can_edit && !note.trashed && !note.approval_required) {
       void acquireLease(note);
@@ -2543,7 +2543,7 @@ export default function Editor({ me }: { me: Me }) {
                   type="button"
 
                   className={`stack ${isSelected ? 'selected' : ''}`}
-                  onClick={() => { setSelectedId(n.id); closeMobileDrawer(); }}
+                  onClick={() => { location.hash = `문서/${n.id}`; setSelectedId(n.id); closeMobileDrawer(); }}
                   style={{
                     textAlign: 'left',
                     padding: '0.5rem 0.6rem',
@@ -2766,10 +2766,10 @@ export default function Editor({ me }: { me: Me }) {
                     onClick={() => setConflictOpen((v) => !v)}
                     aria-expanded={conflictOpen}
                   >
-                    {conflictOpen ? '비교 숨기기' : '비교 보기'}
+                    {conflictOpen ? '비교 숨기기' : '비교 및 해결'}
                   </button>
                 </div>
-                <div className="row" style={{ gap: '0.4rem' }}>
+                {conflictOpen && <div className="row" style={{ gap: '0.4rem' }}>
                   {canModifyCurrent && (
                     <button
                       type="button"
@@ -2789,7 +2789,7 @@ export default function Editor({ me }: { me: Me }) {
                   >
                     서버 버전 유지 (초안 삭제)
                   </button>
-                </div>
+                </div>}
 
                 {conflictOpen && conflictDiff && (
                   <div
@@ -3048,6 +3048,8 @@ export default function Editor({ me }: { me: Me }) {
 
               {/* Editor Formatting & Block Toolbar */}
               {viewMode !== 'preview' && canModifyCurrent && (
+                <details className="format-tools">
+                  <summary>서식 및 블록 도구</summary>
                 <div
                   className="row"
                   role="toolbar"
@@ -3151,6 +3153,7 @@ export default function Editor({ me }: { me: Me }) {
                     줄바꿈: {(currentByteMeta?.lineEnding ?? 'lf').toUpperCase()}
                   </button>
                 </div>
+                </details>
               )}
 
               {/* In-document Find & Replace Bar */}

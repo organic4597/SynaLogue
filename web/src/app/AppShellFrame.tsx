@@ -51,10 +51,10 @@ interface NavGroupDef {
 }
 
 const NAV_GROUPS: NavGroupDef[] = [
-  { label: "워크스페이스", items: ["홈", "받은함", "검색"] },
-  { label: "지식 · 문서", items: ["문서", "정리"] },
-  { label: "협업 · 소통", items: ["서버", "대화"] },
-  { label: "지원 · 관리", items: ["지원", "운영"] },
+  { label: "내 작업 공간", items: ["홈", "받은함", "검색"] },
+  { label: "문서 관리", items: ["문서", "정리"] },
+  { label: "팀과 대화", items: ["서버", "대화"] },
+  { label: "도움말 및 관리", items: ["지원", "운영"] },
 ];
 
 const NAV_ICONS: Record<string, typeof Home> = {
@@ -148,6 +148,7 @@ export function AppShellFrame({
 
   useEffect(() => {
     if (wasDrawerOpenRef.current && !mobileDrawerOpen) {
+      setProfileOpen(false);
       window.requestAnimationFrame(() => {
         mobileMenuBtnRef.current?.focus();
       });
@@ -193,6 +194,7 @@ export function AppShellFrame({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (document.querySelector('dialog.creation-dialog[open]')) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setCmdOpen((v) => !v);
@@ -209,7 +211,7 @@ export function AppShellFrame({
   }, [toggleSidebar]);
 
   useEffect(() => {
-    if (!profileOpen) return;
+    if (!profileOpen || mobileDrawerOpen) return;
     const onDown = (e: MouseEvent) => {
       if (profileRef.current && !profileRef.current.contains(e.target as Node)) {
         setProfileOpen(false);
@@ -217,7 +219,7 @@ export function AppShellFrame({
     };
     document.addEventListener("mousedown", onDown);
     return () => document.removeEventListener("mousedown", onDown);
-  }, [profileOpen]);
+  }, [profileOpen, mobileDrawerOpen]);
 
   const initial = (me.display_name || me.username || "U")
     .slice(0, 1)
@@ -414,7 +416,9 @@ export function AppShellFrame({
             />
           )}
           <nav className="stack" aria-label="작업 공간" style={{ gap: 12 }}>
-            {NAV_GROUPS.map((group) => {
+            {(page === '서버' ? [
+              { label: '작업 공간', items: ['대화', '문서', '정리', '검색', '지원', '운영'] },
+            ] : NAV_GROUPS).map((group) => {
               const visible = group.items.filter((k) => pageKeys.includes(k));
               if (visible.length === 0) return null;
               return (
@@ -444,7 +448,7 @@ export function AppShellFrame({
             })}
           </nav>
 
-          {recentNotes.length > 0 && (
+          {page !== '서버' && recentNotes.length > 0 && (
             <div className="nav-group">
               <div className="nav-group-label">최근 문서</div>
               {recentNotes.map((n) => (
@@ -545,7 +549,7 @@ export function AppShellFrame({
             >
               <Search size={14} aria-hidden="true" />
               <span className="cmd-trigger-label">빠른 이동</span>
-              <kbd>⌘K</kbd>
+              <kbd>{/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘K' : 'Ctrl K'}</kbd>
             </button>
 
             <span
@@ -666,7 +670,11 @@ export function AppShellFrame({
             </div>
 
             <div className="stack" style={{ marginTop: "auto", gap: 10 }}>
-              {renderProfileDetails()}
+              <button type="button" aria-expanded={profileOpen}
+                onClick={() => setProfileOpen(v => !v)}>
+                내 계정 설정
+              </button>
+              {profileOpen && renderProfileDetails()}
               <button
                 type="button"
                 onClick={() => void onLogout()}

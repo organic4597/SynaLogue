@@ -29,26 +29,21 @@ export function CommandPalette({
   const [query, setQuery] = useState("");
   const [notes, setNotes] = useState<NoteSummary[]>([]);
   const inputRef = useRef<HTMLInputElement>(null);
+  const dialogRef = useRef<HTMLDialogElement>(null);
   const { mode, toggleMode } = useColorMode();
 
   useEffect(() => {
     if (!open) return;
     setQuery("");
-    const timer = window.setTimeout(() => inputRef.current?.focus(), 10);
+    const dialog = dialogRef.current!;
+    dialog.showModal();
+    inputRef.current?.focus();
     api<NoteSummary[]>("/notes")
       .then((list) => setNotes((list ?? []).filter((n) => !n.trashed)))
       .catch(() => setNotes([]));
-    return () => window.clearTimeout(timer);
+    return () => dialog.close();
   }, [open]);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
 
   const q = query.trim().toLowerCase();
   const filteredPages = useMemo(
@@ -75,19 +70,29 @@ export function CommandPalette({
   if (!open) return null;
 
   return (
-    <div
+    <dialog
+      ref={dialogRef}
       className="cmd-backdrop"
-      role="presentation"
+      aria-label="빠른 이동"
+      onCancel={onClose}
+      onKeyDown={(event) => {
+        if (event.nativeEvent.isComposing) return;
+        const items = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('.cmd-item'));
+        if (event.key === 'Enter' && event.target === inputRef.current) {
+          event.preventDefault();
+          items[0]?.click();
+        }
+        if (!['ArrowUp', 'ArrowDown'].includes(event.key)) return;
+        event.preventDefault();
+        const index = items.indexOf(event.target as HTMLButtonElement);
+        const next = event.key === 'ArrowDown' ? index + 1 : index < 0 ? items.length - 1 : index - 1;
+        (items[next] ?? inputRef.current)?.focus();
+      }}
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div
-        className="cmd-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-label="빠른 이동"
-      >
+      <div className="cmd-dialog">
         <div className="cmd-input-row">
           <Search size={16} aria-hidden="true" className="muted" />
           <input
@@ -178,6 +183,7 @@ export function CommandPalette({
             </>
           )}
 
+          {!q && <>
           <div className="cmd-group-title">환경 설정</div>
           <button
             type="button"
@@ -198,6 +204,7 @@ export function CommandPalette({
             <small>{mode === "dark" ? "Light" : "Dark"}</small>
           </button>
 
+          </>}
           {filteredPages.length === 0 &&
             filteredServers.length === 0 &&
             filteredNotes.length === 0 && (
@@ -210,6 +217,6 @@ export function CommandPalette({
             )}
         </div>
       </div>
-    </div>
+    </dialog>
   );
 }
