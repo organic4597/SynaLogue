@@ -32,6 +32,8 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       - uses: dtolnay/rust-toolchain@1.100.1
+        with:
+          components: clippy
       - name: Install web dependencies
         working-directory: web
         run: npm ci --no-audit --no-fund
