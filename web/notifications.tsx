@@ -1,0 +1,858 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertCircle,
+  AtSign,
+  Bell,
+  Check,
+  CheckCheck,
+  CheckSquare,
+  ExternalLink,
+  RefreshCw,
+  Reply,
+  RotateCcw,
+  UserPlus,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+import { api, type Me } from './api';
+
+export type NotificationKind = 'mention' | 'reply' | 'task' | 'friend_request';
+type FilterKind = 'all' | NotificationKind;
+
+export interface NotificationCounts {
+  all: number;
+  mention: number;
+  reply: number;
+  task: number;
+  friend_request: number;
+}
+
+export interface NotificationItem {
+  id: string;
+  kind: NotificationKind;
+  source_id: string;
+  server_id: string | null;
+  channel_id: string | null;
+  channel_name: string | null;
+  actor_id: string | null;
+  actor_username: string | null;
+  actor_display_name: string | null;
+  title: string | null;
+  body: string | null;
+  status: string | null;
+  link: string;
+  is_read: boolean;
+  muted: boolean;
+  occurred_at: string;
+}
+
+export interface MutedChannel {
+  channel_id: string;
+  channel_name: string;
+  server_id: string;
+  muted_at: string;
+}
+
+interface NotificationsResponse {
+  items: NotificationItem[];
+  unread_count: number;
+  muted_unread_count: number;
+  counts: NotificationCounts;
+  muted_channels: MutedChannel[];
+  synced_at: string;
+}
+
+interface SummaryResponse {
+  unread_count: number;
+  muted_unread_count: number;
+  counts: NotificationCounts;
+  synced_at: string;
+}
+
+interface MutationSummaryResponse extends SummaryResponse {
+  ok: boolean;
+}
+
+export interface NotificationSyncDetail {
+  unreadCount: number;
+  mutedUnreadCount: number;
+  counts: NotificationCounts;
+  syncedAt: string;
+  sourceId: string;
+}
+
+export const NOTIFICATIONS_SYNC_EVENT = 'synalogue:notifications-sync';
+export const NOTIFICATIONS_REFRESH_EVENT = 'synalogue:notifications-refresh';
+const STORAGE_PULSE_KEY = 'synalogue:notifications-pulse';
+const POLL_INTERVAL_MS = 15_000;
+
+const EMPTY_COUNTS: NotificationCounts = {
+  all: 0,
+  mention: 0,
+  reply: 0,
+  task: 0,
+  friend_request: 0,
+};
+
+const FILTER_OPTIONS: ReadonlyArray<{
+  key: FilterKind;
+  label: string;
+}> = [
+  { key: 'all', label: '전체' },
+  { key: 'mention', label: '멘션' },
+  { key: 'reply', label: '답장' },
+  { key: 'task', label: '할당된 작업' },
+  { key: 'friend_request', label: '친구 요청' },
+];
+
+const TASK_STATUS_LABELS: Record<string, string> = {
+  todo: '할 일',
+  open: '열림',
+  pending: '대기 중',
+  in_progress: '진행 중',
+  doing: '진행 중',
+  review: '검토 중',
+  done: '완료',
+  completed: '완료',
+  closed: '종료',
+  cancelled: '취소됨',
+  canceled: '취소됨',
+};
+
+function kindLabel(kind: NotificationKind): string {
+  switch (kind) {
+    case 'mention':
+      return '멘션';
+    case 'reply':
+      return '답장';
+    case 'task':
+      return '작업';
+    case 'friend_request':
+      return '친구 요청';
+  }
+}
+
+function KindIcon({ kind }: { kind: FilterKind }) {
+  switch (kind) {
+    case 'mention':
+      return <AtSign size={15} aria-hidden="true" />;
+    case 'reply':
+      return <Reply size={15} aria-hidden="true" />;
+    case 'task':
+      return <CheckSquare size={15} aria-hidden="true" />;
+    case 'friend_request':
+      return <UserPlus size={15} aria-hidden="true" />;
+    default:
+      return <Bell size={15} aria-hidden="true" />;
+  }
+}
+
+function formatRelativeTime(iso: string): string {
+  const ts = Date.parse(iso);
+  if (Number.isNaN(ts) || ts <= 0) return '시간 정보 없음';
+  const diffSec = Math.floor((Date.now() - ts) / 1000);
+  if (diffSec < 60) return '방금 전';
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}분 전`;
+  const diffHour = Math.floor(diffMin / 60);
+  if (diffHour < 24) return `${diffHour}시간 전`;
+  const diffDay = Math.floor(diffHour / 24);
+  if (diffDay < 7) return `${diffDay}일 전`;
+  return new Date(ts).toLocaleString('ko-KR', {
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+function formatSyncTime(iso: string | null): string {
+  if (!iso) return '';
+  const ts = Date.parse(iso);
+  if (Number.isNaN(ts)) return '';
+  return new Date(ts).toLocaleTimeString('ko-KR', {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  });
+}
+
+function formatActor(item: NotificationItem): string {
+  if (item.actor_display_name && item.actor_username) {
+    return `${item.actor_display_name} (@${item.actor_username})`;
+  }
+  if (item.actor_display_name) return item.actor_display_name;
+  if (item.actor_username) return `@${item.actor_username}`;
+  return '팀원';
+}
+
+function taskStatusLabel(status: string | null): string | null {
+  if (!status) return null;
+  const key = status.trim().toLowerCase();
+  return TASK_STATUS_LABELS[key] ?? status;
+}
+
+function countsChanged(a: NotificationCounts, b: NotificationCounts): boolean {
+  return (
+    a.all !== b.all ||
+    a.mention !== b.mention ||
+    a.reply !== b.reply ||
+    a.task !== b.task ||
+    a.friend_request !== b.friend_request
+  );
+}
+
+export default function Notifications({ me }: { me: Me }) {
+  const [kindFilter, setKindFilter] = useState<FilterKind>('all');
+  const [unreadOnly, setUnreadOnly] = useState<boolean>(false);
+  const [includeMuted, setIncludeMuted] = useState<boolean>(false);
+
+  const [items, setItems] = useState<NotificationItem[]>([]);
+  const [unreadCount, setUnreadCount] = useState<number>(0);
+  const [mutedUnreadCount, setMutedUnreadCount] = useState<number>(0);
+  const [counts, setCounts] = useState<NotificationCounts>(EMPTY_COUNTS);
+  const [mutedChannels, setMutedChannels] = useState<MutedChannel[]>([]);
+  const [syncedAt, setSyncedAt] = useState<string | null>(null);
+
+  const [loading, setLoading] = useState<boolean>(true);
+  const [refreshing, setRefreshing] = useState<boolean>(false);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const instanceIdRef = useRef<string>(
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `notif-${Math.random().toString(36).slice(2)}`,
+  );
+  const requestSeqRef = useRef<number>(0);
+  const summarySnapshotRef = useRef<{
+    unread: number;
+    mutedUnread: number;
+    counts: NotificationCounts;
+  }>({
+    unread: 0,
+    mutedUnread: 0,
+    counts: EMPTY_COUNTS,
+  });
+  const pollTickRef = useRef<number>(0);
+
+  const broadcastSync = useCallback(
+    (
+      nextUnread: number,
+      nextMutedUnread: number,
+      nextCounts: NotificationCounts,
+      nextSyncedAt: string,
+      notifyTabs: boolean,
+    ) => {
+      summarySnapshotRef.current = {
+        unread: nextUnread,
+        mutedUnread: nextMutedUnread,
+        counts: nextCounts,
+      };
+      const detail: NotificationSyncDetail = {
+        unreadCount: nextUnread,
+        mutedUnreadCount: nextMutedUnread,
+        counts: nextCounts,
+        syncedAt: nextSyncedAt,
+        sourceId: instanceIdRef.current,
+      };
+      window.dispatchEvent(
+        new CustomEvent<NotificationSyncDetail>(NOTIFICATIONS_SYNC_EVENT, { detail }),
+      );
+      if (notifyTabs) {
+        try {
+          window.localStorage.setItem(
+            STORAGE_PULSE_KEY,
+            `${instanceIdRef.current}:${Date.now()}`,
+          );
+        } catch {
+          // 저장소 접근이 제한된 환경에서는 무시합니다.
+        }
+      }
+    },
+    [],
+  );
+
+  const loadNotifications = useCallback(
+    async (opts?: { silent?: boolean; notifyTabs?: boolean }) => {
+      const seq = ++requestSeqRef.current;
+      const silent = opts?.silent ?? false;
+      if (silent) {
+        setRefreshing(true);
+      } else {
+        setLoading(true);
+      }
+
+      try {
+        const params = new URLSearchParams();
+        if (kindFilter !== 'all') params.set('kind', kindFilter);
+        if (unreadOnly) params.set('unread_only', 'true');
+        if (includeMuted) params.set('include_muted', 'true');
+        params.set('limit', '60');
+
+        const data = await api<NotificationsResponse>(
+          `/notifications?${params.toString()}`,
+        );
+        if (seq !== requestSeqRef.current) return;
+
+        setItems(data.items);
+        setUnreadCount(data.unread_count);
+        setMutedUnreadCount(data.muted_unread_count);
+        setCounts(data.counts);
+        setMutedChannels(data.muted_channels);
+        setSyncedAt(data.synced_at);
+        setError(null);
+
+        broadcastSync(
+          data.unread_count,
+          data.muted_unread_count,
+          data.counts,
+          data.synced_at,
+          opts?.notifyTabs ?? false,
+        );
+      } catch (err) {
+        if (seq !== requestSeqRef.current) return;
+        setError(
+          err instanceof Error
+            ? err.message
+            : '알림 목록을 불러오지 못했습니다.',
+        );
+      } finally {
+        if (seq === requestSeqRef.current) {
+          setLoading(false);
+          setRefreshing(false);
+        }
+      }
+    },
+    [kindFilter, unreadOnly, includeMuted, broadcastSync],
+  );
+
+  useEffect(() => {
+    void loadNotifications();
+  }, [loadNotifications, me.id]);
+
+  // 전역 창 이벤트 동기화 + 탭 복귀 + 폴링 폴백
+  useEffect(() => {
+    const handleRefreshEvent = () => {
+      void loadNotifications({ silent: true });
+    };
+
+    const handleSyncEvent = (event: Event) => {
+      const detail = (event as CustomEvent<NotificationSyncDetail>).detail;
+      if (!detail || detail.sourceId === instanceIdRef.current) return;
+      void loadNotifications({ silent: true });
+    };
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void loadNotifications({ silent: true });
+      }
+    };
+
+    const handleFocus = () => {
+      void loadNotifications({ silent: true });
+    };
+
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key !== STORAGE_PULSE_KEY || !event.newValue) return;
+      if (event.newValue.startsWith(`${instanceIdRef.current}:`)) return;
+      void loadNotifications({ silent: true });
+    };
+
+    window.addEventListener(NOTIFICATIONS_REFRESH_EVENT, handleRefreshEvent);
+    window.addEventListener(NOTIFICATIONS_SYNC_EVENT, handleSyncEvent);
+    window.addEventListener('focus', handleFocus);
+    window.addEventListener('storage', handleStorage);
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    const timer = window.setInterval(async () => {
+      if (document.visibilityState !== 'visible') return;
+      pollTickRef.current += 1;
+      try {
+        const summary = await api<SummaryResponse>('/notifications/summary');
+        const prev = summarySnapshotRef.current;
+        const changed =
+          summary.unread_count !== prev.unread ||
+          summary.muted_unread_count !== prev.mutedUnread ||
+          countsChanged(summary.counts, prev.counts);
+
+        if (changed || pollTickRef.current % 4 === 0) {
+          void loadNotifications({ silent: true });
+        } else {
+          setSyncedAt(summary.synced_at);
+        }
+      } catch {
+        // 백그라운드 폴링 실패 시 기존 상태를 유지합니다.
+      }
+    }, POLL_INTERVAL_MS);
+
+    return () => {
+      window.removeEventListener(NOTIFICATIONS_REFRESH_EVENT, handleRefreshEvent);
+      window.removeEventListener(NOTIFICATIONS_SYNC_EVENT, handleSyncEvent);
+      window.removeEventListener('focus', handleFocus);
+      window.removeEventListener('storage', handleStorage);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.clearInterval(timer);
+    };
+  }, [loadNotifications]);
+
+  const handleToggleRead = useCallback(
+    async (item: NotificationItem, nextRead: boolean) => {
+      const key = `read:${item.id}`;
+      setBusyKey(key);
+      setError(null);
+      try {
+        const res = await api<MutationSummaryResponse>(
+          '/notifications/read',
+          'POST',
+          {
+            kind: item.kind,
+            source_id: item.source_id,
+            is_read: nextRead,
+          },
+        );
+        setItems((prev) => {
+          const updated = prev.map((it) =>
+            it.id === item.id ? { ...it, is_read: nextRead } : it,
+          );
+          return unreadOnly && nextRead
+            ? updated.filter((it) => !it.is_read)
+            : updated;
+        });
+        setUnreadCount(res.unread_count);
+        setMutedUnreadCount(res.muted_unread_count);
+        setCounts(res.counts);
+        setSyncedAt(res.synced_at);
+        broadcastSync(
+          res.unread_count,
+          res.muted_unread_count,
+          res.counts,
+          res.synced_at,
+          true,
+        );
+      } catch (err) {
+        setError(
+          err instanceof Error
+            ? err.message
+            : '알림 읽음 상태를 변경하지 못했습니다.',
+        );
+      } finally {
+        setBusyKey(null);
+      }
+    },
+    [unreadOnly, broadcastSync],
+  );
+
+  const handleMarkAllRead = useCallback(async () => {
+    setBusyKey('read-all');
+    setError(null);
+    try {
+      const payload: { kind?: NotificationKind; include_muted: boolean } = {
+        include_muted: includeMuted,
+      };
+      if (kindFilter !== 'all') payload.kind = kindFilter;
+
+      const res = await api<MutationSummaryResponse>(
+        '/notifications/read-all',
+        'POST',
+        payload,
+      );
+      setItems((prev) =>
+        unreadOnly
+          ? prev.filter((it) => !includeMuted && it.muted)
+          : prev.map((it) =>
+              includeMuted || !it.muted ? { ...it, is_read: true } : it,
+            ),
+      );
+      setUnreadCount(res.unread_count);
+      setMutedUnreadCount(res.muted_unread_count);
+      setCounts(res.counts);
+      setSyncedAt(res.synced_at);
+      broadcastSync(
+        res.unread_count,
+        res.muted_unread_count,
+        res.counts,
+        res.synced_at,
+        true,
+      );
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : '모든 알림을 읽음 처리하지 못했습니다.',
+      );
+    } finally {
+      setBusyKey(null);
+    }
+  }, [kindFilter, includeMuted, unreadOnly, broadcastSync]);
+
+  const handleToggleMuteChannel = useCallback(
+    async (channelId: string, nextMuted: boolean) => {
+      const key = `mute:${channelId}`;
+      setBusyKey(key);
+      setError(null);
+      try {
+        await api<MutationSummaryResponse>(
+          `/notifications/mutes/${encodeURIComponent(channelId)}`,
+          nextMuted ? 'PUT' : 'DELETE',
+        );
+        await loadNotifications({ silent: true, notifyTabs: true });
+      } catch (err) {
+        setError(
+          err instanceof Error
+            ? err.message
+            : nextMuted
+              ? '채널 음소거에 실패했습니다.'
+              : '채널 음소거 해제에 실패했습니다.',
+        );
+      } finally {
+        setBusyKey(null);
+      }
+    },
+    [loadNotifications],
+  );
+
+  const activeFilterLabel = useMemo(() => {
+    return FILTER_OPTIONS.find((f) => f.key === kindFilter)?.label ?? '전체';
+  }, [kindFilter]);
+
+  const canMarkAllRead = useMemo(() => {
+    const scopeUnread =
+      kindFilter === 'all' ? unreadCount : counts[kindFilter];
+    return scopeUnread > 0 || (includeMuted && mutedUnreadCount > 0);
+  }, [kindFilter, unreadCount, counts, includeMuted, mutedUnreadCount]);
+
+  return (
+    <div className="split" aria-label="통합 알림함">
+      <aside className="panel stack" aria-label="알림 필터 및 채널 음소거">
+        <div className="stack">
+          <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+            <strong className="row" style={{ alignItems: 'center', gap: '0.4rem' }}>
+              <Bell size={16} aria-hidden="true" />
+              알림함
+            </strong>
+            <span className="muted" aria-live="polite">
+              미확인 {unreadCount}건
+            </span>
+          </div>
+          <div className="muted" style={{ fontSize: '0.85rem' }}>
+            @{me.username} 통합 수신함
+          </div>
+        </div>
+
+        <nav className="stack" aria-label="알림 유형 필터">
+          {FILTER_OPTIONS.map((opt) => {
+            const badge = counts[opt.key];
+            const isSelected = kindFilter === opt.key;
+            return (
+              <button
+                key={opt.key}
+                type="button"
+                className={`row${isSelected ? ' selected' : ''}`}
+                style={{ justifyContent: 'space-between', alignItems: 'center', width: '100%' }}
+                aria-pressed={isSelected}
+                onClick={() => setKindFilter(opt.key)}
+              >
+                <span className="row" style={{ alignItems: 'center', gap: '0.45rem' }}>
+                  <KindIcon kind={opt.key} />
+                  <span>{opt.label}</span>
+                </span>
+                {badge > 0 && (
+                  <span aria-label={`${opt.label} 미확인 ${badge}건`}>
+                    {badge}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </nav>
+
+        <div className="stack" style={{ paddingTop: '0.5rem', borderTop: '1px solid currentColor', opacity: 0.9 }}>
+          <label className="row" style={{ alignItems: 'center', gap: '0.5rem', cursor: 'pointer' }}>
+            <input
+              type="checkbox"
+              checked={unreadOnly}
+              onChange={(e) => setUnreadOnly(e.target.checked)}
+            />
+            <span>읽지 않은 알림만 보기</span>
+          </label>
+          <label className="row" style={{ alignItems: 'center', gap: '0.5rem', cursor: 'pointer' }}>
+            <input
+              type="checkbox"
+              checked={includeMuted}
+              onChange={(e) => setIncludeMuted(e.target.checked)}
+            />
+            <span>
+              음소거된 채널 포함
+              {mutedUnreadCount > 0 ? ` (${mutedUnreadCount})` : ''}
+            </span>
+          </label>
+        </div>
+
+        <div className="stack" style={{ paddingTop: '0.5rem', borderTop: '1px solid currentColor', opacity: 0.9 }}>
+          <strong style={{ fontSize: '0.9rem' }}>음소거된 채널</strong>
+          {mutedChannels.length === 0 ? (
+            <p className="muted" style={{ margin: 0, fontSize: '0.85rem' }}>
+              음소거된 채널이 없습니다.
+            </p>
+          ) : (
+            <ul className="stack" style={{ listStyle: 'none', padding: 0, margin: 0 }}>
+              {mutedChannels.map((ch) => (
+                <li
+                  key={ch.channel_id}
+                  className="row"
+                  style={{ justifyContent: 'space-between', alignItems: 'center', gap: '0.4rem' }}
+                >
+                  <a
+                    href={`#서버/${ch.server_id}`}
+                    style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                    title={`#${ch.channel_name} 서버로 이동`}
+                  >
+                    #{ch.channel_name}
+                  </a>
+                  <button
+                    type="button"
+                    disabled={busyKey === `mute:${ch.channel_id}`}
+                    onClick={() => void handleToggleMuteChannel(ch.channel_id, false)}
+                    aria-label={`${ch.channel_name} 채널 음소거 해제`}
+                    title="음소거 해제"
+                  >
+                    <Volume2 size={14} aria-hidden="true" />
+                    해제
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </aside>
+
+      <section className="panel stack" aria-busy={loading || refreshing}>
+        <header
+          className="row"
+          style={{ justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem' }}
+        >
+          <div className="stack" style={{ gap: '0.2rem' }}>
+            <h2 style={{ margin: 0, fontSize: '1.1rem' }}>
+              {activeFilterLabel} 알림
+              {unreadOnly ? ' (미확인)' : ''}
+            </h2>
+            <span className="muted" style={{ fontSize: '0.82rem' }}>
+              {refreshing
+                ? '동기화 중...'
+                : syncedAt
+                  ? `마지막 동기화 ${formatSyncTime(syncedAt)}`
+                  : '실시간 동기화 대기 중'}
+            </span>
+          </div>
+
+          <div className="row" style={{ alignItems: 'center', gap: '0.5rem' }}>
+            <button
+              type="button"
+              disabled={loading || refreshing}
+              onClick={() => void loadNotifications({ silent: true })}
+              aria-label="알림 새로고침"
+            >
+              <RefreshCw size={14} aria-hidden="true" />
+              새로고침
+            </button>
+            <button
+              type="button"
+              className="primary"
+              disabled={!canMarkAllRead || busyKey === 'read-all'}
+              onClick={() => void handleMarkAllRead()}
+            >
+              <CheckCheck size={14} aria-hidden="true" />
+              모두 읽음
+            </button>
+          </div>
+        </header>
+
+        {error && (
+          <div
+            role="alert"
+            className="panel row"
+            style={{ justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}
+          >
+            <span className="danger row" style={{ alignItems: 'center', gap: '0.4rem' }}>
+              <AlertCircle size={16} aria-hidden="true" />
+              {error}
+            </span>
+            <button
+              type="button"
+              onClick={() => void loadNotifications()}
+            >
+              다시 시도
+            </button>
+          </div>
+        )}
+
+        {loading ? (
+          <div className="panel muted" role="status">
+            알림을 불러오는 중입니다...
+          </div>
+        ) : items.length === 0 ? (
+          <div className="panel stack muted" role="status" style={{ alignItems: 'flex-start' }}>
+            <strong>
+              {unreadOnly ? '읽지 않은 알림이 없습니다.' : '표시할 알림이 없습니다.'}
+            </strong>
+            <span style={{ fontSize: '0.88rem' }}>
+              팀 @멘션, 내 메시지에 대한 답장, 할당된 작업, 받은 친구 요청이 여기에 모입니다.
+            </span>
+          </div>
+        ) : (
+          <div className="scroll stack" role="feed" aria-label="알림 목록">
+            {items.map((item) => {
+              const isBusyRead = busyKey === `read:${item.id}`;
+              const isBusyMute =
+                item.channel_id !== null && busyKey === `mute:${item.channel_id}`;
+              const actorLabel = formatActor(item);
+              const statusText =
+                item.kind === 'task' ? taskStatusLabel(item.status) : null;
+
+              return (
+                <article
+                  key={item.id}
+                  className={`panel stack${item.is_read ? '' : ' selected'}`}
+                  aria-label={`${kindLabel(item.kind)} 알림${item.is_read ? ' (읽음)' : ' (미확인)'}`}
+                >
+                  <div
+                    className="row"
+                    style={{ justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}
+                  >
+                    <div className="row" style={{ alignItems: 'center', gap: '0.45rem' }}>
+                      <span className="row" style={{ alignItems: 'center', gap: '0.3rem', fontWeight: 600 }}>
+                        <KindIcon kind={item.kind} />
+                        {kindLabel(item.kind)}
+                      </span>
+                      {!item.is_read && <strong>· 새 알림</strong>}
+                      {item.channel_name && (
+                        <span className="muted">#{item.channel_name}</span>
+                      )}
+                      {statusText && (
+                        <span className="muted">[{statusText}]</span>
+                      )}
+                      {item.muted && <span className="muted">(음소거됨)</span>}
+                    </div>
+                    <time
+                      className="muted"
+                      dateTime={item.occurred_at}
+                      style={{ fontSize: '0.82rem' }}
+                    >
+                      {formatRelativeTime(item.occurred_at)}
+                    </time>
+                  </div>
+
+                  <div className="stack" style={{ gap: '0.25rem' }}>
+                    {item.kind === 'mention' && (
+                      <>
+                        <div>
+                          <strong>{actorLabel}</strong>님이 회원님을 멘션했습니다.
+                        </div>
+                        {item.body && <p style={{ margin: 0 }}>{item.body}</p>}
+                      </>
+                    )}
+
+                    {item.kind === 'reply' && (
+                      <>
+                        <div>
+                          <strong>{actorLabel}</strong>님이 회원님의 메시지에 답장했습니다.
+                        </div>
+                        {item.title && (
+                          <div className="muted" style={{ fontSize: '0.85rem' }}>
+                            원본: {item.title}
+                          </div>
+                        )}
+                        {item.body && <p style={{ margin: 0 }}>{item.body}</p>}
+                      </>
+                    )}
+
+                    {item.kind === 'task' && (
+                      <>
+                        <div>
+                          <strong>{item.title ?? '할당된 작업'}</strong>
+                        </div>
+                        {item.body && item.body !== item.title && (
+                          <p className="muted" style={{ margin: 0 }}>
+                            {item.body}
+                          </p>
+                        )}
+                      </>
+                    )}
+
+                    {item.kind === 'friend_request' && (
+                      <div>
+                        <strong>{actorLabel}</strong>님이 친구 요청을 보냈습니다.
+                      </div>
+                    )}
+                  </div>
+
+                  <div
+                    className="row"
+                    style={{ justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}
+                  >
+                    <a
+                      href={item.link}
+                      className="row"
+                      style={{ alignItems: 'center', gap: '0.3rem' }}
+                      onClick={() => {
+                        if (!item.is_read) {
+                          void handleToggleRead(item, true);
+                        }
+                      }}
+                    >
+                      <ExternalLink size={14} aria-hidden="true" />
+                      {item.kind === 'friend_request' ? '대화로 이동' : '서버로 이동'}
+                    </a>
+
+                    <div className="row" style={{ alignItems: 'center', gap: '0.4rem' }}>
+                      <button
+                        type="button"
+                        disabled={isBusyRead}
+                        onClick={() => void handleToggleRead(item, !item.is_read)}
+                      >
+                        {item.is_read ? (
+                          <>
+                            <RotateCcw size={14} aria-hidden="true" />
+                            읽지 않음
+                          </>
+                        ) : (
+                          <>
+                            <Check size={14} aria-hidden="true" />
+                            읽음 표시
+                          </>
+                        )}
+                      </button>
+
+                      {item.channel_id && (
+                        <button
+                          type="button"
+                          disabled={isBusyMute}
+                          onClick={() =>
+                            void handleToggleMuteChannel(item.channel_id!, !item.muted)
+                          }
+                        >
+                          {item.muted ? (
+                            <>
+                              <Volume2 size={14} aria-hidden="true" />
+                              음소거 해제
+                            </>
+                          ) : (
+                            <>
+                              <VolumeX size={14} aria-hidden="true" />
+                              채널 음소거
+                            </>
+                          )}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}

@@ -1,0 +1,3606 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { basicSetup } from 'codemirror';
+import { EditorView, keymap, placeholder, type ViewUpdate } from '@codemirror/view';
+import { Compartment, EditorSelection, EditorState } from '@codemirror/state';
+import { markdown } from '@codemirror/lang-markdown';
+import Markdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
+import {
+  AlertTriangle,
+  ArrowDown,
+  ArrowUp,
+  BookOpen,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Clock,
+  Copy,
+  Download,
+  Eye,
+  FileText,
+  History,
+  Info,
+  Layers,
+  Link2,
+  Lock,
+  Pencil,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Save,
+  Search,
+  Send,
+  Trash2,
+  Unlock,
+  Upload,
+  X,
+} from 'lucide-react';
+import { api, type Me } from './api';
+import Extras from './extras';
+
+export interface Note {
+  id: string;
+  title: string;
+  body: string;
+  version: number;
+  trashed: boolean;
+  owner: boolean;
+  approval_required: boolean;
+  can_edit: boolean;
+}
+
+interface NoteVersion {
+  version: number;
+  body: string;
+  title: string;
+}
+
+interface EditLease {
+  id: string;
+  fencing: number;
+  version: number;
+}
+
+interface DraftRecord {
+  target: string;
+  body: string;
+}
+
+interface ByteMeta {
+  rawBytes: Uint8Array | null;
+  originalNormalized: string;
+  hasBom: boolean;
+  lineEnding: 'crlf' | 'lf';
+  filename?: string;
+}
+
+interface ConflictPayload {
+  title: string;
+  body: string;
+  baseVersion: number;
+  savedAt: string;
+}
+
+interface DiffLine {
+  type: 'same' | 'add' | 'del';
+  text: string;
+  oldNum?: number;
+  newNum?: number;
+}
+
+type RichBlock =
+  | { type: 'markdown'; content: string }
+  | { type: 'callout'; variant: 'info' | 'tip' | 'warn' | 'danger'; title: string; content: string }
+  | { type: 'toggle'; summary: string; content: string }
+  | { type: 'columns'; columns: string[] };
+
+interface SlashItem {
+  id: string;
+  label: string;
+  keywords: string;
+  description: string;
+  snippet: string;
+  cursorOffset?: number;
+}
+
+interface TemplateItem {
+  id: string;
+  name: string;
+  description: string;
+  title: string;
+  body: string;
+}
+
+interface BacklinkEntry {
+  note: Note;
+  snippet: string;
+}
+
+type LeaseStatus = 'none' | 'acquiring' | 'active' | 'idle_released' | 'error' | 'proposal_mode';
+type SaveStatus = 'saved' | 'dirty' | 'saving' | 'error' | 'proposal_pending';
+type ViewMode = 'edit' | 'split' | 'preview';
+type SidebarTab = 'active' | 'shared' | 'trash';
+
+const HEARTBEAT_MS = 18_000;
+const IDLE_RELEASE_MS = 10 * 60 * 1000;
+const AUTOSAVE_DEBOUNCE_MS = 1_500;
+const CONFLICT_PREFIX = 'conflict:';
+
+const SLASH_ITEMS: SlashItem[] = [
+  {
+    id: 'h1',
+    label: '제목 1',
+    keywords: 'h1 heading 제목 대제목',
+    description: '큰 섹션 제목',
+    snippet: '# ',
+  },
+  {
+    id: 'h2',
+    label: '제목 2',
+    keywords: 'h2 heading 제목 중제목',
+    description: '하위 섹션 제목',
+    snippet: '## ',
+  },
+  {
+    id: 'h3',
+    label: '제목 3',
+    keywords: 'h3 heading 제목 소제목',
+    description: '작은 소제목',
+    snippet: '### ',
+  },
+  {
+    id: 'checklist',
+    label: '체크리스트',
+    keywords: 'todo task check 할일 체크리스트',
+    description: '할 일 목록 삽입',
+    snippet: '- [ ] 첫 번째 작업\n- [ ] 두 번째 작업\n',
+  },
+  {
+    id: 'table',
+    label: '표 (GFM)',
+    keywords: 'table 표 테이블',
+    description: '3열 마크다운 표',
+    snippet: '| 항목 | 내용 | 상태 |\n| --- | --- | --- |\n| 예시 | 설명 입력 | 진행 중 |\n',
+  },
+  {
+    id: 'code',
+    label: '코드 블록',
+    keywords: 'code fence 코드',
+    description: '언어 지정 코드 블록',
+    snippet: '```ts\n// 코드를 입력하세요\n```\n',
+    cursorOffset: 6,
+  },
+  {
+    id: 'callout-info',
+    label: '콜아웃 (정보)',
+    keywords: 'callout info note 콜아웃 정보 참고',
+    description: '정보 강조 박스',
+    snippet: ':::callout info 참고\n핵심 안내 내용을 입력하세요.\n:::\n',
+    cursorOffset: 20,
+  },
+  {
+    id: 'callout-tip',
+    label: '콜아웃 (팁)',
+    keywords: 'callout tip 콜아웃 팁',
+    description: '실용적인 팁 강조',
+    snippet: ':::callout tip 팁\n작업에 도움이 되는 팁을 입력하세요.\n:::\n',
+    cursorOffset: 18,
+  },
+  {
+    id: 'callout-warn',
+    label: '콜아웃 (주의)',
+    keywords: 'callout warn warning 콜아웃 주의',
+    description: '주의 사항 강조',
+    snippet: ':::callout warn 주의\n주의해야 할 사항을 입력하세요.\n:::\n',
+    cursorOffset: 20,
+  },
+  {
+    id: 'callout-danger',
+    label: '콜아웃 (경고)',
+    keywords: 'callout danger caution 콜아웃 경고 위험',
+    description: '중요한 위험 경고',
+    snippet: ':::callout danger 경고\n중요한 경고 내용을 입력하세요.\n:::\n',
+    cursorOffset: 22,
+  },
+  {
+    id: 'toggle',
+    label: '토글 (접기/펼치기)',
+    keywords: 'toggle details collapse 토글 접기 펼치기',
+    description: '접고 펼칠 수 있는 상세 블록',
+    snippet: ':::toggle 세부 내용 펼치기\n여기에 상세 설명을 입력하세요.\n:::\n',
+    cursorOffset: 22,
+  },
+  {
+    id: 'columns',
+    label: '2단 컬럼',
+    keywords: 'columns layout grid 컬럼 단 나누기',
+    description: '좌우 2단 레이아웃 블록',
+    snippet: ':::columns\n:::col\n### 왼쪽 컬럼\n내용을 입력하세요.\n:::\n:::col\n### 오른쪽 컬럼\n내용을 입력하세요.\n:::\n:::\n',
+  },
+  {
+    id: 'wikilink',
+    label: '위키 링크',
+    keywords: 'wiki link backlink 위키 링크 문서',
+    description: '다른 문서로 연결 [[문서 제목]]',
+    snippet: '[[문서 제목]]',
+    cursorOffset: 2,
+  },
+  {
+    id: 'quote',
+    label: '인용구',
+    keywords: 'quote blockquote 인용',
+    description: '인용문 블록',
+    snippet: '> ',
+  },
+  {
+    id: 'divider',
+    label: '구분선',
+    keywords: 'hr divider line 구분선',
+    description: '수평 구분선',
+    snippet: '\n---\n\n',
+  },
+  {
+    id: 'today',
+    label: '오늘 날짜',
+    keywords: 'date today 날짜 오늘',
+    description: 'YYYY-MM-DD 형식 날짜',
+    snippet: new Date().toISOString().slice(0, 10),
+  },
+];
+
+const TEMPLATES: TemplateItem[] = [
+  {
+    id: 'meeting',
+    name: '회의록',
+    description: '안건, 결정 사항, 후속 액션 아이템 정리',
+    title: `회의록 (${new Date().toISOString().slice(0, 10)})`,
+    body: `# 회의록\n\n:::callout info 회의 개요\n- **일시**: ${new Date().toISOString().slice(0, 10)}\n- **참석자**: \n- **관련 문서**: [[프로젝트 홈]]\n:::\n\n## 주요 안건\n1. 현황 공유\n2. 이슈 논의\n\n## 결정 사항\n- \n\n## 액션 아이템\n- [ ] 담당자 / 기한 / 할 일\n\n:::toggle 참고 자료 및 메모\n추가 메모를 여기에 정리하세요.\n:::\n`,
+  },
+  {
+    id: 'rfc',
+    name: '기술 설계서 (RFC)',
+    description: '배경, 목표, 대안 비교 및 마이그레이션 계획',
+    title: '기술 설계서: 제목 입력',
+    body: `# 기술 설계서\n\n:::callout warn 검토 상태\n초안 작성 중입니다. 관련 문서는 [[아키텍처 개요]]를 참고하세요.\n:::\n\n## 1. 배경 및 문제 정의\n현재 해결하려는 문제를 구체적으로 서술합니다.\n\n## 2. 제안 아키텍처\n\n:::columns\n:::col\n### 장점\n- 유지보수 용이\n- 확장성 확보\n:::\n:::col\n### 리스크 및 완화 방안\n- 초기 마이그레이션 비용\n- 단계적 롤아웃 적용\n:::\n:::\n\n## 3. 검증 체크리스트\n- [ ] 단위/통합 테스트 통과\n- [ ] 권한 및 보안 검토 완료\n- [ ] 모니터링 지표 설정\n`,
+  },
+  {
+    id: 'weekly',
+    name: '주간 업무 보고',
+    description: '완료 업무, 진행 중 항목, 차주 계획 및 이슈',
+    title: `주간 보고 (${new Date().toISOString().slice(0, 10)})`,
+    body: `# 주간 업무 보고\n\n:::columns\n:::col\n## 이번 주 완료\n- [x] 핵심 기능 구현\n- [x] 코드 리뷰 반영\n:::\n:::col\n## 다음 주 계획\n- [ ] 통합 검증\n- [ ] 문서 업데이트\n:::\n:::\n\n## 주요 이슈 및 지원 요청\n:::callout tip 공유 사항\n차단 요소가 있으면 여기에 기록하세요.\n:::\n\n| 과제 | 상태 | 비고 |\n| --- | --- | --- |\n| 과제 A | 진행 중 | [[관련 스펙]] |\n`,
+  },
+  {
+    id: 'postmortem',
+    name: '장애 회고서',
+    description: '타임라인, 근본 원인 분석, 재발 방지 대책',
+    title: `장애 회고 (${new Date().toISOString().slice(0, 10)})`,
+    body: `# 장애 회고서\n\n:::callout danger 영향 요약\n- **발생 시각**: \n- **복구 시각**: \n- **영향 범위**: \n:::\n\n## 타임라인\n| 시각 | 이벤트 | 조치 |\n| --- | --- | --- |\n| 00:00 | 경보 발생 | 원인 파악 시작 |\n\n## 근본 원인\n\n:::toggle 상세 로그 및 근거\n\`\`\`text\n여기에 주요 로그를 첨부하세요.\n\`\`\`\n:::\n\n## 재발 방지 액션\n- [ ] 단기 조치\n- [ ] 구조적 개선\n`,
+  },
+  {
+    id: 'wiki',
+    name: '지식 베이스 문서',
+    description: '요약, FAQ 토글, 관련 위키 링크 구성',
+    title: '새 지식 문서',
+    body: `# 문서 제목\n\n:::callout info 요약\n이 문서에서 다루는 핵심 개념을 한두 문장으로 요약합니다.\n:::\n\n## 핵심 개념\n내용을 작성하세요.\n\n## 자주 묻는 질문\n:::toggle Q. 언제 이 가이드를 사용하나요?\n관련 업무를 시작하기 전에 기본 절차로 참고합니다.\n:::\n\n## 관련 문서\n- [[시작 가이드]]\n`,
+  },
+];
+
+function newIdempotencyKey(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  const bytes = new Uint8Array(16);
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < 16; i += 1) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+function analyzeTextFormat(raw: string): {
+  text: string;
+  hasBom: boolean;
+  lineEnding: 'crlf' | 'lf';
+} {
+  const hasBom = raw.startsWith('\uFEFF');
+  const withoutBom = hasBom ? raw.slice(1) : raw;
+  const lineEnding: 'crlf' | 'lf' = withoutBom.includes('\r\n') ? 'crlf' : 'lf';
+  const text = withoutBom.replace(/\r\n/g, '\n');
+  return { text, hasBom, lineEnding };
+}
+
+function formatTextForStorage(text: string, hasBom: boolean, lineEnding: 'crlf' | 'lf'): string {
+  const normalized = text.replace(/\r\n/g, '\n');
+  const withEol = lineEnding === 'crlf' ? normalized.replace(/\n/g, '\r\n') : normalized;
+  return (hasBom ? '\uFEFF' : '') + withEol;
+}
+
+function decodeImportedBytes(bytes: Uint8Array): {
+  text: string;
+  hasBom: boolean;
+  lineEnding: 'crlf' | 'lf';
+} {
+  const hasBom = bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf;
+  const slice = hasBom ? bytes.subarray(3) : bytes;
+  const decoder = new TextDecoder('utf-8', { fatal: false });
+  const decoded = decoder.decode(slice);
+  const lineEnding: 'crlf' | 'lf' = decoded.includes('\r\n') ? 'crlf' : 'lf';
+  const text = decoded.replace(/\r\n/g, '\n');
+  return { text, hasBom, lineEnding };
+}
+
+function encodeExportBytes(currentText: string, meta?: ByteMeta): Uint8Array<ArrayBuffer> {
+  if (meta && meta.rawBytes && currentText === meta.originalNormalized) {
+    const exact = new Uint8Array(meta.rawBytes.byteLength);
+    exact.set(meta.rawBytes);
+    return exact;
+  }
+  const hasBom = meta?.hasBom ?? false;
+  const lineEnding = meta?.lineEnding ?? 'lf';
+  const normalized = currentText.replace(/\r\n/g, '\n');
+  const withEol = lineEnding === 'crlf' ? normalized.replace(/\n/g, '\r\n') : normalized;
+  const encoded = new TextEncoder().encode(withEol);
+  if (!hasBom) {
+    const out = new Uint8Array(encoded.byteLength);
+    out.set(encoded);
+    return out;
+  }
+  const out = new Uint8Array(3 + encoded.byteLength);
+  out[0] = 0xef;
+  out[1] = 0xbb;
+  out[2] = 0xbf;
+  out.set(encoded, 3);
+  return out;
+}
+
+function serializeConflictDraft(payload: ConflictPayload): string {
+  return JSON.stringify({ __synalogue_conflict: 1, ...payload });
+}
+
+function parseConflictDraft(raw: string, fallbackTitle: string): ConflictPayload {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (
+      parsed &&
+      typeof parsed === 'object' &&
+      '__synalogue_conflict' in parsed &&
+      typeof (parsed as Record<string, unknown>).body === 'string'
+    ) {
+      const rec = parsed as Record<string, unknown>;
+      return {
+        title: typeof rec.title === 'string' ? rec.title : fallbackTitle,
+        body: rec.body as string,
+        baseVersion: typeof rec.baseVersion === 'number' ? rec.baseVersion : 0,
+        savedAt: typeof rec.savedAt === 'string' ? rec.savedAt : '',
+      };
+    }
+  } catch {
+    // Plain text fallback for externally saved conflict drafts
+  }
+  return {
+    title: fallbackTitle,
+    body: raw,
+    baseVersion: 0,
+    savedAt: '',
+  };
+}
+
+function isConflictError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+  return /409|412|conflict|충돌|버전|잠금|만료|if-match|stale|precondition|fencing/i.test(msg);
+}
+
+function stripCodeForLinkScan(text: string): string {
+  const lines = text.replace(/\r\n/g, '\n').split('\n');
+  const out: string[] = [];
+  let inFence = false;
+  for (const line of lines) {
+    if (/^\s*```/.test(line)) {
+      inFence = !inFence;
+      out.push('');
+      continue;
+    }
+    if (inFence) {
+      out.push('');
+      continue;
+    }
+    out.push(line.replace(/`[^`]*`/g, ''));
+  }
+  return out.join('\n');
+}
+
+function extractWikiLinks(body: string): { target: string; label: string }[] {
+  const cleaned = stripCodeForLinkScan(body);
+  const regex = /\[\[([^\]|\n]+?)(?:\|([^\]\n]+?))?\]\]/g;
+  const results: { target: string; label: string }[] = [];
+  const seen = new Set<string>();
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(cleaned)) !== null) {
+    const target = match[1].trim();
+    const label = (match[2] ?? match[1]).trim();
+    if (!target) continue;
+    const key = target.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      results.push({ target, label });
+    }
+  }
+  return results;
+}
+
+function preprocessWikiLinksForMarkdown(body: string): string {
+  const lines = body.replace(/\r\n/g, '\n').split('\n');
+  let inFence = false;
+  return lines
+    .map((line) => {
+      if (/^\s*```/.test(line)) {
+        inFence = !inFence;
+        return line;
+      }
+      if (inFence) return line;
+      const segments = line.split(/(`[^`]*`)/g);
+      return segments
+        .map((seg) => {
+          if (seg.startsWith('`') && seg.endsWith('`')) return seg;
+          return seg.replace(/\[\[([^\]|\n]+?)(?:\|([^\]\n]+?))?\]\]/g, (_m, rawTarget: string, rawLabel?: string) => {
+            const target = rawTarget.trim();
+            const label = (rawLabel ?? rawTarget).trim();
+            if (!target) return _m;
+            return `[${label}](#wikilink:${encodeURIComponent(target)})`;
+          });
+        })
+        .join('');
+    })
+    .join('\n');
+}
+
+function parseRichBlocks(text: string): RichBlock[] {
+  const lines = text.replace(/\r\n/g, '\n').split('\n');
+  const blocks: RichBlock[] = [];
+  let mdBuf: string[] = [];
+
+  const flushMd = () => {
+    if (mdBuf.length > 0) {
+      const joined = mdBuf.join('\n');
+      if (joined.trim().length > 0) {
+        blocks.push({ type: 'markdown', content: joined });
+      }
+      mdBuf = [];
+    }
+  };
+
+  let i = 0;
+  let inFence = false;
+
+  while (i < lines.length) {
+    const line = lines[i];
+
+    if (/^\s*```/.test(line)) {
+      inFence = !inFence;
+      mdBuf.push(line);
+      i += 1;
+      continue;
+    }
+
+    if (inFence) {
+      mdBuf.push(line);
+      i += 1;
+      continue;
+    }
+
+    // GitHub-style blockquote alerts: > [!NOTE|TIP|WARNING|CAUTION|IMPORTANT]
+    const ghAlert = line.match(/^>\s*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*(.*)$/i);
+    if (ghAlert) {
+      flushMd();
+      const kind = ghAlert[1].toUpperCase();
+      const variant: 'info' | 'tip' | 'warn' | 'danger' =
+        kind === 'TIP' ? 'tip' : kind === 'WARNING' ? 'warn' : kind === 'CAUTION' ? 'danger' : 'info';
+      const defaultTitle =
+        kind === 'TIP'
+          ? '팁'
+          : kind === 'WARNING'
+            ? '주의'
+            : kind === 'CAUTION'
+              ? '경고'
+              : kind === 'IMPORTANT'
+                ? '중요'
+                : '참고';
+      const title = ghAlert[2].trim() || defaultTitle;
+      const inner: string[] = [];
+      i += 1;
+      while (i < lines.length && /^>\s?/.test(lines[i])) {
+        inner.push(lines[i].replace(/^>\s?/, ''));
+        i += 1;
+      }
+      blocks.push({ type: 'callout', variant, title, content: inner.join('\n') });
+      continue;
+    }
+
+    // Custom :::callout [variant] [title]
+    const calloutMatch = line.match(/^:::callout(?:\s+(info|tip|warn|danger))?(?:\s+(.*))?$/i);
+    if (calloutMatch) {
+      flushMd();
+      const rawVar = (calloutMatch[1] ?? 'info').toLowerCase();
+      const variant: 'info' | 'tip' | 'warn' | 'danger' =
+        rawVar === 'tip' || rawVar === 'warn' || rawVar === 'danger' ? rawVar : 'info';
+      const defaultTitle =
+        variant === 'tip' ? '팁' : variant === 'warn' ? '주의' : variant === 'danger' ? '경고' : '참고';
+      const title = (calloutMatch[2] ?? '').trim() || defaultTitle;
+      const inner: string[] = [];
+      i += 1;
+      let depth = 1;
+      let innerFence = false;
+      while (i < lines.length && depth > 0) {
+        if (/^\s*```/.test(lines[i])) innerFence = !innerFence;
+        if (!innerFence) {
+          if (/^:::(callout|toggle|columns|col)\b/i.test(lines[i])) {
+            depth += 1;
+          } else if (/^:::\s*$/.test(lines[i])) {
+            depth -= 1;
+            if (depth === 0) {
+              i += 1;
+              break;
+            }
+          }
+        }
+        inner.push(lines[i]);
+        i += 1;
+      }
+      blocks.push({ type: 'callout', variant, title, content: inner.join('\n') });
+      continue;
+    }
+
+    // Custom :::toggle [summary]
+    const toggleMatch = line.match(/^:::toggle(?:\s+(.*))?$/i);
+    if (toggleMatch) {
+      flushMd();
+      const summary = (toggleMatch[1] ?? '').trim() || '세부 내용';
+      const inner: string[] = [];
+      i += 1;
+      let depth = 1;
+      let innerFence = false;
+      while (i < lines.length && depth > 0) {
+        if (/^\s*```/.test(lines[i])) innerFence = !innerFence;
+        if (!innerFence) {
+          if (/^:::(callout|toggle|columns|col)\b/i.test(lines[i])) {
+            depth += 1;
+          } else if (/^:::\s*$/.test(lines[i])) {
+            depth -= 1;
+            if (depth === 0) {
+              i += 1;
+              break;
+            }
+          }
+        }
+        inner.push(lines[i]);
+        i += 1;
+      }
+      blocks.push({ type: 'toggle', summary, content: inner.join('\n') });
+      continue;
+    }
+
+    // Custom :::columns
+    if (/^:::columns\s*$/i.test(line)) {
+      flushMd();
+      const inner: string[] = [];
+      i += 1;
+      let depth = 1;
+      let innerFence = false;
+      while (i < lines.length && depth > 0) {
+        if (/^\s*```/.test(lines[i])) innerFence = !innerFence;
+        if (!innerFence) {
+          if (/^:::(callout|toggle|columns|col)\b/i.test(lines[i])) {
+            depth += 1;
+          } else if (/^:::\s*$/.test(lines[i])) {
+            depth -= 1;
+            if (depth === 0) {
+              i += 1;
+              break;
+            }
+          }
+        }
+        inner.push(lines[i]);
+        i += 1;
+      }
+
+      // Parse :::col blocks inside :::columns (or ||| fallback)
+      const cols: string[] = [];
+      let ci = 0;
+      let foundColDirectives = false;
+      while (ci < inner.length) {
+        if (/^:::col\s*$/i.test(inner[ci])) {
+          foundColDirectives = true;
+          const colLines: string[] = [];
+          ci += 1;
+          let colDepth = 1;
+          let colFence = false;
+          while (ci < inner.length && colDepth > 0) {
+            if (/^\s*```/.test(inner[ci])) colFence = !colFence;
+            if (!colFence) {
+              if (/^:::(callout|toggle|columns|col)\b/i.test(inner[ci])) {
+                colDepth += 1;
+              } else if (/^:::\s*$/.test(inner[ci])) {
+                colDepth -= 1;
+                if (colDepth === 0) {
+                  ci += 1;
+                  break;
+                }
+              }
+            }
+            colLines.push(inner[ci]);
+            ci += 1;
+          }
+          cols.push(colLines.join('\n'));
+        } else {
+          ci += 1;
+        }
+      }
+      if (!foundColDirectives) {
+        const splitByBar = inner.join('\n').split(/\n\|\|\|\n/);
+        for (const chunk of splitByBar) {
+          if (chunk.trim()) cols.push(chunk);
+        }
+      }
+      blocks.push({ type: 'columns', columns: cols.length > 0 ? cols : [inner.join('\n')] });
+      continue;
+    }
+
+    mdBuf.push(line);
+    i += 1;
+  }
+
+  flushMd();
+  return blocks;
+}
+
+function computeLineDiff(oldText: string, newText: string): DiffLine[] {
+  const a = oldText.replace(/\r\n/g, '\n').split('\n');
+  const b = newText.replace(/\r\n/g, '\n').split('\n');
+  const m = a.length;
+  const n = b.length;
+
+  // Guard against huge quadratic DP tables
+  if (m * n > 250_000) {
+    const out: DiffLine[] = [];
+    const maxLen = Math.max(m, n);
+    for (let idx = 0; idx < maxLen; idx += 1) {
+      const av = idx < m ? a[idx] : undefined;
+      const bv = idx < n ? b[idx] : undefined;
+      if (av === bv && av !== undefined) {
+        out.push({ type: 'same', text: av, oldNum: idx + 1, newNum: idx + 1 });
+      } else {
+        if (av !== undefined) out.push({ type: 'del', text: av, oldNum: idx + 1 });
+        if (bv !== undefined) out.push({ type: 'add', text: bv, newNum: idx + 1 });
+      }
+    }
+    return out;
+  }
+
+  const dp: Uint32Array[] = Array.from({ length: m + 1 }, () => new Uint32Array(n + 1));
+  for (let i = m - 1; i >= 0; i -= 1) {
+    for (let j = n - 1; j >= 0; j -= 1) {
+      if (a[i] === b[j]) {
+        dp[i][j] = dp[i + 1][j + 1] + 1;
+      } else {
+        dp[i][j] = dp[i + 1][j] >= dp[i][j + 1] ? dp[i + 1][j] : dp[i][j + 1];
+      }
+    }
+  }
+
+  const result: DiffLine[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < m && j < n) {
+    if (a[i] === b[j]) {
+      result.push({ type: 'same', text: a[i], oldNum: i + 1, newNum: j + 1 });
+      i += 1;
+      j += 1;
+    } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+      result.push({ type: 'del', text: a[i], oldNum: i + 1 });
+      i += 1;
+    } else {
+      result.push({ type: 'add', text: b[j], newNum: j + 1 });
+      j += 1;
+    }
+  }
+  while (i < m) {
+    result.push({ type: 'del', text: a[i], oldNum: i + 1 });
+    i += 1;
+  }
+  while (j < n) {
+    result.push({ type: 'add', text: b[j], newNum: j + 1 });
+    j += 1;
+  }
+  return result;
+}
+
+function getAllBlocks(doc: EditorState['doc']): { start: number; end: number }[] {
+  const total = doc.lines;
+  const blocks: { start: number; end: number }[] = [];
+  let line = 1;
+
+  while (line <= total) {
+    const text = doc.line(line).text;
+    if (text.trim() === '') {
+      line += 1;
+      continue;
+    }
+
+    // Fenced code block
+    if (/^\s*```/.test(text)) {
+      const start = line;
+      line += 1;
+      while (line <= total && !/^\s*```/.test(doc.line(line).text)) {
+        line += 1;
+      }
+      const end = Math.min(line, total);
+      blocks.push({ start, end });
+      line = end + 1;
+      continue;
+    }
+
+    // Custom container block (:::callout, :::toggle, :::columns)
+    if (/^:::(callout|toggle|columns)\b/i.test(text)) {
+      const start = line;
+      let depth = 1;
+      let fence = false;
+      line += 1;
+      while (line <= total && depth > 0) {
+        const cur = doc.line(line).text;
+        if (/^\s*```/.test(cur)) fence = !fence;
+        if (!fence) {
+          if (/^:::(callout|toggle|columns|col)\b/i.test(cur)) depth += 1;
+          else if (/^:::\s*$/.test(cur)) depth -= 1;
+        }
+        if (depth === 0) break;
+        line += 1;
+      }
+      const end = Math.min(line, total);
+      blocks.push({ start, end });
+      line = end + 1;
+      continue;
+    }
+
+    // Contiguous non-empty lines (paragraph, list, table, blockquote)
+    const start = line;
+    line += 1;
+    while (line <= total) {
+      const cur = doc.line(line).text;
+      if (
+        cur.trim() === '' ||
+        /^\s*```/.test(cur) ||
+        /^:::(callout|toggle|columns)\b/i.test(cur)
+      ) {
+        break;
+      }
+      line += 1;
+    }
+    blocks.push({ start, end: line - 1 });
+  }
+
+  return blocks;
+}
+
+function moveLinesInView(view: EditorView, dir: 'up' | 'down'): boolean {
+  const { state } = view;
+  if (state.readOnly) return false;
+  const sel = state.selection.main;
+  const startLine = state.doc.lineAt(sel.from);
+  const endLine = state.doc.lineAt(sel.to);
+
+  if (dir === 'up') {
+    if (startLine.number <= 1) return false;
+    const prevLine = state.doc.line(startLine.number - 1);
+    const movingText = state.doc.sliceString(startLine.from, endLine.to);
+    const replacement = `${movingText}\n${prevLine.text}`;
+    const shift = prevLine.text.length + 1;
+    view.dispatch({
+      changes: { from: prevLine.from, to: endLine.to, insert: replacement },
+      selection: EditorSelection.range(sel.anchor - shift, sel.head - shift),
+      scrollIntoView: true,
+    });
+    return true;
+  }
+
+  if (endLine.number >= state.doc.lines) return false;
+  const nextLine = state.doc.line(endLine.number + 1);
+  const movingText = state.doc.sliceString(startLine.from, endLine.to);
+  const replacement = `${nextLine.text}\n${movingText}`;
+  const shift = nextLine.text.length + 1;
+  view.dispatch({
+    changes: { from: startLine.from, to: nextLine.to, insert: replacement },
+    selection: EditorSelection.range(sel.anchor + shift, sel.head + shift),
+    scrollIntoView: true,
+  });
+  return true;
+}
+
+function moveBlockInView(view: EditorView, dir: 'up' | 'down'): boolean {
+  const { state } = view;
+  if (state.readOnly) return false;
+  const sel = state.selection.main;
+  const cursorLine = state.doc.lineAt(sel.head).number;
+  const blocks = getAllBlocks(state.doc);
+  if (blocks.length < 2) return false;
+
+  const idx = blocks.findIndex((b) => cursorLine >= b.start && cursorLine <= b.end);
+  if (idx === -1) return false;
+
+  const targetIdx = dir === 'up' ? idx - 1 : idx + 1;
+  if (targetIdx < 0 || targetIdx >= blocks.length) return false;
+
+  const first = dir === 'up' ? blocks[targetIdx] : blocks[idx];
+  const second = dir === 'up' ? blocks[idx] : blocks[targetIdx];
+
+  const firstFrom = state.doc.line(first.start).from;
+  const firstTo = state.doc.line(first.end).to;
+  const secondFrom = state.doc.line(second.start).from;
+  const secondTo = state.doc.line(second.end).to;
+
+  const firstText = state.doc.sliceString(firstFrom, firstTo);
+  const betweenText = state.doc.sliceString(firstTo, secondFrom);
+  const secondText = state.doc.sliceString(secondFrom, secondTo);
+
+  const inserted = `${secondText}${betweenText}${firstText}`;
+  const cursorOffsetInCurrent =
+    dir === 'up' ? sel.head - secondFrom : sel.head - firstFrom;
+  const newCursor =
+    dir === 'up'
+      ? firstFrom + cursorOffsetInCurrent
+      : firstFrom + secondText.length + betweenText.length + cursorOffsetInCurrent;
+
+  view.dispatch({
+    changes: { from: firstFrom, to: secondTo, insert: inserted },
+    selection: EditorSelection.cursor(Math.max(firstFrom, Math.min(firstFrom + inserted.length, newCursor))),
+    scrollIntoView: true,
+  });
+  return true;
+}
+
+interface RichPreviewProps {
+  content: string;
+  notesByTitle: Map<string, Note>;
+  notesById: Map<string, Note>;
+  onNavigateWiki: (target: string) => void;
+}
+
+const CALLOUT_STYLES: Record<
+  'info' | 'tip' | 'warn' | 'danger',
+  { border: string; bg: string; heading: string }
+> = {
+  info: { border: '#3b82f6', bg: 'rgba(59, 130, 246, 0.08)', heading: '#1d4ed8' },
+  tip: { border: '#10b981', bg: 'rgba(16, 185, 129, 0.08)', heading: '#047857' },
+  warn: { border: '#f59e0b', bg: 'rgba(245, 158, 11, 0.1)', heading: '#92400e' },
+  danger: { border: '#ef4444', bg: 'rgba(239, 68, 68, 0.09)', heading: '#b91c1c' },
+};
+
+function RichPreview({ content, notesByTitle, notesById, onNavigateWiki }: RichPreviewProps) {
+  const blocks = useMemo(() => parseRichBlocks(content), [content]);
+
+  if (blocks.length === 0) {
+    return <p className="muted">미리볼 내용이 없습니다.</p>;
+  }
+
+  return (
+    <div className="stack" style={{ gap: '0.75rem' }}>
+      {blocks.map((block, idx) => {
+        if (block.type === 'callout') {
+          const palette = CALLOUT_STYLES[block.variant];
+          return (
+            <div
+              key={idx}
+              role="note"
+              style={{
+                borderLeft: `4px solid ${palette.border}`,
+                background: palette.bg,
+                borderRadius: '6px',
+                padding: '0.75rem 1rem',
+              }}
+            >
+              <div
+                className="row"
+                style={{
+                  alignItems: 'center',
+                  gap: '0.4rem',
+                  fontWeight: 600,
+                  color: palette.heading,
+                  marginBottom: '0.35rem',
+                }}
+              >
+                {block.variant === 'danger' || block.variant === 'warn' ? (
+                  <AlertTriangle size={15} aria-hidden="true" />
+                ) : (
+                  <Info size={15} aria-hidden="true" />
+                )}
+                <span>{block.title}</span>
+              </div>
+              <RichPreview
+                content={block.content}
+                notesByTitle={notesByTitle}
+                notesById={notesById}
+                onNavigateWiki={onNavigateWiki}
+              />
+            </div>
+          );
+        }
+
+        if (block.type === 'toggle') {
+          return (
+            <details
+              key={idx}
+              className="panel"
+              style={{ padding: '0.6rem 0.9rem', borderRadius: '6px' }}
+            >
+              <summary style={{ cursor: 'pointer', fontWeight: 600 }}>{block.summary}</summary>
+              <div style={{ marginTop: '0.6rem' }}>
+                <RichPreview
+                  content={block.content}
+                  notesByTitle={notesByTitle}
+                  notesById={notesById}
+                  onNavigateWiki={onNavigateWiki}
+                />
+              </div>
+            </details>
+          );
+        }
+
+        if (block.type === 'columns') {
+          return (
+            <div
+              key={idx}
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+                gap: '0.75rem',
+              }}
+            >
+              {block.columns.map((col, colIdx) => (
+                <div
+                  key={colIdx}
+                  className="panel"
+                  style={{ padding: '0.75rem', borderRadius: '6px', minWidth: 0 }}
+                >
+                  <RichPreview
+                    content={col}
+                    notesByTitle={notesByTitle}
+                    notesById={notesById}
+                    onNavigateWiki={onNavigateWiki}
+                  />
+                </div>
+              ))}
+            </div>
+          );
+        }
+
+        const transformed = preprocessWikiLinksForMarkdown(block.content);
+        return (
+          <div key={idx} style={{ lineHeight: 1.65, overflowWrap: 'anywhere' }}>
+            <Markdown
+              remarkPlugins={[remarkGfm]}
+              components={{
+                a: ({ href, children }) => {
+                  if (href && href.startsWith('#wikilink:')) {
+                    const target = decodeURIComponent(href.slice('#wikilink:'.length));
+                    const exists =
+                      notesByTitle.has(target.toLowerCase()) || notesById.has(target);
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => onNavigateWiki(target)}
+                        title={
+                          exists
+                            ? `문서 열기: ${target}`
+                            : `없는 문서입니다. 클릭하여 "${target}" 새로 만들기`
+                        }
+                        style={{
+                          display: 'inline',
+                          padding: '0 0.25rem',
+                          margin: '0 0.1rem',
+                          border: 'none',
+                          borderBottom: exists ? '1px solid currentColor' : '1px dashed #d97706',
+                          borderRadius: '3px',
+                          background: exists
+                            ? 'rgba(59, 130, 246, 0.1)'
+                            : 'rgba(245, 158, 11, 0.12)',
+                          color: exists ? '#2563eb' : '#92400e',
+                          cursor: 'pointer',
+                          font: 'inherit',
+                        }}
+                      >
+                        {children}
+                      </button>
+                    );
+                  }
+                  return (
+                    <a href={href} target="_blank" rel="noopener noreferrer">
+                      {children}
+                    </a>
+                  );
+                },
+                table: ({ children }) => (
+                  <div style={{ overflowX: 'auto', margin: '0.5rem 0' }}>
+                    <table style={{ borderCollapse: 'collapse', width: '100%' }}>{children}</table>
+                  </div>
+                ),
+                th: ({ children }) => (
+                  <th
+                    style={{
+                      border: '1px solid rgba(128,128,128,0.35)',
+                      padding: '0.4rem 0.6rem',
+                      textAlign: 'left',
+                      background: 'rgba(128,128,128,0.08)',
+                    }}
+                  >
+                    {children}
+                  </th>
+                ),
+                td: ({ children }) => (
+                  <td
+                    style={{
+                      border: '1px solid rgba(128,128,128,0.35)',
+                      padding: '0.4rem 0.6rem',
+                    }}
+                  >
+                    {children}
+                  </td>
+                ),
+                pre: ({ children }) => (
+                  <pre
+                    style={{
+                      overflowX: 'auto',
+                      padding: '0.75rem',
+                      borderRadius: '6px',
+                      background: 'rgba(128,128,128,0.1)',
+                    }}
+                  >
+                    {children}
+                  </pre>
+                ),
+              }}
+            >
+              {transformed}
+            </Markdown>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+export default function Editor({ me }: { me: Me }) {
+  const [allNotes, setAllNotes] = useState<Note[]>([]);
+  const [notes, setNotes] = useState<Note[]>([]);
+  const [searchQ, setSearchQ] = useState('');
+  const [sidebarTab, setSidebarTab] = useState<SidebarTab>('active');
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+
+  const [title, setTitle] = useState('');
+  const [body, setBody] = useState('');
+  const [loadingList, setLoadingList] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const [viewMode, setViewMode] = useState<ViewMode>('split');
+  const [lease, setLease] = useState<EditLease | null>(null);
+  const [leaseStatus, setLeaseStatus] = useState<LeaseStatus>('none');
+  const [saveStatus, setSaveStatus] = useState<SaveStatus>('saved');
+  const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
+  const [proposalSubmitting, setProposalSubmitting] = useState(false);
+
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [conflictOpen, setConflictOpen] = useState(false);
+
+  const [versionsOpen, setVersionsOpen] = useState(false);
+  const [versionsLoading, setVersionsLoading] = useState(false);
+  const [versions, setVersions] = useState<NoteVersion[]>([]);
+  const [compareVersion, setCompareVersion] = useState<number | null>(null);
+
+  const [linksPanelOpen, setLinksPanelOpen] = useState(false);
+  const [templatesOpen, setTemplatesOpen] = useState(false);
+  const [newApprovalRequired, setNewApprovalRequired] = useState(false);
+
+  const [findOpen, setFindOpen] = useState(false);
+  const [findQuery, setFindQuery] = useState('');
+  const [replaceQuery, setReplaceQuery] = useState('');
+  const [findCaseSensitive, setFindCaseSensitive] = useState(false);
+  const [findMatchIndex, setFindMatchIndex] = useState(0);
+
+  const [slashMenu, setSlashMenu] = useState<{
+    open: boolean;
+    query: string;
+    from: number;
+    to: number;
+    activeIndex: number;
+  }>({ open: false, query: '', from: 0, to: 0, activeIndex: 0 });
+
+  const [byteMetaMap, setByteMetaMap] = useState<Record<string, ByteMeta>>({});
+
+  // Refs for stable closures, CodeMirror integration, and leak-free lease management
+  const editorHostRef = useRef<HTMLDivElement | null>(null);
+  const viewRef = useRef<EditorView | null>(null);
+  const readOnlyCompRef = useRef<Compartment>(new Compartment());
+  const editableCompRef = useRef<Compartment>(new Compartment());
+  const externalSyncRef = useRef(false);
+  const importNewInputRef = useRef<HTMLInputElement | null>(null);
+  const importReplaceInputRef = useRef<HTMLInputElement | null>(null);
+
+  const selectedIdRef = useRef<string | null>(null);
+  const selectedNoteRef = useRef<Note | null>(null);
+  const leaseRef = useRef<EditLease | null>(null);
+  const titleRef = useRef('');
+  const bodyRef = useRef('');
+  const byteMetaMapRef = useRef<Record<string, ByteMeta>>({});
+  const lastActivityRef = useRef<number>(Date.now());
+  const savingRef = useRef(false);
+  const pendingSaveRef = useRef(false);
+  const autosaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const heartbeatTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const idleTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const searchDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const saveActionRef = useRef<() => void>(() => {});
+  const onUserActivityRef = useRef<() => void>(() => {});
+  const onDocChangeRef = useRef<(nextText: string, view: EditorView) => void>(() => {});
+  const onSlashKeyRef = useRef<(key: string) => boolean>(() => false);
+  const findShortcutRef = useRef<() => void>(() => {});
+
+  const selectedNote = useMemo(
+    () =>
+      allNotes.find((n) => n.id === selectedId) ??
+      notes.find((n) => n.id === selectedId) ??
+      null,
+    [allNotes, notes, selectedId],
+  );
+
+  useEffect(() => {
+    selectedIdRef.current = selectedId;
+  }, [selectedId]);
+
+  useEffect(() => {
+    selectedNoteRef.current = selectedNote;
+  }, [selectedNote]);
+
+  useEffect(() => {
+    leaseRef.current = lease;
+  }, [lease]);
+
+  useEffect(() => {
+    titleRef.current = title;
+  }, [title]);
+
+  useEffect(() => {
+    bodyRef.current = body;
+  }, [body]);
+
+  useEffect(() => {
+    byteMetaMapRef.current = byteMetaMap;
+  }, [byteMetaMap]);
+
+  const canModifyCurrent = Boolean(
+    selectedNote && selectedNote.can_edit && !selectedNote.trashed,
+  );
+  const editorEditable = Boolean(
+    canModifyCurrent &&
+      (selectedNote?.approval_required ||
+        leaseStatus === 'active' ||
+        leaseStatus === 'idle_released' ||
+        leaseStatus === 'none' ||
+        leaseStatus === 'acquiring'),
+  );
+
+  const currentByteMeta = selectedNote ? byteMetaMap[selectedNote.id] : undefined;
+  const isUntouchedImportedBytes = Boolean(
+    currentByteMeta?.rawBytes && body === currentByteMeta.originalNormalized,
+  );
+
+  const serverNormalizedBody = useMemo(
+    () => (selectedNote ? analyzeTextFormat(selectedNote.body).text : ''),
+    [selectedNote],
+  );
+
+  const isDirty = Boolean(
+    selectedNote && (title !== selectedNote.title || body !== serverNormalizedBody),
+  );
+
+  const notesByTitle = useMemo(() => {
+    const map = new Map<string, Note>();
+    for (const n of allNotes) {
+      if (!n.trashed) {
+        map.set(n.title.trim().toLowerCase(), n);
+      }
+    }
+    return map;
+  }, [allNotes]);
+
+  const notesById = useMemo(() => {
+    const map = new Map<string, Note>();
+    for (const n of allNotes) {
+      map.set(n.id, n);
+    }
+    return map;
+  }, [allNotes]);
+
+  const outgoingLinks = useMemo(() => extractWikiLinks(body), [body]);
+
+  const backlinks = useMemo<BacklinkEntry[]>(() => {
+    if (!selectedNote) return [];
+    const targetTitle = selectedNote.title.trim().toLowerCase();
+    const targetId = selectedNote.id;
+    const list: BacklinkEntry[] = [];
+
+    for (const candidate of allNotes) {
+      if (candidate.id === selectedNote.id || candidate.trashed) continue;
+      const links = extractWikiLinks(candidate.body);
+      const matched = links.some(
+        (l) => l.target.toLowerCase() === targetTitle || l.target === targetId,
+      );
+      if (!matched) continue;
+
+      const lines = candidate.body.replace(/\r\n/g, '\n').split('\n');
+      const hitLine =
+        lines.find((ln) => {
+          const lower = ln.toLowerCase();
+          return (
+            lower.includes(`[[${targetTitle}]]`) ||
+            lower.includes(`[[${targetTitle}|`) ||
+            ln.includes(`[[${targetId}`)
+          );
+        }) ?? lines[0] ?? '';
+
+      list.push({
+        note: candidate,
+        snippet: hitLine.trim().slice(0, 120),
+      });
+    }
+    return list;
+  }, [allNotes, selectedNote]);
+
+  const filteredSlashItems = useMemo(() => {
+    const q = slashMenu.query.trim().toLowerCase();
+    if (!q) return SLASH_ITEMS;
+    return SLASH_ITEMS.filter(
+      (item) =>
+        item.label.toLowerCase().includes(q) ||
+        item.keywords.toLowerCase().includes(q) ||
+        item.description.toLowerCase().includes(q),
+    );
+  }, [slashMenu.query]);
+
+  const visibleSidebarNotes = useMemo(() => {
+    return notes.filter((n) => {
+      if (sidebarTab === 'trash') return n.trashed;
+      if (sidebarTab === 'shared') return !n.trashed && !n.owner;
+      return !n.trashed;
+    });
+  }, [notes, sidebarTab]);
+
+  const sidebarCounts = useMemo(() => {
+    let active = 0;
+    let shared = 0;
+    let trash = 0;
+    for (const n of notes) {
+      if (n.trashed) trash += 1;
+      else {
+        active += 1;
+        if (!n.owner) shared += 1;
+      }
+    }
+    return { active, shared, trash };
+  }, [notes]);
+
+  const findMatches = useMemo(() => {
+    if (!findOpen || !findQuery) return [];
+    const haystack = findCaseSensitive ? body : body.toLowerCase();
+    const needle = findCaseSensitive ? findQuery : findQuery.toLowerCase();
+    const matches: { from: number; to: number }[] = [];
+    if (!needle) return matches;
+    let pos = 0;
+    while (pos <= haystack.length) {
+      const idx = haystack.indexOf(needle, pos);
+      if (idx === -1) break;
+      matches.push({ from: idx, to: idx + needle.length });
+      pos = idx + Math.max(1, needle.length);
+      if (matches.length >= 2000) break;
+    }
+    return matches;
+  }, [body, findOpen, findQuery, findCaseSensitive]);
+
+  const currentConflictRaw = selectedNote ? drafts[`${CONFLICT_PREFIX}${selectedNote.id}`] : undefined;
+  const currentConflict = useMemo(() => {
+    if (!selectedNote || !currentConflictRaw) return null;
+    return parseConflictDraft(currentConflictRaw, selectedNote.title);
+  }, [selectedNote, currentConflictRaw]);
+
+  const syncEditorContent = useCallback((nextText: string) => {
+    const view = viewRef.current;
+    if (!view) return;
+    const current = view.state.doc.toString();
+    if (current === nextText) return;
+    externalSyncRef.current = true;
+    try {
+      view.dispatch({
+        changes: { from: 0, to: current.length, insert: nextText },
+      });
+    } finally {
+      externalSyncRef.current = false;
+    }
+  }, []);
+
+  const clearLeaseTimers = useCallback(() => {
+    if (heartbeatTimerRef.current) {
+      clearInterval(heartbeatTimerRef.current);
+      heartbeatTimerRef.current = null;
+    }
+    if (idleTimerRef.current) {
+      clearInterval(idleTimerRef.current);
+      idleTimerRef.current = null;
+    }
+    if (autosaveTimerRef.current) {
+      clearTimeout(autosaveTimerRef.current);
+      autosaveTimerRef.current = null;
+    }
+  }, []);
+
+  const releaseLeaseApi = useCallback(async (noteId: string, targetLease: EditLease) => {
+    try {
+      await api(
+        `/notes/${encodeURIComponent(noteId)}/edit-leases/${encodeURIComponent(targetLease.id)}`,
+        'DELETE',
+        undefined,
+        { 'X-Edit-Lease': `${targetLease.id}:${targetLease.fencing}` },
+      );
+    } catch {
+      // Best-effort release
+    }
+  }, []);
+
+  const saveConflictDraft = useCallback(
+    async (noteId: string, draftTitle: string, draftBody: string, baseVersion: number) => {
+      const target = `${CONFLICT_PREFIX}${noteId}`;
+      const serialized = serializeConflictDraft({
+        title: draftTitle,
+        body: draftBody,
+        baseVersion,
+        savedAt: new Date().toISOString(),
+      });
+      try {
+        await api('/drafts', 'PUT', { target, body: serialized });
+        setDrafts((prev) => ({ ...prev, [target]: serialized }));
+        setConflictOpen(true);
+      } catch (err) {
+        setError(
+          `충돌 복구 초안 저장 실패: ${err instanceof Error ? err.message : '알 수 없는 오류'}`,
+        );
+      }
+    },
+    [],
+  );
+
+  const deleteConflictDraft = useCallback(async (noteId: string) => {
+    const target = `${CONFLICT_PREFIX}${noteId}`;
+    await api('/drafts', 'PUT', { target, body: '' });
+    setDrafts((prev) => {
+      const next = { ...prev };
+      delete next[target];
+      return next;
+    });
+    setConflictOpen(false);
+  }, []);
+
+  const fetchDrafts = useCallback(async () => {
+    try {
+      const list = await api<DraftRecord[]>('/drafts');
+      const map: Record<string, string> = {};
+      for (const item of list ?? []) {
+        if (item.target && item.body) {
+          map[item.target] = item.body;
+        }
+      }
+      setDrafts(map);
+    } catch {
+      // Drafts fetch is non-blocking on initial render
+    }
+  }, []);
+
+  const load = useCallback(
+    async (qOverride?: string) => {
+      const query = qOverride !== undefined ? qOverride : searchQ;
+      setLoadingList(true);
+      setError(null);
+      try {
+        const fetched = await api<Note[]>(`/notes?q=${encodeURIComponent(query)}`);
+        const safeList = Array.isArray(fetched) ? fetched : [];
+        setNotes(safeList);
+
+        if (query.trim() === '') {
+          setAllNotes(safeList);
+        } else {
+          try {
+            const full = await api<Note[]>('/notes?q=');
+            if (Array.isArray(full)) setAllNotes(full);
+          } catch {
+            // Keep prior allNotes if full fetch fails
+          }
+        }
+        await fetchDrafts();
+
+        setSelectedId((prev) => {
+          if (prev && safeList.some((n) => n.id === prev)) return prev;
+          const requested = location.hash.split("/")[1];
+          if (!prev && safeList.some(n => n.id === requested)) return requested;
+          const firstActive = safeList.find((n) => !n.trashed);
+          return prev ?? firstActive?.id ?? safeList[0]?.id ?? null;
+        });
+      } catch (err) {
+        setError(err instanceof Error ? err.message : '문서 목록을 불러오지 못했습니다.');
+      } finally {
+        setLoadingList(false);
+      }
+    },
+    [searchQ, fetchDrafts],
+  );
+
+  // Initial load
+  useEffect(() => {
+    void load('');
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Debounced sidebar search
+  const handleSearchChange = (value: string) => {
+    setSearchQ(value);
+    if (searchDebounceRef.current) clearTimeout(searchDebounceRef.current);
+    searchDebounceRef.current = setTimeout(() => {
+      void load(value);
+    }, 280);
+  };
+
+  const acquireLease = useCallback(
+    async (note: Note): Promise<EditLease | null> => {
+      if (!note.can_edit || note.trashed || note.approval_required) {
+        setLease(null);
+        setLeaseStatus(note.approval_required && note.can_edit && !note.trashed ? 'proposal_mode' : 'none');
+        return null;
+      }
+
+      setLeaseStatus('acquiring');
+      try {
+        const acquired = await api<EditLease>(
+          `/notes/${encodeURIComponent(note.id)}/edit-leases`,
+          'POST',
+          {},
+        );
+
+        // Guard against race if user switched away during POST
+        if (selectedIdRef.current !== note.id) {
+          void releaseLeaseApi(note.id, acquired);
+          return null;
+        }
+
+        leaseRef.current = acquired;
+        setLease(acquired);
+        setLeaseStatus('active');
+        lastActivityRef.current = Date.now();
+
+        if (acquired.version > note.version) {
+          setNotice(`서버에 더 최신 버전(v${acquired.version})이 있어 문서를 새로 불러옵니다.`);
+          void load();
+        }
+        return acquired;
+      } catch (err) {
+        if (selectedIdRef.current === note.id) {
+          setLease(null);
+          setLeaseStatus('error');
+          setError(
+            `편집 잠금 획득 실패: ${err instanceof Error ? err.message : '다른 사용자가 편집 중일 수 있습니다.'}`,
+          );
+        }
+        return null;
+      }
+    },
+    [load, releaseLeaseApi],
+  );
+
+  const performSave = useCallback(
+    async (options?: { manual?: boolean; forceText?: { title: string; body: string } }) => {
+      const note = selectedNoteRef.current;
+      if (!note || !note.can_edit || note.trashed) return;
+
+      const curTitle = options?.forceText?.title ?? titleRef.current;
+      const curBody = options?.forceText?.body ?? bodyRef.current;
+      const curMeta = byteMetaMapRef.current[note.id];
+      const storageBody = curMeta
+        ? formatTextForStorage(curBody, curMeta.hasBom, curMeta.lineEnding)
+        : curBody;
+
+      // Approval-required notes submit proposals manually, no edit lease
+      if (note.approval_required) {
+        if (!options?.manual) return;
+        setProposalSubmitting(true);
+        setError(null);
+        try {
+          await api(`/notes/${encodeURIComponent(note.id)}/proposals`, 'POST', {
+            title: curTitle,
+            body: storageBody,
+            version: note.version,
+          });
+          setSaveStatus('saved');
+          setLastSavedAt(new Date().toLocaleTimeString('ko-KR'));
+          setNotice('변경 제안이 제출되었습니다. 문서 소유자의 승인 후 반영됩니다.');
+          void load();
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : '변경 제안 제출에 실패했습니다.';
+          setError(msg);
+          setSaveStatus('error');
+          if (isConflictError(err)) {
+            await saveConflictDraft(note.id, curTitle, curBody, note.version);
+            void load();
+          }
+        } finally {
+          setProposalSubmitting(false);
+        }
+        return;
+      }
+
+      if (savingRef.current) {
+        pendingSaveRef.current = true;
+        return;
+      }
+
+      let activeLease = leaseRef.current;
+      if (!activeLease) {
+        activeLease = await acquireLease(note);
+        if (!activeLease) {
+          setSaveStatus('error');
+          await saveConflictDraft(note.id, curTitle, curBody, note.version);
+          return;
+        }
+      }
+
+      savingRef.current = true;
+      setSaveStatus('saving');
+      setError(null);
+      try {
+        const updated = await api<Note>(
+          `/notes/${encodeURIComponent(note.id)}`,
+          'PUT',
+          { title: curTitle, body: storageBody },
+          {
+            'If-Match': String(note.version),
+            'X-Edit-Lease': `${activeLease.id}:${activeLease.fencing}`,
+            'Idempotency-Key': newIdempotencyKey(),
+          },
+        );
+
+        setNotes((prev) => prev.map((n) => (n.id === updated.id ? updated : n)));
+        setAllNotes((prev) => prev.map((n) => (n.id === updated.id ? updated : n)));
+        selectedNoteRef.current = updated;
+
+        setByteMetaMap((prev) => {
+          const existing = prev[updated.id];
+          if (!existing) return prev;
+          const analyzed = analyzeTextFormat(updated.body);
+          return {
+            ...prev,
+            [updated.id]: {
+              ...existing,
+              rawBytes:
+                existing.rawBytes && analyzed.text === existing.originalNormalized
+                  ? existing.rawBytes
+                  : null,
+            },
+          };
+        });
+
+        setLastSavedAt(new Date().toLocaleTimeString('ko-KR'));
+        const latestNormalized = analyzeTextFormat(updated.body).text;
+        const stillDirty =
+          titleRef.current !== updated.title || bodyRef.current !== latestNormalized;
+        setSaveStatus(stillDirty ? 'dirty' : 'saved');
+        if (options?.manual) {
+          setNotice(`저장되었습니다 (v${updated.version}).`);
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '저장에 실패했습니다.';
+        setError(msg);
+        setSaveStatus('error');
+        if (isConflictError(err)) {
+          await saveConflictDraft(note.id, curTitle, curBody, note.version);
+          setNotice('버전 충돌 또는 잠금 오류가 감지되어 복구 초안으로 안전하게 백업했습니다.');
+          void load();
+        }
+      } finally {
+        savingRef.current = false;
+        if (pendingSaveRef.current) {
+          pendingSaveRef.current = false;
+          void performSave();
+        }
+      }
+    },
+    [acquireLease, load, saveConflictDraft],
+  );
+
+  const scheduleAutosave = useCallback(() => {
+    const note = selectedNoteRef.current;
+    if (!note || !note.can_edit || note.trashed) return;
+    if (note.approval_required) {
+      setSaveStatus('proposal_pending');
+      return;
+    }
+    setSaveStatus('dirty');
+    if (autosaveTimerRef.current) clearTimeout(autosaveTimerRef.current);
+    autosaveTimerRef.current = setTimeout(() => {
+      autosaveTimerRef.current = null;
+      void performSave();
+    }, AUTOSAVE_DEBOUNCE_MS);
+  }, [performSave]);
+
+  // Manage lease lifecycle when switching notes
+  useEffect(() => {
+    clearLeaseTimers();
+    setVersions([]);
+    setCompareVersion(null);
+    setVersionsOpen(false);
+    setSlashMenu((prev) => (prev.open ? { ...prev, open: false } : prev));
+
+    const note = selectedNote;
+    if (!note) {
+      setTitle('');
+      setBody('');
+      syncEditorContent('');
+      setLease(null);
+      setLeaseStatus('none');
+      setSaveStatus('saved');
+      return;
+    }
+
+    const analyzed = analyzeTextFormat(note.body);
+    setTitle(note.title);
+    setBody(analyzed.text);
+    syncEditorContent(analyzed.text);
+    setSaveStatus(note.approval_required ? 'saved' : 'saved');
+    setLastSavedAt(null);
+
+    // Record format metadata if not already tracked from raw file import
+    setByteMetaMap((prev) => {
+      if (prev[note.id]) return prev;
+      const rawBytes = new TextEncoder().encode(note.body);
+      return {
+        ...prev,
+        [note.id]: {
+          rawBytes,
+          originalNormalized: analyzed.text,
+          hasBom: analyzed.hasBom,
+          lineEnding: analyzed.lineEnding,
+        },
+      };
+    });
+
+    const hasConflict = Boolean(drafts[`${CONFLICT_PREFIX}${note.id}`]);
+    setConflictOpen(hasConflict);
+
+    if (note.can_edit && !note.trashed && !note.approval_required) {
+      void acquireLease(note);
+    } else {
+      setLease(null);
+      setLeaseStatus(
+        note.can_edit && !note.trashed && note.approval_required ? 'proposal_mode' : 'none',
+      );
+    }
+
+    const noteIdForCleanup = note.id;
+    return () => {
+      clearLeaseTimers();
+      const held = leaseRef.current;
+      if (held) {
+        leaseRef.current = null;
+        void releaseLeaseApi(noteIdForCleanup, held);
+      }
+    };
+  }, [selectedNote?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Heartbeat (18s) & Idle release (10min) timers while lease is active
+  useEffect(() => {
+    if (!lease || !selectedNote || selectedNote.approval_required) return;
+
+    const noteId = selectedNote.id;
+
+    heartbeatTimerRef.current = setInterval(() => {
+      const currentLease = leaseRef.current;
+      if (!currentLease || selectedIdRef.current !== noteId) return;
+      void api(
+        `/notes/${encodeURIComponent(noteId)}/edit-leases/${encodeURIComponent(currentLease.id)}`,
+        'PATCH',
+        undefined,
+        { 'X-Edit-Lease': `${currentLease.id}:${currentLease.fencing}` },
+      ).catch(async (err) => {
+        setLease(null);
+        leaseRef.current = null;
+        setLeaseStatus('error');
+        setError(
+          `편집 잠금 갱신 실패: ${err instanceof Error ? err.message : '잠금이 만료되었습니다.'}`,
+        );
+        const curNote = selectedNoteRef.current;
+        if (curNote) {
+          const srvText = analyzeTextFormat(curNote.body).text;
+          if (titleRef.current !== curNote.title || bodyRef.current !== srvText) {
+            await saveConflictDraft(noteId, titleRef.current, bodyRef.current, curNote.version);
+          }
+        }
+      });
+    }, HEARTBEAT_MS);
+
+    idleTimerRef.current = setInterval(() => {
+      const currentLease = leaseRef.current;
+      if (!currentLease || selectedIdRef.current !== noteId) return;
+      if (Date.now() - lastActivityRef.current >= IDLE_RELEASE_MS) {
+        const releaseIdle = async () => {
+          const curNote = selectedNoteRef.current;
+          if (curNote) {
+            const srvText = analyzeTextFormat(curNote.body).text;
+            if (titleRef.current !== curNote.title || bodyRef.current !== srvText) {
+              await performSave();
+            }
+          }
+          const latestLease = leaseRef.current;
+          if (latestLease) {
+            leaseRef.current = null;
+            setLease(null);
+            await releaseLeaseApi(noteId, latestLease);
+          }
+          setLeaseStatus('idle_released');
+          setNotice(
+            '10분 동안 입력이 없어 편집 잠금을 자동 해제했습니다. 편집을 재개하면 자동으로 다시 획득합니다.',
+          );
+        };
+        void releaseIdle();
+      }
+    }, 10_000);
+
+    return () => {
+      if (heartbeatTimerRef.current) {
+        clearInterval(heartbeatTimerRef.current);
+        heartbeatTimerRef.current = null;
+      }
+      if (idleTimerRef.current) {
+        clearInterval(idleTimerRef.current);
+        idleTimerRef.current = null;
+      }
+    };
+  }, [lease, selectedNote?.id, selectedNote?.approval_required, performSave, releaseLeaseApi, saveConflictDraft]);
+
+  // Keep refs updated for CodeMirror callbacks
+  saveActionRef.current = () => {
+    void performSave({ manual: true });
+  };
+
+  onUserActivityRef.current = () => {
+    lastActivityRef.current = Date.now();
+    const note = selectedNoteRef.current;
+    if (
+      note &&
+      note.can_edit &&
+      !note.trashed &&
+      !note.approval_required &&
+      leaseStatus === 'idle_released' &&
+      !leaseRef.current
+    ) {
+      void acquireLease(note);
+    }
+  };
+
+  const applySlashItem = useCallback((item: SlashItem, customRange?: { from: number; to: number }) => {
+    const view = viewRef.current;
+    if (!view || view.state.readOnly) return;
+    const sel = view.state.selection.main;
+    const from = customRange ? customRange.from : sel.from;
+    const to = customRange ? customRange.to : sel.to;
+    const insertText = item.id === 'today' ? new Date().toISOString().slice(0, 10) : item.snippet;
+    const cursorPos =
+      item.cursorOffset !== undefined ? from + item.cursorOffset : from + insertText.length;
+
+    view.dispatch({
+      changes: { from, to, insert: insertText },
+      selection: EditorSelection.cursor(cursorPos),
+      scrollIntoView: true,
+    });
+    view.focus();
+    setSlashMenu((prev) => ({ ...prev, open: false }));
+  }, []);
+
+  onSlashKeyRef.current = (key: string) => {
+    if (!slashMenu.open) return false;
+    if (key === 'Escape') {
+      setSlashMenu((prev) => ({ ...prev, open: false }));
+      return true;
+    }
+    if (filteredSlashItems.length === 0) return false;
+    if (key === 'ArrowDown') {
+      setSlashMenu((prev) => ({
+        ...prev,
+        activeIndex: (prev.activeIndex + 1) % filteredSlashItems.length,
+      }));
+      return true;
+    }
+    if (key === 'ArrowUp') {
+      setSlashMenu((prev) => ({
+        ...prev,
+        activeIndex:
+          (prev.activeIndex - 1 + filteredSlashItems.length) % filteredSlashItems.length,
+      }));
+      return true;
+    }
+    if (key === 'Enter' || key === 'Tab') {
+      const picked = filteredSlashItems[slashMenu.activeIndex] ?? filteredSlashItems[0];
+      if (picked) {
+        applySlashItem(picked, { from: slashMenu.from, to: slashMenu.to });
+        return true;
+      }
+    }
+    return false;
+  };
+
+  onDocChangeRef.current = (nextText: string, view: EditorView) => {
+    setBody(nextText);
+    onUserActivityRef.current();
+    scheduleAutosave();
+
+    // Detect slash command trigger at cursor
+    const head = view.state.selection.main.head;
+    const line = view.state.doc.lineAt(head);
+    const beforeCursor = line.text.slice(0, head - line.from);
+    const slashMatch = beforeCursor.match(/(?:^|\s)(\/[^\s/]*)$/);
+    if (slashMatch) {
+      const token = slashMatch[1];
+      setSlashMenu({
+        open: true,
+        query: token.slice(1),
+        from: head - token.length,
+        to: head,
+        activeIndex: 0,
+      });
+    } else {
+      setSlashMenu((prev) => (prev.open ? { ...prev, open: false } : prev));
+    }
+  };
+
+  findShortcutRef.current = () => {
+    setFindOpen(true);
+  };
+
+  // Mount CodeMirror 6 instance once when editor container is visible
+  useEffect(() => {
+    const host = editorHostRef.current;
+    if (!host) return;
+    if (viewRef.current) return;
+
+    const updateListener = EditorView.updateListener.of((update: ViewUpdate) => {
+      if (update.selectionSet) {
+        onUserActivityRef.current();
+      }
+      if (update.docChanged && !externalSyncRef.current) {
+        onDocChangeRef.current(update.state.doc.toString(), update.view);
+      }
+    });
+
+    const customKeymap = keymap.of([
+      {
+        key: 'Mod-s',
+        preventDefault: true,
+        run: () => {
+          saveActionRef.current();
+          return true;
+        },
+      },
+      {
+        key: 'Mod-f',
+        preventDefault: true,
+        run: () => {
+          findShortcutRef.current();
+          return true;
+        },
+      },
+      {
+        key: 'Alt-ArrowUp',
+        run: (view) => moveLinesInView(view, 'up'),
+      },
+      {
+        key: 'Alt-ArrowDown',
+        run: (view) => moveLinesInView(view, 'down'),
+      },
+      {
+        key: 'Shift-Alt-ArrowUp',
+        run: (view) => moveBlockInView(view, 'up'),
+      },
+      {
+        key: 'Shift-Alt-ArrowDown',
+        run: (view) => moveBlockInView(view, 'down'),
+      },
+      {
+        key: 'ArrowDown',
+        run: () => onSlashKeyRef.current('ArrowDown'),
+      },
+      {
+        key: 'ArrowUp',
+        run: () => onSlashKeyRef.current('ArrowUp'),
+      },
+      {
+        key: 'Enter',
+        run: () => onSlashKeyRef.current('Enter'),
+      },
+      {
+        key: 'Tab',
+        run: () => onSlashKeyRef.current('Tab'),
+      },
+      {
+        key: 'Escape',
+        run: () => onSlashKeyRef.current('Escape'),
+      },
+    ]);
+
+    const state = EditorState.create({
+      doc: bodyRef.current,
+      extensions: [
+        customKeymap,
+        basicSetup,
+        EditorView.contentAttributes.of({"aria-label":"마크다운 본문"}),
+        markdown(),
+        EditorView.lineWrapping,
+        placeholder('마크다운으로 문서를 작성하세요. "/"를 입력하면 블록을 빠르게 삽입할 수 있습니다.'),
+        readOnlyCompRef.current.of(EditorState.readOnly.of(!editorEditable)),
+        editableCompRef.current.of(EditorView.editable.of(editorEditable)),
+        updateListener,
+        EditorView.theme({
+          '&': {
+            height: '100%',
+            minHeight: '380px',
+            fontSize: '0.95rem',
+            border: '1px solid rgba(128,128,128,0.28)',
+            borderRadius: '6px',
+          },
+          '.cm-scroller': {
+            fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
+            lineHeight: '1.6',
+          },
+          '.cm-content': {
+            padding: '0.75rem 0',
+          },
+        }),
+      ],
+    });
+
+    const view = new EditorView({ state, parent: host });
+    viewRef.current = view;
+
+    return () => {
+      view.destroy();
+      viewRef.current = null;
+    };
+  }, [viewMode === 'preview' ? 'hidden' : 'shown', selectedNote ? 'has' : 'none']); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Reconfigure readOnly state dynamically
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    view.dispatch({
+      effects: [
+        readOnlyCompRef.current.reconfigure(EditorState.readOnly.of(!editorEditable)),
+        editableCompRef.current.reconfigure(EditorView.editable.of(editorEditable)),
+      ],
+    });
+  }, [editorEditable]);
+
+  // Keep editor synced when returning from preview-only mode
+  useEffect(() => {
+    if (viewMode !== 'preview') {
+      syncEditorContent(body);
+    }
+  }, [viewMode, body, syncEditorContent]);
+
+  const handleTitleChange = (nextTitle: string) => {
+    setTitle(nextTitle);
+    onUserActivityRef.current();
+    scheduleAutosave();
+  };
+
+  const createNote = useCallback(
+    async (
+      initialTitle: string,
+      initialBody: string,
+      approvalRequired: boolean,
+      importedMeta?: ByteMeta,
+    ) => {
+      setError(null);
+      try {
+        const created = await api<Note>('/notes', 'POST', {
+          title: initialTitle.trim() || '제목 없는 문서',
+          body: initialBody,
+          approval_required: approvalRequired,
+        });
+
+        if (importedMeta) {
+          setByteMetaMap((prev) => ({ ...prev, [created.id]: importedMeta }));
+        }
+
+        setAllNotes((prev) => [created, ...prev]);
+        setNotes((prev) => [created, ...prev]);
+        setSidebarTab('active');
+        setSelectedId(created.id);
+        setNotice(`새 문서 "${created.title}"을(를) 만들었습니다.`);
+        return created;
+      } catch (err) {
+        setError(err instanceof Error ? err.message : '문서 생성에 실패했습니다.');
+        return null;
+      }
+    },
+    [],
+  );
+
+  const handleToggleTrash = async (note: Note, trashed: boolean) => {
+    if (!note.owner) return;
+    setError(null);
+    try {
+      if (trashed && leaseRef.current && selectedIdRef.current === note.id) {
+        const held = leaseRef.current;
+        leaseRef.current = null;
+        setLease(null);
+        await releaseLeaseApi(note.id, held);
+      }
+      await api(`/notes/${encodeURIComponent(note.id)}/trash`, 'POST', { trashed });
+      setNotice(trashed ? '문서를 휴지통으로 이동했습니다.' : '문서를 휴지통에서 복원했습니다.');
+      await load();
+      if (!trashed) {
+        setSidebarTab('active');
+        setSelectedId(note.id);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '휴지통 처리에 실패했습니다.');
+    }
+  };
+
+  const handleImportFile = async (file: File, mode: 'new' | 'replace') => {
+    setError(null);
+    try {
+      const buffer = await file.arrayBuffer();
+      const rawBytes = new Uint8Array(buffer);
+      const decoded = decodeImportedBytes(rawBytes);
+      const baseName = file.name.replace(/\.(md|markdown|txt)$/i, '').trim() || '가져온 문서';
+
+      const meta: ByteMeta = {
+        rawBytes,
+        originalNormalized: decoded.text,
+        hasBom: decoded.hasBom,
+        lineEnding: decoded.lineEnding,
+        filename: file.name,
+      };
+
+      const storageBody = formatTextForStorage(decoded.text, decoded.hasBom, decoded.lineEnding);
+
+      if (mode === 'new' || !selectedNote || !canModifyCurrent) {
+        await createNote(baseName, storageBody, newApprovalRequired, meta);
+      } else {
+        setByteMetaMap((prev) => ({ ...prev, [selectedNote.id]: meta }));
+        setBody(decoded.text);
+        syncEditorContent(decoded.text);
+        onUserActivityRef.current();
+        scheduleAutosave();
+        setNotice(
+          `"${file.name}" 파일을 불러왔습니다 (${decoded.hasBom ? 'UTF-8 BOM, ' : ''}${decoded.lineEnding.toUpperCase()} 보존).`,
+        );
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '마크다운 파일을 가져오지 못했습니다.');
+    }
+  };
+
+  const handleExportFile = () => {
+    if (!selectedNote) return;
+    const meta = byteMetaMap[selectedNote.id];
+    const bytes = encodeExportBytes(body, meta);
+    const blob = new Blob([bytes], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const safeName = (title.trim() || 'document').replace(/[\\/:*?"<>|]/g, '_');
+    const filename = meta?.filename && isUntouchedImportedBytes ? meta.filename : `${safeName}.md`;
+
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+
+    setNotice(
+      isUntouchedImportedBytes
+        ? `"${filename}" 원본 바이트 그대로 내보냈습니다.`
+        : `"${filename}" 내보내기 완료 (${meta?.hasBom ? 'BOM, ' : ''}${(meta?.lineEnding ?? 'lf').toUpperCase()}).`,
+    );
+  };
+
+  const toggleFormatOption = (kind: 'bom' | 'eol') => {
+    if (!selectedNote) return;
+    setByteMetaMap((prev) => {
+      const cur = prev[selectedNote.id] ?? {
+        rawBytes: null,
+        originalNormalized: body,
+        hasBom: false,
+        lineEnding: 'lf' as const,
+      };
+      return {
+        ...prev,
+        [selectedNote.id]: {
+          ...cur,
+          rawBytes: null, // User explicitly altered format
+          hasBom: kind === 'bom' ? !cur.hasBom : cur.hasBom,
+          lineEnding:
+            kind === 'eol' ? (cur.lineEnding === 'crlf' ? 'lf' : 'crlf') : cur.lineEnding,
+        },
+      };
+    });
+  };
+
+  const loadVersions = useCallback(async (noteId: string) => {
+    setVersionsLoading(true);
+    setError(null);
+    try {
+      const list = await api<NoteVersion[]>(`/notes/${encodeURIComponent(noteId)}/versions`);
+      if (selectedIdRef.current !== noteId) return;
+      const safe = Array.isArray(list) ? list : [];
+      setVersions(safe);
+      if (safe.length > 0) {
+        setCompareVersion(safe[0].version);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '버전 이력을 불러오지 못했습니다.');
+    } finally {
+      setVersionsLoading(false);
+    }
+  }, []);
+
+  const handleToggleVersions = () => {
+    if (!selectedNote || !selectedNote.owner) return;
+    const next = !versionsOpen;
+    setVersionsOpen(next);
+    if (next) {
+      void loadVersions(selectedNote.id);
+    }
+  };
+
+  const handleRestoreVersionAsNewNote = async (ver: NoteVersion) => {
+    const created = await createNote(
+      `${ver.title || '복원된 문서'} (v${ver.version} 복원)`,
+      ver.body,
+      false,
+    );
+    if (created) {
+      setVersionsOpen(false);
+    }
+  };
+
+  const handleApplyVersionToCurrent = async (ver: NoteVersion) => {
+    if (!selectedNote || !canModifyCurrent) return;
+    const normalized = analyzeTextFormat(ver.body).text;
+    setTitle(ver.title);
+    setBody(normalized);
+    syncEditorContent(normalized);
+    onUserActivityRef.current();
+    await performSave({
+      manual: true,
+      forceText: { title: ver.title, body: normalized },
+    });
+  };
+
+  const handleNavigateWiki = useCallback(
+    async (target: string) => {
+      const found = notesByTitle.get(target.trim().toLowerCase()) ?? notesById.get(target);
+      if (found) {
+        setSidebarTab(found.trashed ? 'trash' : 'active');
+        setSelectedId(found.id);
+        return;
+      }
+      await createNote(target, `# ${target}\n\n`, false);
+    },
+    [notesByTitle, notesById, createNote],
+  );
+
+  const handleApplyTemplate = async (tpl: TemplateItem, mode: 'new' | 'insert') => {
+    setTemplatesOpen(false);
+    if (mode === 'new' || !selectedNote || !canModifyCurrent) {
+      await createNote(tpl.title, tpl.body, newApprovalRequired);
+      return;
+    }
+    const view = viewRef.current;
+    if (view && !view.state.readOnly) {
+      const sel = view.state.selection.main;
+      view.dispatch({
+        changes: { from: sel.from, to: sel.to, insert: tpl.body },
+        selection: EditorSelection.cursor(sel.from + tpl.body.length),
+        scrollIntoView: true,
+      });
+      view.focus();
+    } else {
+      const next = body ? `${body}\n\n${tpl.body}` : tpl.body;
+      setBody(next);
+      syncEditorContent(next);
+      scheduleAutosave();
+    }
+    setNotice(`"${tpl.name}" 템플릿을 삽입했습니다.`);
+  };
+
+  // Conflict resolution actions
+  const handleResolveOverwrite = async () => {
+    if (!selectedNote || !currentConflict) return;
+    setError(null);
+    await load();
+    const normalized = analyzeTextFormat(currentConflict.body).text;
+    setTitle(currentConflict.title);
+    setBody(normalized);
+    syncEditorContent(normalized);
+    titleRef.current = currentConflict.title;
+    bodyRef.current = normalized;
+
+    if (!selectedNote.approval_required && !leaseRef.current) {
+      const acquired = await acquireLease(selectedNote);
+      if (!acquired) return;
+    }
+    await performSave({
+      manual: true,
+      forceText: { title: currentConflict.title, body: normalized },
+    });
+    await deleteConflictDraft(selectedNote.id);
+    setNotice('복구 초안을 최신 버전에 반영하고 초안을 정리했습니다.');
+  };
+
+  const handleResolveSaveAsNew = async () => {
+    if (!selectedNote || !currentConflict) return;
+    const created = await createNote(
+      `${currentConflict.title} (충돌 복구)`,
+      currentConflict.body,
+      false,
+    );
+    if (created) {
+      await deleteConflictDraft(selectedNote.id);
+    }
+  };
+
+  const handleResolveKeepServer = async () => {
+    if (!selectedNote) return;
+    const normalized = analyzeTextFormat(selectedNote.body).text;
+    setTitle(selectedNote.title);
+    setBody(normalized);
+    syncEditorContent(normalized);
+    await deleteConflictDraft(selectedNote.id);
+    setSaveStatus('saved');
+    setNotice('서버 버전을 유지하고 충돌 복구 초안을 삭제했습니다.');
+  };
+
+  // In-document find & replace helpers
+  const jumpToMatch = useCallback(
+    (index: number) => {
+      if (findMatches.length === 0) return;
+      const wrapped = ((index % findMatches.length) + findMatches.length) % findMatches.length;
+      setFindMatchIndex(wrapped);
+      const target = findMatches[wrapped];
+      const view = viewRef.current;
+      if (view && target) {
+        view.dispatch({
+          selection: EditorSelection.range(target.from, target.to),
+          scrollIntoView: true,
+        });
+      }
+    },
+    [findMatches],
+  );
+
+  const handleReplaceCurrent = () => {
+    const view = viewRef.current;
+    if (!view || view.state.readOnly || findMatches.length === 0) return;
+    const target = findMatches[Math.min(findMatchIndex, findMatches.length - 1)];
+    if (!target) return;
+    view.dispatch({
+      changes: { from: target.from, to: target.to, insert: replaceQuery },
+      selection: EditorSelection.cursor(target.from + replaceQuery.length),
+      scrollIntoView: true,
+    });
+  };
+
+  const handleReplaceAll = () => {
+    const view = viewRef.current;
+    if (!view || view.state.readOnly || findMatches.length === 0) return;
+    view.dispatch({
+      changes: findMatches.map((m) => ({ from: m.from, to: m.to, insert: replaceQuery })),
+    });
+    setNotice(`${findMatches.length}개 항목을 바꿨습니다.`);
+  };
+
+  const selectedCompareVersionObj = useMemo(
+    () => versions.find((v) => v.version === compareVersion) ?? null,
+    [versions, compareVersion],
+  );
+
+  const versionDiff = useMemo(() => {
+    if (!selectedCompareVersionObj) return null;
+    const oldBody = analyzeTextFormat(selectedCompareVersionObj.body).text;
+    const lines = computeLineDiff(oldBody, body);
+    let added = 0;
+    let removed = 0;
+    for (const l of lines) {
+      if (l.type === 'add') added += 1;
+      if (l.type === 'del') removed += 1;
+    }
+    return { lines, added, removed };
+  }, [selectedCompareVersionObj, body]);
+
+  const conflictDiff = useMemo(() => {
+    if (!currentConflict || !selectedNote) return null;
+    const srv = analyzeTextFormat(selectedNote.body).text;
+    const drf = analyzeTextFormat(currentConflict.body).text;
+    return computeLineDiff(srv, drf);
+  }, [currentConflict, selectedNote]);
+
+  const docStats = useMemo(() => {
+    const lines = body ? body.split('\n').length : 0;
+    const chars = body.length;
+    const words = body.trim() ? body.trim().split(/\s+/).length : 0;
+    return { lines, chars, words };
+  }, [body]);
+
+  const leaseBadgeText = useMemo(() => {
+    if (!selectedNote) return '';
+    if (selectedNote.trashed) return '휴지통 (읽기 전용)';
+    if (!selectedNote.can_edit) return '읽기 전용';
+    if (selectedNote.approval_required) return '승인 필요 (제안 제출)';
+    if (leaseStatus === 'active' && lease) return `잠금 활성 (#${lease.fencing})`;
+    if (leaseStatus === 'acquiring') return '잠금 획득 중...';
+    if (leaseStatus === 'idle_released') return '유휴 해제됨 (10분)';
+    if (leaseStatus === 'error') return '잠금 오류';
+    return '잠금 대기';
+  }, [selectedNote, leaseStatus, lease]);
+
+  const saveBadgeText = useMemo(() => {
+    if (saveStatus === 'saving') return '저장 중...';
+    if (proposalSubmitting) return '제안 제출 중...';
+    if (saveStatus === 'error') return '저장 오류';
+    if (selectedNote?.approval_required) {
+      return isDirty ? '미제출 변경 있음' : '변경 없음';
+    }
+    if (isDirty || saveStatus === 'dirty') return '자동 저장 대기';
+    return lastSavedAt ? `저장됨 (${lastSavedAt})` : '저장됨';
+  }, [saveStatus, proposalSubmitting, selectedNote, isDirty, lastSavedAt]);
+
+  return (
+    <div className="split" style={{ minHeight: 'calc(100vh - 64px)', gap: '1rem' }}>
+      {/* Hidden file inputs for Markdown import */}
+      <input
+        ref={importNewInputRef}
+        type="file"
+        accept=".md,.markdown,.txt,text/markdown,text/plain"
+        style={{ display: 'none' }}
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          if (file) void handleImportFile(file, 'new');
+          e.target.value = '';
+        }}
+      />
+      <input
+        ref={importReplaceInputRef}
+        type="file"
+        accept=".md,.markdown,.txt,text/markdown,text/plain"
+        style={{ display: 'none' }}
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          if (file) void handleImportFile(file, 'replace');
+          e.target.value = '';
+        }}
+      />
+
+      {/* Left Sidebar */}
+      <aside
+        className="stack panel scroll"
+        aria-label="문서 탐색기"
+        style={{ padding: '0.75rem', gap: '0.65rem', maxHeight: 'calc(100vh - 64px)' }}
+      >
+        <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+          <strong style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
+            <FileText size={16} aria-hidden="true" />
+            문서 ({me.display_name})
+          </strong>
+          <button
+            type="button"
+            onClick={() => void load()}
+            aria-label="문서 목록 새로고침"
+            title="새로고침"
+          >
+            <RefreshCw size={14} aria-hidden="true" />
+          </button>
+        </div>
+
+        {/* Create / Import controls */}
+        <div className="stack" style={{ gap: '0.4rem' }}>
+          <div className="row" style={{ gap: '0.4rem' }}>
+            <button
+              type="button"
+              className="primary"
+              style={{ flex: 1, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '0.3rem' }}
+              onClick={() => void createNote('새 문서', '', newApprovalRequired)}
+            >
+              <Plus size={14} aria-hidden="true" />새 문서
+            </button>
+            <button
+              type="button"
+              onClick={() => setTemplatesOpen((v) => !v)}
+              aria-expanded={templatesOpen}
+              title="템플릿 선택"
+            >
+              <BookOpen size={14} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              onClick={() => importNewInputRef.current?.click()}
+              title="마크다운 파일 가져오기 (새 문서)"
+              aria-label="마크다운 파일 새 문서로 가져오기"
+            >
+              <Upload size={14} aria-hidden="true" />
+            </button>
+          </div>
+
+          <label className="row muted" style={{ fontSize: '0.8rem', alignItems: 'center', gap: '0.35rem' }}>
+            <input
+              type="checkbox"
+              checked={newApprovalRequired}
+              onChange={(e) => setNewApprovalRequired(e.target.checked)}
+            />
+            새 문서를 승인 필요로 생성
+          </label>
+        </div>
+
+        {/* Search input */}
+        <div className="row" style={{ position: 'relative', alignItems: 'center' }}>
+          <Search
+            size={14}
+            aria-hidden="true"
+            style={{ position: 'absolute', left: '0.55rem', pointerEvents: 'none', opacity: 0.6 }}
+          />
+          <input
+            type="search"
+            value={searchQ}
+            onChange={(e) => handleSearchChange(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') void load(searchQ);
+            }}
+            placeholder="문서 제목/내용 검색..."
+            aria-label="문서 검색"
+            style={{ width: '100%', paddingLeft: '1.8rem' }}
+          />
+        </div>
+
+        {/* Sidebar filter tabs */}
+        <div className="row" role="tablist" aria-label="문서 분류" style={{ gap: '0.25rem' }}>
+          {(
+            [
+              ['active', `전체 (${sidebarCounts.active})`],
+              ['shared', `공유 (${sidebarCounts.shared})`],
+              ['trash', `휴지통 (${sidebarCounts.trash})`],
+            ] as const
+          ).map(([tabKey, label]) => (
+            <button
+              key={tabKey}
+              type="button"
+              role="tab"
+              aria-selected={sidebarTab === tabKey}
+              className={sidebarTab === tabKey ? 'selected' : ''}
+              onClick={() => setSidebarTab(tabKey)}
+              style={{ flex: 1, fontSize: '0.78rem', padding: '0.3rem 0.4rem' }}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        {/* Note list */}
+        <div className="stack scroll" style={{ gap: '0.35rem', flex: 1 }} role="group">
+          {loadingList && notes.length === 0 ? (
+            <p className="muted" style={{ fontSize: '0.85rem' }}>
+              문서 목록을 불러오는 중...
+            </p>
+          ) : visibleSidebarNotes.length === 0 ? (
+            <p className="muted" style={{ fontSize: '0.85rem' }}>
+              {sidebarTab === 'trash'
+                ? '휴지통이 비어 있습니다.'
+                : searchQ.trim()
+                  ? '검색 결과가 없습니다.'
+                  : '문서가 없습니다. 새 문서를 만들어보세요.'}
+            </p>
+          ) : (
+            visibleSidebarNotes.map((n) => {
+              const isSelected = n.id === selectedId;
+              const hasConflictDraft = Boolean(drafts[`${CONFLICT_PREFIX}${n.id}`]);
+              return (
+                <button
+                  key={n.id}
+                  type="button"
+
+                  className={`stack ${isSelected ? 'selected' : ''}`}
+                  onClick={() => setSelectedId(n.id)}
+                  style={{
+                    textAlign: 'left',
+                    padding: '0.5rem 0.6rem',
+                    borderRadius: '6px',
+                    gap: '0.2rem',
+                    width: '100%',
+                  }}
+                >
+                  <div
+                    className="row"
+                    style={{ justifyContent: 'space-between', alignItems: 'center', width: '100%' }}
+                  >
+                    <span
+                      style={{
+                        fontWeight: isSelected ? 600 : 500,
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                        maxWidth: '165px',
+                      }}
+                    >
+                      {n.title || '(제목 없음)'}
+                    </span>
+                    <span className="muted" style={{ fontSize: '0.72rem' }}>
+                      v{n.version}
+                    </span>
+                  </div>
+                  <div className="row" style={{ gap: '0.3rem', fontSize: '0.72rem' }}>
+                    {!n.owner && <span className="muted">공유됨</span>}
+                    {n.approval_required && <span style={{ color: '#92400e' }}>승인필요</span>}
+                    {!n.can_edit && <span className="muted">읽기전용</span>}
+                    {n.trashed && <span className="danger">휴지통</span>}
+                    {hasConflictDraft && (
+                      <span style={{ color: '#b91c1c', fontWeight: 600 }}>복구초안</span>
+                    )}
+                  </div>
+                </button>
+              );
+            })
+          )}
+        </div>
+      </aside>
+
+      {/* Main Workspace */}
+      <section className="stack" style={{ flex: 1, minWidth: 0, gap: '0.75rem' }}>
+        {/* Notifications */}
+        {error && (
+          <div
+            role="alert"
+            className="panel row"
+            style={{
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              borderLeft: '4px solid #ef4444',
+              padding: '0.55rem 0.75rem',
+            }}
+          >
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
+              <AlertTriangle size={16} color="#ef4444" aria-hidden="true" />
+              {error}
+            </span>
+            <button type="button" onClick={() => setError(null)} aria-label="오류 닫기">
+              <X size={14} aria-hidden="true" />
+            </button>
+          </div>
+        )}
+
+        {notice && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="panel row"
+            style={{
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              borderLeft: '4px solid #3b82f6',
+              padding: '0.45rem 0.75rem',
+              fontSize: '0.88rem',
+            }}
+          >
+            <span>{notice}</span>
+            <button type="button" onClick={() => setNotice(null)} aria-label="알림 닫기">
+              <X size={14} aria-hidden="true" />
+            </button>
+          </div>
+        )}
+
+        {/* Template Picker Panel */}
+        {templatesOpen && (
+          <div className="panel stack" style={{ padding: '0.75rem', gap: '0.6rem' }}>
+            <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+              <strong>문서 템플릿</strong>
+              <button
+                type="button"
+                onClick={() => setTemplatesOpen(false)}
+                aria-label="템플릿 패널 닫기"
+              >
+                <X size={14} aria-hidden="true" />
+              </button>
+            </div>
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
+                gap: '0.5rem',
+              }}
+            >
+              {TEMPLATES.map((tpl) => (
+                <div
+                  key={tpl.id}
+                  className="panel stack"
+                  style={{ padding: '0.6rem', gap: '0.4rem', borderRadius: '6px' }}
+                >
+                  <strong>{tpl.name}</strong>
+                  <span className="muted" style={{ fontSize: '0.8rem' }}>
+                    {tpl.description}
+                  </span>
+                  <div className="row" style={{ gap: '0.35rem', marginTop: 'auto' }}>
+                    <button
+                      type="button"
+                      className="primary"
+                      style={{ fontSize: '0.78rem' }}
+                      onClick={() => void handleApplyTemplate(tpl, 'new')}
+                    >
+                      새 문서로
+                    </button>
+                    {selectedNote && canModifyCurrent && (
+                      <button
+                        type="button"
+                        style={{ fontSize: '0.78rem' }}
+                        onClick={() => void handleApplyTemplate(tpl, 'insert')}
+                      >
+                        현재 위치 삽입
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {!selectedNote ? (
+          <div
+            className="panel stack"
+            style={{
+              padding: '2.5rem 1.5rem',
+              alignItems: 'center',
+              justifyContent: 'center',
+              textAlign: 'center',
+              gap: '0.75rem',
+            }}
+          >
+            <FileText size={32} className="muted" aria-hidden="true" />
+            <strong>선택된 문서가 없습니다</strong>
+            <p className="muted">
+              왼쪽 목록에서 문서를 선택하거나 새 문서, 템플릿 또는 마크다운 파일 가져오기로 시작하세요.
+            </p>
+            <div className="row" style={{ gap: '0.5rem' }}>
+              <button
+                type="button"
+                className="primary"
+                onClick={() => void createNote('새 문서', '', newApprovalRequired)}
+              >
+                <Plus size={14} aria-hidden="true" /> 새 문서 만들기
+              </button>
+              <button type="button" onClick={() => setTemplatesOpen(true)}>
+                <BookOpen size={14} aria-hidden="true" /> 템플릿 선택
+              </button>
+              <button type="button" onClick={() => importNewInputRef.current?.click()}>
+                <Upload size={14} aria-hidden="true" /> 마크다운 가져오기
+              </button>
+            </div>
+          </div>
+        ) : (
+          <>
+            {/* Trashed Banner */}
+            {selectedNote.trashed && (
+              <div
+                className="panel row"
+                style={{
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  borderLeft: '4px solid #f59e0b',
+                  padding: '0.6rem 0.85rem',
+                }}
+              >
+                <span>이 문서는 휴지통에 있어 편집할 수 없습니다.</span>
+                {selectedNote.owner && (
+                  <button
+                    type="button"
+                    className="primary"
+                    onClick={() => void handleToggleTrash(selectedNote, false)}
+                  >
+                    <RotateCcw size={14} aria-hidden="true" /> 문서 복원
+                  </button>
+                )}
+              </div>
+            )}
+
+            {/* Conflict Recovery Banner & Diff */}
+            {currentConflict && (
+              <div
+                className="panel stack"
+                role="region"
+                aria-label="충돌 복구 초안"
+                style={{
+                  borderLeft: '4px solid #b91c1c',
+                  padding: '0.75rem',
+                  gap: '0.6rem',
+                }}
+              >
+                <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+                  <strong style={{ color: '#b91c1c', display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
+                    <AlertTriangle size={16} aria-hidden="true" />
+                    충돌 복구 초안이 감지되었습니다 (기준 v{currentConflict.baseVersion || '?'})
+                  </strong>
+                  <button
+                    type="button"
+                    onClick={() => setConflictOpen((v) => !v)}
+                    aria-expanded={conflictOpen}
+                  >
+                    {conflictOpen ? '비교 숨기기' : '비교 보기'}
+                  </button>
+                </div>
+                <div className="row" style={{ gap: '0.4rem' }}>
+                  {canModifyCurrent && (
+                    <button
+                      type="button"
+                      className="primary"
+                      onClick={() => void handleResolveOverwrite()}
+                    >
+                      내 초안으로 최신 버전에 저장
+                    </button>
+                  )}
+                  <button type="button" onClick={() => void handleResolveSaveAsNew()}>
+                    초안을 새 문서로 저장
+                  </button>
+                  <button
+                    type="button"
+                    className="danger"
+                    onClick={() => void handleResolveKeepServer()}
+                  >
+                    서버 버전 유지 (초안 삭제)
+                  </button>
+                </div>
+
+                {conflictOpen && conflictDiff && (
+                  <div
+                    className="scroll"
+                    style={{
+                      maxHeight: '220px',
+                      border: '1px solid rgba(128,128,128,0.25)',
+                      borderRadius: '6px',
+                      fontFamily: 'monospace',
+                      fontSize: '0.82rem',
+                    }}
+                  >
+                    {currentConflict.title !== selectedNote.title && (
+                      <div style={{ padding: '0.35rem 0.6rem', borderBottom: '1px solid rgba(128,128,128,0.2)' }}>
+                        제목 변경: <del>{selectedNote.title}</del> → <strong>{currentConflict.title}</strong>
+                      </div>
+                    )}
+                    {conflictDiff.map((line, idx) => (
+                      <div
+                        key={idx}
+                        style={{
+                          padding: '0.1rem 0.5rem',
+                          whiteSpace: 'pre-wrap',
+                          background:
+                            line.type === 'add'
+                              ? 'rgba(16, 185, 129, 0.14)'
+                              : line.type === 'del'
+                                ? 'rgba(239, 68, 68, 0.14)'
+                                : 'transparent',
+                        }}
+                      >
+                        <span className="muted" style={{ display: 'inline-block', width: '1.2rem' }}>
+                          {line.type === 'add' ? '+' : line.type === 'del' ? '-' : ' '}
+                        </span>
+                        {line.text}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Document Header: Editable Title + Primary Actions */}
+            <div className="panel stack" style={{ padding: '0.75rem', gap: '0.6rem' }}>
+              <div className="row" style={{ alignItems: 'center', gap: '0.5rem' }}>
+                <input
+                  type="text"
+                  value={title}
+                  onChange={(e) => handleTitleChange(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      viewRef.current?.focus();
+                    }
+                  }}
+                  readOnly={!editorEditable}
+                  aria-label="문서 제목"
+                  placeholder="문서 제목을 입력하세요"
+                  style={{
+                    flex: 1,
+                    minWidth: '180px',
+                    fontSize: '1.25rem',
+                    fontWeight: 700,
+                    padding: '0.35rem 0.5rem',
+                  }}
+                />
+
+                {canModifyCurrent && selectedNote.approval_required ? (
+                  <button
+                    type="button"
+                    className="primary"
+                    disabled={proposalSubmitting}
+                    onClick={() => void performSave({ manual: true })}
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
+                  >
+                    <Send size={14} aria-hidden="true" />
+                    {proposalSubmitting ? '제출 중...' : '변경 제안 제출'}
+                  </button>
+                ) : (
+                  canModifyCurrent && (
+                    <button
+                      type="button"
+                      className="primary"
+                      disabled={saveStatus === 'saving'}
+                      onClick={() => void performSave({ manual: true })}
+                      style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
+                    >
+                      <Save size={14} aria-hidden="true" />
+                      저장
+                    </button>
+                  )
+                )}
+
+                {canModifyCurrent &&
+                  !selectedNote.approval_required &&
+                  (leaseStatus === 'error' || leaseStatus === 'idle_released') && (
+                    <button
+                      type="button"
+                      onClick={() => void acquireLease(selectedNote)}
+                      style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}
+                    >
+                      <Lock size={14} aria-hidden="true" />
+                      잠금 재획득
+                    </button>
+                  )}
+
+                {selectedNote.owner && !selectedNote.trashed && (
+                  <button
+                    type="button"
+                    className="danger"
+                    onClick={() => void handleToggleTrash(selectedNote, true)}
+                    title="휴지통으로 이동"
+                    aria-label="휴지통으로 이동"
+                  >
+                    <Trash2 size={14} aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+
+              {/* Status & View Mode Bar */}
+              <div
+                className="row"
+                style={{
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: '0.5rem',
+                  fontSize: '0.8rem',
+                }}
+              >
+                <div className="row" style={{ gap: '0.6rem', alignItems: 'center' }}>
+                  <span>v{selectedNote.version}</span>
+                  <span
+                    className="muted"
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}
+                  >
+                    {leaseStatus === 'active' ? (
+                      <Lock size={12} aria-hidden="true" />
+                    ) : (
+                      <Unlock size={12} aria-hidden="true" />
+                    )}
+                    {leaseBadgeText}
+                  </span>
+                  <span
+                    className="muted"
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}
+                  >
+                    {saveStatus === 'saved' && !isDirty ? (
+                      <Check size={12} aria-hidden="true" />
+                    ) : (
+                      <Clock size={12} aria-hidden="true" />
+                    )}
+                    {saveBadgeText}
+                  </span>
+                  {currentByteMeta && (
+                    <span className="muted">
+                      {currentByteMeta.hasBom ? 'UTF-8 BOM' : 'UTF-8'} ·{' '}
+                      {currentByteMeta.lineEnding.toUpperCase()}
+                      {isUntouchedImportedBytes ? ' (원본 바이트 유지)' : ''}
+                    </span>
+                  )}
+                </div>
+
+                <div className="row" style={{ gap: '0.3rem', alignItems: 'center' }}>
+                  <div className="row" role="group" aria-label="보기 모드" style={{ gap: '0.2rem' }}>
+                    {(
+                      [
+                        ['edit', '편집', Pencil],
+                        ['split', '분할', Layers],
+                        ['preview', '미리보기', Eye],
+                      ] as const
+                    ).map(([mode, label, Icon]) => (
+                      <button
+                        key={mode}
+                        type="button"
+                        className={viewMode === mode ? 'selected' : ''}
+                        aria-pressed={viewMode === mode}
+                        onClick={() => setViewMode(mode)}
+                        style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', fontSize: '0.78rem' }}
+                      >
+                        <Icon size={13} aria-hidden="true" />
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <button
+                    type="button"
+                    className={findOpen ? 'selected' : ''}
+                    onClick={() => setFindOpen((v) => !v)}
+                    title="문서 내 찾기/바꾸기 (Ctrl/Cmd+F)"
+                    aria-label="문서 내 찾기"
+                  >
+                    <Search size={13} aria-hidden="true" />
+                  </button>
+
+                  <button
+                    type="button"
+                    className={linksPanelOpen ? 'selected' : ''}
+                    onClick={() => setLinksPanelOpen((v) => !v)}
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', fontSize: '0.78rem' }}
+                  >
+                    <Link2 size={13} aria-hidden="true" />
+                    링크 ({outgoingLinks.length}/{backlinks.length})
+                  </button>
+
+                  {selectedNote.owner && (
+                    <button
+                      type="button"
+                      className={versionsOpen ? 'selected' : ''}
+                      onClick={handleToggleVersions}
+                      style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', fontSize: '0.78rem' }}
+                    >
+                      <History size={13} aria-hidden="true" />
+                      버전
+                    </button>
+                  )}
+
+                  {canModifyCurrent && (
+                    <button
+                      type="button"
+                      onClick={() => importReplaceInputRef.current?.click()}
+                      title="현재 문서로 마크다운 파일 불러오기"
+                      style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', fontSize: '0.78rem' }}
+                    >
+                      <Upload size={13} aria-hidden="true" />
+                      불러오기
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={handleExportFile}
+                    title="마크다운 파일로 내보내기 (미수정 시 원본 바이트 유지)"
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', fontSize: '0.78rem' }}
+                  >
+                    <Download size={13} aria-hidden="true" />
+                    내보내기
+                  </button>
+                </div>
+              </div>
+
+              {/* Editor Formatting & Block Toolbar */}
+              {viewMode !== 'preview' && canModifyCurrent && (
+                <div
+                  className="row"
+                  role="toolbar"
+                  aria-label="편집 도구 모음"
+                  style={{
+                    gap: '0.3rem',
+                    paddingTop: '0.45rem',
+                    borderTop: '1px solid rgba(128,128,128,0.2)',
+                    fontSize: '0.78rem',
+                  }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const view = viewRef.current;
+                      if (!view) return;
+                      const sel = view.state.selection.main;
+                      setSlashMenu((prev) => ({
+                        open: !prev.open,
+                        query: '',
+                        from: sel.from,
+                        to: sel.to,
+                        activeIndex: 0,
+                      }));
+                    }}
+                  >
+                    / 삽입
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => applySlashItem(SLASH_ITEMS.find((i) => i.id === 'callout-info')!)}
+                  >
+                    콜아웃
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => applySlashItem(SLASH_ITEMS.find((i) => i.id === 'toggle')!)}
+                  >
+                    토글
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => applySlashItem(SLASH_ITEMS.find((i) => i.id === 'columns')!)}
+                  >
+                    2단 컬럼
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => applySlashItem(SLASH_ITEMS.find((i) => i.id === 'wikilink')!)}
+                  >
+                    [[링크]]
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (viewRef.current) moveLinesInView(viewRef.current, 'up');
+                    }}
+                    title="현재 줄 위로 이동 (Alt+↑)"
+                  >
+                    <ArrowUp size={12} aria-hidden="true" /> 줄
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (viewRef.current) moveLinesInView(viewRef.current, 'down');
+                    }}
+                    title="현재 줄 아래로 이동 (Alt+↓)"
+                  >
+                    <ArrowDown size={12} aria-hidden="true" /> 줄
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (viewRef.current) moveBlockInView(viewRef.current, 'up');
+                    }}
+                    title="현재 블록 위로 이동 (Shift+Alt+↑)"
+                  >
+                    <ArrowUp size={12} aria-hidden="true" /> 블록
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (viewRef.current) moveBlockInView(viewRef.current, 'down');
+                    }}
+                    title="현재 블록 아래로 이동 (Shift+Alt+↓)"
+                  >
+                    <ArrowDown size={12} aria-hidden="true" /> 블록
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => toggleFormatOption('bom')}
+                    title="내보내기/저장 시 UTF-8 BOM 포함 여부 전환"
+                  >
+                    BOM: {currentByteMeta?.hasBom ? '켬' : '끔'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => toggleFormatOption('eol')}
+                    title="내보내기/저장 시 줄바꿈 형식 전환"
+                  >
+                    줄바꿈: {(currentByteMeta?.lineEnding ?? 'lf').toUpperCase()}
+                  </button>
+                </div>
+              )}
+
+              {/* In-document Find & Replace Bar */}
+              {findOpen && (
+                <div
+                  className="row"
+                  role="search"
+                  aria-label="문서 내 찾기 및 바꾸기"
+                  style={{
+                    gap: '0.4rem',
+                    alignItems: 'center',
+                    paddingTop: '0.45rem',
+                    borderTop: '1px solid rgba(128,128,128,0.2)',
+                  }}
+                >
+                  <input
+                    type="text"
+                    value={findQuery}
+                    onChange={(e) => {
+                      setFindQuery(e.target.value);
+                      setFindMatchIndex(0);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        jumpToMatch(e.shiftKey ? findMatchIndex - 1 : findMatchIndex + 1);
+                      }
+                    }}
+                    placeholder="문서 내 찾기..."
+                    aria-label="찾을 문자열"
+                  />
+                  <span className="muted" style={{ fontSize: '0.8rem', minWidth: '52px' }}>
+                    {findMatches.length > 0
+                      ? `${Math.min(findMatchIndex + 1, findMatches.length)} / ${findMatches.length}`
+                      : '0 / 0'}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={findMatches.length === 0}
+                    onClick={() => jumpToMatch(findMatchIndex - 1)}
+                    aria-label="이전 일치 항목"
+                  >
+                    이전
+                  </button>
+                  <button
+                    type="button"
+                    disabled={findMatches.length === 0}
+                    onClick={() => jumpToMatch(findMatchIndex + 1)}
+                    aria-label="다음 일치 항목"
+                  >
+                    다음
+                  </button>
+                  <label className="row muted" style={{ fontSize: '0.78rem', gap: '0.25rem', alignItems: 'center' }}>
+                    <input
+                      type="checkbox"
+                      checked={findCaseSensitive}
+                      onChange={(e) => setFindCaseSensitive(e.target.checked)}
+                    />
+                    대소문자
+                  </label>
+                  {editorEditable && (
+                    <>
+                      <input
+                        type="text"
+                        value={replaceQuery}
+                        onChange={(e) => setReplaceQuery(e.target.value)}
+                        placeholder="바꿀 문자열..."
+                        aria-label="바꿀 문자열"
+                      />
+                      <button
+                        type="button"
+                        disabled={findMatches.length === 0}
+                        onClick={handleReplaceCurrent}
+                      >
+                        바꾸기
+                      </button>
+                      <button
+                        type="button"
+                        disabled={findMatches.length === 0}
+                        onClick={handleReplaceAll}
+                      >
+                        모두 바꾸기
+                      </button>
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setFindOpen(false)}
+                    aria-label="찾기 닫기"
+                  >
+                    <X size={14} aria-hidden="true" />
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* Slash Insert Menu */}
+            {slashMenu.open && editorEditable && (
+              <div
+                className="panel stack"
+                role="listbox"
+                aria-label="슬래시 블록 삽입 메뉴"
+                style={{ padding: '0.5rem', gap: '0.3rem', maxHeight: '240px', overflowY: 'auto' }}
+              >
+                <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span className="muted" style={{ fontSize: '0.78rem' }}>
+                    슬래시 삽입 {slashMenu.query ? `("/${slashMenu.query}")` : '(↑/↓ 이동, Enter 삽입)'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setSlashMenu((prev) => ({ ...prev, open: false }))}
+                    aria-label="슬래시 메뉴 닫기"
+                  >
+                    <X size={13} aria-hidden="true" />
+                  </button>
+                </div>
+                {filteredSlashItems.length === 0 ? (
+                  <span className="muted" style={{ fontSize: '0.82rem' }}>
+                    일치하는 블록이 없습니다.
+                  </span>
+                ) : (
+                  <div
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: 'repeat(auto-fill, minmax(185px, 1fr))',
+                      gap: '0.3rem',
+                    }}
+                  >
+                    {filteredSlashItems.map((item, idx) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        role="option"
+                        aria-selected={idx === slashMenu.activeIndex}
+                        className={idx === slashMenu.activeIndex ? 'selected' : ''}
+                        onClick={() =>
+                          applySlashItem(item, { from: slashMenu.from, to: slashMenu.to })
+                        }
+                        style={{ textAlign: 'left', padding: '0.4rem 0.55rem' }}
+                      >
+                        <div style={{ fontWeight: 600, fontSize: '0.84rem' }}>{item.label}</div>
+                        <div className="muted" style={{ fontSize: '0.74rem' }}>
+                          {item.description}
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Editor + Preview Area */}
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns:
+                  viewMode === 'split' ? 'repeat(auto-fit, minmax(320px, 1fr))' : '1fr',
+                gap: '0.75rem',
+                alignItems: 'stretch',
+              }}
+            >
+              {viewMode !== 'preview' && (
+                <div className="stack" style={{ minWidth: 0, gap: '0.35rem' }}>
+                  <div
+                    ref={editorHostRef}
+                    aria-label="마크다운 편집기"
+                    style={{ minHeight: '400px', height: '100%' }}
+                  />
+                  <div className="row muted" style={{ fontSize: '0.76rem', justifyContent: 'space-between' }}>
+                    <span>
+                      {docStats.lines}줄 · {docStats.words}단어 · {docStats.chars}자
+                    </span>
+                    <span>
+                      단축키: Ctrl/Cmd+S 저장 · Ctrl/Cmd+F 찾기 · Alt+↑/↓ 줄 이동 · Shift+Alt+↑/↓ 블록 이동
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {viewMode !== 'edit' && (
+                <div
+                  className="panel scroll"
+                  aria-label="마크다운 미리보기"
+                  style={{
+                    padding: '1rem',
+                    minHeight: '400px',
+                    maxHeight: '72vh',
+                    minWidth: 0,
+                  }}
+                >
+                  <h2 style={{ marginTop: 0, marginBottom: '0.75rem' }}>
+                    {title || '(제목 없음)'}
+                  </h2>
+                  <RichPreview
+                    content={body}
+                    notesByTitle={notesByTitle}
+                    notesById={notesById}
+                    onNavigateWiki={(target) => void handleNavigateWiki(target)}
+                  />
+                </div>
+              )}
+            </div>
+
+            {/* Wiki Links & Backlinks Panel */}
+            {linksPanelOpen && (
+              <div className="panel stack" style={{ padding: '0.75rem', gap: '0.75rem' }}>
+                <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+                  <strong style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
+                    <Link2 size={15} aria-hidden="true" />
+                    위키 링크 & 백링크
+                  </strong>
+                  <button
+                    type="button"
+                    onClick={() => setLinksPanelOpen(false)}
+                    aria-label="링크 패널 닫기"
+                  >
+                    <X size={14} aria-hidden="true" />
+                  </button>
+                </div>
+
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
+                    gap: '0.75rem',
+                  }}
+                >
+                  <div className="stack" style={{ gap: '0.4rem' }}>
+                    <span className="muted" style={{ fontSize: '0.82rem', fontWeight: 600 }}>
+                      이 문서가 가리키는 링크 ({outgoingLinks.length})
+                    </span>
+                    {outgoingLinks.length === 0 ? (
+                      <p className="muted" style={{ fontSize: '0.82rem' }}>
+                        본문에 [[문서 제목]] 형식의 위키 링크가 없습니다.
+                      </p>
+                    ) : (
+                      <div className="row" style={{ gap: '0.35rem' }}>
+                        {outgoingLinks.map((lnk) => {
+                          const exists =
+                            notesByTitle.has(lnk.target.toLowerCase()) ||
+                            notesById.has(lnk.target);
+                          return (
+                            <button
+                              key={lnk.target}
+                              type="button"
+                              onClick={() => void handleNavigateWiki(lnk.target)}
+                              style={{ fontSize: '0.8rem' }}
+                            >
+                              {exists ? `[[${lnk.label}]]` : `+ [[${lnk.label}]] 생성`}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="stack" style={{ gap: '0.4rem' }}>
+                    <span className="muted" style={{ fontSize: '0.82rem', fontWeight: 600 }}>
+                      이 문서를 참조하는 백링크 ({backlinks.length})
+                    </span>
+                    {backlinks.length === 0 ? (
+                      <p className="muted" style={{ fontSize: '0.82rem' }}>
+                        이 문서를 연결한 다른 문서가 아직 없습니다.
+                      </p>
+                    ) : (
+                      <div className="stack" style={{ gap: '0.35rem' }}>
+                        {backlinks.map((bl) => (
+                          <button
+                            key={bl.note.id}
+                            type="button"
+                            onClick={() => setSelectedId(bl.note.id)}
+                            className="panel stack"
+                            style={{ textAlign: 'left', padding: '0.45rem 0.6rem', gap: '0.2rem' }}
+                          >
+                            <strong style={{ fontSize: '0.85rem' }}>{bl.note.title}</strong>
+                            <span className="muted" style={{ fontSize: '0.76rem' }}>
+                              {bl.snippet}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Version History & Diff Panel (Owner only) */}
+            {versionsOpen && selectedNote.owner && (
+              <div className="panel stack" style={{ padding: '0.75rem', gap: '0.75rem' }}>
+                <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+                  <strong style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
+                    <History size={15} aria-hidden="true" />
+                    버전 이력 및 비교 (소유자 전용)
+                  </strong>
+                  <div className="row" style={{ gap: '0.35rem' }}>
+                    <button
+                      type="button"
+                      onClick={() => void loadVersions(selectedNote.id)}
+                      disabled={versionsLoading}
+                    >
+                      <RefreshCw size={13} aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setVersionsOpen(false)}
+                      aria-label="버전 패널 닫기"
+                    >
+                      <X size={14} aria-hidden="true" />
+                    </button>
+                  </div>
+                </div>
+
+                {versionsLoading ? (
+                  <p className="muted">버전 목록을 불러오는 중...</p>
+                ) : versions.length === 0 ? (
+                  <p className="muted">저장된 이전 버전이 없습니다.</p>
+                ) : (
+                  <div
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: 'minmax(200px, 260px) 1fr',
+                      gap: '0.75rem',
+                    }}
+                  >
+                    <div
+                      className="stack scroll"
+                      style={{ maxHeight: '300px', gap: '0.3rem' }}
+                      role="listbox"
+                      aria-label="버전 목록"
+                    >
+                      {versions.map((v) => {
+                        const active = v.version === compareVersion;
+                        return (
+                          <button
+                            key={v.version}
+                            type="button"
+                            role="option"
+                            aria-selected={active}
+                            className={`stack ${active ? 'selected' : ''}`}
+                            onClick={() => setCompareVersion(v.version)}
+                            style={{ textAlign: 'left', padding: '0.45rem 0.6rem', gap: '0.15rem' }}
+                          >
+                            <div className="row" style={{ justifyContent: 'space-between', width: '100%' }}>
+                              <strong>v{v.version}</strong>
+                              <span className="muted" style={{ fontSize: '0.74rem' }}>
+                                {v.body.length}자
+                              </span>
+                            </div>
+                            <span
+                              className="muted"
+                              style={{
+                                fontSize: '0.78rem',
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                                whiteSpace: 'nowrap',
+                                width: '100%',
+                              }}
+                            >
+                              {v.title || '(제목 없음)'}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {selectedCompareVersionObj && versionDiff && (
+                      <div className="stack" style={{ minWidth: 0, gap: '0.5rem' }}>
+                        <div
+                          className="row"
+                          style={{ justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}
+                        >
+                          <span style={{ fontSize: '0.85rem' }}>
+                            <strong>v{selectedCompareVersionObj.version}</strong> →{' '}
+                            <strong>현재 편집본 (v{selectedNote.version})</strong>{' '}
+                            <span style={{ color: '#047857' }}>+{versionDiff.added}</span>{' '}
+                            <span style={{ color: '#b91c1c' }}>-{versionDiff.removed}</span>
+                          </span>
+                          <div className="row" style={{ gap: '0.35rem' }}>
+                            <button
+                              type="button"
+                              className="primary"
+                              onClick={() =>
+                                void handleRestoreVersionAsNewNote(selectedCompareVersionObj)
+                              }
+                              style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', fontSize: '0.8rem' }}
+                            >
+                              <Copy size={13} aria-hidden="true" />
+                              새 문서로 복원
+                            </button>
+                            {canModifyCurrent && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void handleApplyVersionToCurrent(selectedCompareVersionObj)
+                                }
+                                style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', fontSize: '0.8rem' }}
+                              >
+                                <RotateCcw size={13} aria-hidden="true" />
+                                현재 문서에 새 버전으로 적용
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        {selectedCompareVersionObj.title !== title && (
+                          <div className="muted" style={{ fontSize: '0.82rem' }}>
+                            제목 변경: <del>{selectedCompareVersionObj.title}</del> →{' '}
+                            <strong>{title}</strong>
+                          </div>
+                        )}
+
+                        <div
+                          className="scroll"
+                          style={{
+                            maxHeight: '260px',
+                            border: '1px solid rgba(128,128,128,0.25)',
+                            borderRadius: '6px',
+                            fontFamily: 'monospace',
+                            fontSize: '0.8rem',
+                          }}
+                        >
+                          {versionDiff.lines.map((line, idx) => (
+                            <div
+                              key={idx}
+                              style={{
+                                display: 'flex',
+                                gap: '0.5rem',
+                                padding: '0.1rem 0.5rem',
+                                whiteSpace: 'pre-wrap',
+                                wordBreak: 'break-word',
+                                background:
+                                  line.type === 'add'
+                                    ? 'rgba(16, 185, 129, 0.14)'
+                                    : line.type === 'del'
+                                      ? 'rgba(239, 68, 68, 0.14)'
+                                      : 'transparent',
+                              }}
+                            >
+                              <span className="muted" style={{ minWidth: '2.2rem', textAlign: 'right' }}>
+                                {line.oldNum ?? ''}
+                              </span>
+                              <span className="muted" style={{ minWidth: '2.2rem', textAlign: 'right' }}>
+                                {line.newNum ?? ''}
+                              </span>
+                              <span style={{ fontWeight: 600, minWidth: '0.9rem' }}>
+                                {line.type === 'add' ? '+' : line.type === 'del' ? '-' : ' '}
+                              </span>
+                              <span style={{ flex: 1 }}>{line.text}</span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Extras Component mounted whenever a note is selected */}
+            <details open className="panel" style={{ padding: '0.75rem' }}>
+              <summary
+                style={{
+                  cursor: 'pointer',
+                  fontWeight: 600,
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '0.35rem',
+                }}
+              >
+                <ChevronDown size={14} aria-hidden="true" />
+                <ChevronRight size={14} style={{ display: 'none' }} aria-hidden="true" />
+                공유 · 댓글 · 승인 및 부가 기능
+              </summary>
+              <div style={{ marginTop: '0.6rem' }}>
+                <Extras me={me} note={selectedNote} refresh={() => void load()} />
+              </div>
+            </details>
+          </>
+        )}
+      </section>
+    </div>
+  );
+}

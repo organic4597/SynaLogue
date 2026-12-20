@@ -1,0 +1,1657 @@
+import Teamfiles from "./teamfiles";
+import Threads from "./threads";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+} from 'react';
+import {
+  Archive,
+  Check,
+  CheckSquare,
+  Copy,
+  Flag,
+  Folder,
+  Globe,
+  Hash,
+  Lock,
+  Plus,
+  RefreshCw,
+  Reply,
+  RotateCcw,
+  Search,
+  Send,
+  UserPlus,
+  Users,
+  X,
+} from 'lucide-react';
+import { api, type Me } from './api';
+
+type Visibility = 'restricted' | 'server_all';
+type TaskStatus = 'todo' | 'doing' | 'done';
+type ViewTab = 'chat' | 'tasks' | 'projects' | 'members';
+
+interface Server {
+  id: string;
+  name: string;
+  owner_id: string;
+}
+
+interface Member {
+  id: string;
+  username: string;
+  display_name: string;
+}
+
+interface Project {
+  id: string;
+  name: string;
+  visibility: Visibility;
+  quota: number;
+  member_ids: string[];
+  archived: boolean;
+}
+
+interface Channel {
+  id: string;
+  name: string;
+  project_id: string | null;
+}
+
+interface Task {
+  id: string;
+  title: string;
+  channel_id: string;
+  message_id: string;
+  assignee_id: string | null;
+  due: string | null;
+  status: TaskStatus;
+  decision: boolean;
+}
+
+interface ServerDetail {
+  members: Member[];
+  projects: Project[];
+  channels: Channel[];
+  tasks: Task[];
+}
+
+interface Message {
+  id: string;
+  author_id: string;
+  body: string;
+  reply_to: string | null;
+  created_at: string;
+  seq: number;
+}
+
+const STATUS_LABELS: Record<TaskStatus, string> = {
+  todo: '할 일',
+  doing: '진행 중',
+  done: '완료',
+};
+
+function makeUuid(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    return (c === 'x' ? r : (r & 0x3) | 0x8).toString(16);
+  });
+}
+
+function errMsg(err: unknown, fallback = '요청을 처리하지 못했습니다.'): string {
+  return err instanceof Error && err.message ? err.message : fallback;
+}
+
+function formatTime(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleString('ko-KR', {
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+function getMentionToken(text: string, caret: number): { start: number; query: string } | null {
+  const before = text.slice(0, caret);
+  const match = before.match(/(?:^|\s)@([a-z0-9._-]*)$/i);
+  if (!match) return null;
+  const query = match[1] ?? '';
+  return { start: caret - query.length - 1, query: query.toLowerCase() };
+}
+
+function renderMessageBody(body: string, myUsername: string, search: string) {
+  const tokens = body.split(/(@[a-z0-9._-]+)/gi);
+  const needle = search.trim().toLowerCase();
+  const meTag = `@${myUsername.toLowerCase()}`;
+  return tokens.map((part, idx) => {
+    if (part.startsWith('@') && part.length > 1) {
+      if (part.toLowerCase() === meTag) {
+        return <mark key={idx}>{part}</mark>;
+      }
+      return <strong key={idx}>{part}</strong>;
+    }
+    if (needle && part.toLowerCase().includes(needle)) {
+      const escaped = needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const sub = part.split(new RegExp(`(${escaped})`, 'gi'));
+      return (
+        <span key={idx}>
+          {sub.map((s, j) =>
+            s.toLowerCase() === needle ? <mark key={j}>{s}</mark> : <span key={j}>{s}</span>
+          )}
+        </span>
+      );
+    }
+    return <span key={idx}>{part}</span>;
+  });
+}
+
+export default function Team({ me }: { me: Me }) {
+  const [servers, setServers] = useState<Server[]>([]);
+  const [selectedServerId, setSelectedServerId] = useState<string | null>(null);
+  const [detail, setDetail] = useState<ServerDetail | null>(null);
+  const [selectedChannelId, setSelectedChannelId] = useState<string | null>(null);
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [activeTab, setActiveTab] = useState<ViewTab>('chat');
+
+  const [loadingServers, setLoadingServers] = useState(true);
+  const [loadingDetail, setLoadingDetail] = useState(false);
+  const [loadingMessages, setLoadingMessages] = useState(false);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const [newServerName, setNewServerName] = useState('');
+  const [joinCode, setJoinCode] = useState('');
+  const [inviteCode, setInviteCode] = useState<string | null>(null);
+  const [copiedCode, setCopiedCode] = useState(false);
+
+  const [newChannelName, setNewChannelName] = useState('');
+  const [newChannelProjectId, setNewChannelProjectId] = useState('');
+
+  const [newProjectName, setNewProjectName] = useState('');
+  const [newProjectVis, setNewProjectVis] = useState<Visibility | ''>('');
+  const [newProjectQuota, setNewProjectQuota] = useState('');
+  const [editingProjectId, setEditingProjectId] = useState<string | null>(null);
+  const [draftMemberIds, setDraftMemberIds] = useState<string[]>([]);
+
+  const [searchInput, setSearchInput] = useState('');
+  const [appliedQuery, setAppliedQuery] = useState('');
+  const [draft, setDraft] = useState('');
+  const [caretPos, setCaretPos] = useState(0);
+  const [mentionIdx, setMentionIdx] = useState(0);
+  const [replyTo, setReplyTo] = useState<Message | null>(null);
+  const [highlightMsgId, setHighlightMsgId] = useState<string | null>(null);
+
+  const [taskDraft, setTaskDraft] = useState<{
+    messageId: string;
+    channelId: string;
+    title: string;
+    assigneeId: string;
+    due: string;
+    decision: boolean;
+  } | null>(null);
+  const [taskFilterType, setTaskFilterType] = useState<'all' | 'task' | 'decision'>('all');
+  const [taskFilterStatus, setTaskFilterStatus] = useState<'all' | TaskStatus>('all');
+  const [taskFilterChannelOnly, setTaskFilterChannelOnly] = useState(false);
+
+  const composerRef = useRef<HTMLTextAreaElement | null>(null);
+  const messageEndRef = useRef<HTMLDivElement | null>(null);
+  const pendingClientIdRef = useRef<string | null>(null);
+  const lastReadSentRef = useRef<Record<string, number>>({});
+  const detailReqRef = useRef(0);
+  const msgReqRef = useRef(0);
+  const lastSyncAtRef = useRef(0);
+
+  const selectedServer = useMemo(
+    () => servers.find((s) => s.id === selectedServerId) ?? null,
+    [servers, selectedServerId]
+  );
+  const isOwner = selectedServer?.owner_id === me.id;
+
+  const memberMap = useMemo(() => {
+    const map = new Map<string, Member>();
+    for (const m of detail?.members ?? []) map.set(m.id, m);
+    return map;
+  }, [detail]);
+
+  const projectMap = useMemo(() => {
+    const map = new Map<string, Project>();
+    for (const p of detail?.projects ?? []) map.set(p.id, p);
+    return map;
+  }, [detail]);
+
+  const channelMap = useMemo(() => {
+    const map = new Map<string, Channel>();
+    for (const c of detail?.channels ?? []) map.set(c.id, c);
+    return map;
+  }, [detail]);
+
+  const selectedChannel = useMemo(
+    () => (selectedChannelId ? channelMap.get(selectedChannelId) ?? null : null),
+    [channelMap, selectedChannelId]
+  );
+
+  const selectedProject = useMemo(
+    () => (selectedChannel?.project_id ? projectMap.get(selectedChannel.project_id) ?? null : null),
+    [selectedChannel, projectMap]
+  );
+
+  const isSelectedArchived = Boolean(selectedProject?.archived);
+
+  const eligibleMembersForChannel = useCallback(
+    (channelId: string | null): Member[] => {
+      if (!detail) return [];
+      const ch = channelId ? channelMap.get(channelId) : null;
+      const proj = ch?.project_id ? projectMap.get(ch.project_id) : null;
+      if (proj && proj.visibility === 'restricted') {
+        const allowed = new Set(proj.member_ids);
+        return detail.members.filter((m) => allowed.has(m.id));
+      }
+      return detail.members;
+    },
+    [detail, channelMap, projectMap]
+  );
+
+  const activeEligibleMembers = useMemo(
+    () => eligibleMembersForChannel(selectedChannelId),
+    [eligibleMembersForChannel, selectedChannelId]
+  );
+
+  const mentionToken = useMemo(() => getMentionToken(draft, caretPos), [draft, caretPos]);
+  const mentionCandidates = useMemo(() => {
+    if (!mentionToken) return [];
+    const q = mentionToken.query;
+    return activeEligibleMembers
+      .filter(
+        (m) =>
+          m.username.toLowerCase().includes(q) || m.display_name.toLowerCase().includes(q)
+      )
+      .slice(0, 6);
+  }, [mentionToken, activeEligibleMembers]);
+
+  useEffect(() => {
+    setMentionIdx(0);
+  }, [mentionToken?.query]);
+
+  const tasksByMessage = useMemo(() => {
+    const map = new Map<string, Task[]>();
+    for (const t of detail?.tasks ?? []) {
+      const list = map.get(t.message_id) ?? [];
+      list.push(t);
+      map.set(t.message_id, list);
+    }
+    return map;
+  }, [detail]);
+
+  const messageMap = useMemo(() => {
+    const map = new Map<string, Message>();
+    for (const m of messages) map.set(m.id, m);
+    return map;
+  }, [messages]);
+
+  const maxSeq = useMemo(
+    () => messages.reduce((acc, m) => (m.seq > acc ? m.seq : acc), 0),
+    [messages]
+  );
+
+  const loadServers = useCallback(async (silent = false) => {
+    if (!silent) setLoadingServers(true);
+    try {
+      const list = await api<Server[]>('/servers');
+      setServers(list);
+      setSelectedServerId((prev) => {
+        if (prev && list.some((s) => s.id === prev)) return prev;
+        return list.find(s=>s.id===location.hash.split("/")[1])?.id ?? list[0]?.id ?? null;
+      });
+    } catch (e) {
+      if (!silent) setError(errMsg(e, '서버 목록을 불러오지 못했습니다.'));
+    } finally {
+      if (!silent) setLoadingServers(false);
+    }
+  }, []);
+
+  const loadDetail = useCallback(async (sid: string, silent = false) => {
+    const reqId = ++detailReqRef.current;
+    if (!silent) setLoadingDetail(true);
+    try {
+      const data = await api<ServerDetail>(`/servers/${sid}`);
+      if (reqId !== detailReqRef.current) return;
+      setDetail(data);
+      setSelectedChannelId((prev) => {
+        if (prev && data.channels.some((c) => c.id === prev)) return prev;
+        return data.channels.find(c=>c.id===location.hash.split("/")[2])?.id ?? data.channels[0]?.id ?? null;
+      });
+    } catch (e) {
+      if (reqId !== detailReqRef.current) return;
+      if (!silent) setError(errMsg(e, '서버 정보를 불러오지 못했습니다.'));
+    } finally {
+      if (reqId === detailReqRef.current && !silent) setLoadingDetail(false);
+    }
+  }, []);
+
+  const loadMessages = useCallback(
+    async (sid: string, cid: string, q: string, silent = false) => {
+      const reqId = ++msgReqRef.current;
+      if (!silent) setLoadingMessages(true);
+      try {
+        const suffix = q.trim() ? `?q=${encodeURIComponent(q.trim())}` : '';
+        const list = await api<Message[]>(`/servers/${sid}/channels/${cid}/messages${suffix}`);
+        if (reqId !== msgReqRef.current) return;
+        setMessages(list);
+      } catch (e) {
+        if (reqId !== msgReqRef.current) return;
+        if (!silent) setError(errMsg(e, '메시지를 불러오지 못했습니다.'));
+      } finally {
+        if (reqId === msgReqRef.current && !silent) setLoadingMessages(false);
+      }
+    },
+    []
+  );
+
+  useEffect(() => {
+    void loadServers();
+  }, [loadServers]);
+
+  useEffect(() => {
+    setDetail(null);
+    setSelectedChannelId(null);
+    setInviteCode(null);
+    setEditingProjectId(null);
+    setTaskDraft(null);
+    setReplyTo(null);
+    setSearchInput('');
+    setAppliedQuery('');
+    pendingClientIdRef.current = null;
+    if (!selectedServerId) {
+      setDetail(null);
+      setSelectedChannelId(null);
+      setMessages([]);
+      return;
+    }
+    void loadDetail(selectedServerId);
+  }, [selectedServerId, loadDetail]);
+
+  useEffect(() => {
+    ++msgReqRef.current;
+    setMessages([]);
+    setReplyTo(null);
+    setTaskDraft(null);
+    pendingClientIdRef.current = null;
+    if (!selectedServerId || !selectedChannelId) {
+      setMessages([]);
+      return;
+    }
+    void loadMessages(selectedServerId, selectedChannelId, appliedQuery);
+  }, [selectedServerId, selectedChannelId, appliedQuery, loadMessages]);
+
+  useEffect(() => {
+    if (!selectedServerId || !selectedChannelId || appliedQuery || maxSeq <= 0) return;
+    const key = `${selectedServerId}:${selectedChannelId}`;
+    if ((lastReadSentRef.current[key] ?? 0) >= maxSeq) return;
+    lastReadSentRef.current[key] = maxSeq;
+    void api(`/servers/${selectedServerId}/channels/${selectedChannelId}/read`, 'POST', {
+      seq: maxSeq,
+    }).catch(() => {});
+  }, [selectedServerId, selectedChannelId, maxSeq, appliedQuery]);
+
+  const refreshActive = useCallback(
+    async (silent = true) => {
+      lastSyncAtRef.current = Date.now();
+      await loadServers(silent);
+      if (selectedServerId) {
+        await loadDetail(selectedServerId, silent);
+        if (selectedChannelId) {
+          await loadMessages(selectedServerId, selectedChannelId, appliedQuery, silent);
+        }
+      }
+    },
+    [loadServers, loadDetail, loadMessages, selectedServerId, selectedChannelId, appliedQuery]
+  );
+
+  useEffect(() => {
+    let timer: number | undefined;
+    const onSync = () => {
+      lastSyncAtRef.current = Date.now();
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        void refreshActive(true);
+      }, 250);
+    };
+    const events = ['sync', 'synalogue:sync', 'ws:sync'];
+    for (const ev of events) window.addEventListener(ev, onSync);
+
+    const poll = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      if (Date.now() - lastSyncAtRef.current < 9000) return;
+      void refreshActive(true);
+    }, 10000);
+
+    return () => {
+      window.clearTimeout(timer);
+      window.clearInterval(poll);
+      for (const ev of events) window.removeEventListener(ev, onSync);
+    };
+  }, [refreshActive]);
+
+  useEffect(() => {
+    if (!notice) return;
+    const t = window.setTimeout(() => setNotice(null), 4000);
+    return () => window.clearTimeout(t);
+  }, [notice]);
+
+  async function handleCreateServer(e: FormEvent) {
+    e.preventDefault();
+    const name = newServerName.trim();
+    if (!name) return;
+    setBusyKey('create-server');
+    setError(null);
+    try {
+      const created = await api<Server>('/servers', 'POST', { name });
+      setServers((prev) => [...prev, created]);
+      setSelectedServerId(created.id);
+      setNewServerName('');
+      setNotice(`서버 "${created.name}"을(를) 만들었습니다.`);
+    } catch (err) {
+      setError(errMsg(err, '서버를 만들지 못했습니다.'));
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  async function handleJoinServer(e: FormEvent) {
+    e.preventDefault();
+    const code = joinCode.trim();
+    if (!code) return;
+    setBusyKey('join-server');
+    setError(null);
+    try {
+      const joined = await api<Server>('/servers/join', 'POST', { code });
+      setServers((prev) => (prev.some((s) => s.id === joined.id) ? prev : [...prev, joined]));
+      setSelectedServerId(joined.id);
+      setJoinCode('');
+      setNotice(`서버 "${joined.name}"에 참여했습니다.`);
+      await loadDetail(joined.id);
+    } catch (err) {
+      setError(errMsg(err, '초대 코드로 서버에 참여하지 못했습니다.'));
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  async function handleCreateInvite() {
+    if (!selectedServerId) return;
+    setBusyKey('create-invite');
+    setError(null);
+    try {
+      const res = await api<{ code: string }>(`/servers/${selectedServerId}/invites`, 'POST', {});
+      setInviteCode(res.code);
+      setCopiedCode(false);
+      setNotice('1회용 초대 코드를 생성했습니다.');
+    } catch (err) {
+      setError(errMsg(err, '초대 코드를 생성하지 못했습니다.'));
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  async function handleCopyInvite() {
+    if (!inviteCode) return;
+    try {
+      await navigator.clipboard.writeText(inviteCode);
+      setCopiedCode(true);
+      setNotice('초대 코드를 클립보드에 복사했습니다.');
+    } catch {
+      setError('클립보드 복사에 실패했습니다. 직접 선택해 복사해 주세요.');
+    }
+  }
+
+  async function handleCreateChannel(e: FormEvent) {
+    e.preventDefault();
+    if (!selectedServerId) return;
+    const name = newChannelName.trim();
+    if (!name) return;
+    setBusyKey('create-channel');
+    setError(null);
+    try {
+      const ch = await api<Channel>(`/servers/${selectedServerId}/channels`, 'POST', {
+        name,
+        project_id: newChannelProjectId || null,
+      });
+      await loadDetail(selectedServerId, true);
+      setSelectedChannelId(ch.id);
+      setActiveTab('chat');
+      setNewChannelName('');
+      setNotice(`채널 "#${ch.name}"을(를) 만들었습니다.`);
+    } catch (err) {
+      setError(errMsg(err, '채널을 만들지 못했습니다.'));
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  async function handleCreateProject(e: FormEvent) {
+    e.preventDefault();
+    if (!selectedServerId) return;
+    const name = newProjectName.trim();
+    const quota = Number(newProjectQuota);
+    if (!name) return;
+    if (!newProjectVis || !Number.isSafeInteger(quota) || quota <= 0) {
+      setError('공개 범위와 양수인 저장 한도(MB)를 지정하세요.');
+      return;
+    }
+    setBusyKey('create-project');
+    setError(null);
+    try {
+      const proj = await api<Project>(`/servers/${selectedServerId}/projects`, 'POST', {
+        name,
+        visibility: newProjectVis,
+        quota: quota * 1000000,
+      });
+      setNewProjectName('');
+      setNewProjectQuota(''); setNewProjectVis('');
+      setNotice(`프로젝트 "${proj.name}"과(와) 기본 채널을 만들었습니다.`);
+      await loadDetail(selectedServerId, true);
+    } catch (err) {
+      setError(errMsg(err, '프로젝트를 만들지 못했습니다.'));
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  async function handleToggleArchive(project: Project) {
+    if (!selectedServerId) return;
+    setBusyKey(`archive-${project.id}`);
+    setError(null);
+    try {
+      const updated = await api<Project>(
+        `/servers/${selectedServerId}/projects/${project.id}`,
+        'PATCH',
+        { archived: !project.archived }
+      );
+      setDetail((prev) =>
+        prev
+          ? {
+              ...prev,
+              projects: prev.projects.map((p) => (p.id === updated.id ? updated : p)),
+            }
+          : prev
+      );
+      setNotice(
+        updated.archived
+          ? `프로젝트 "${updated.name}"을(를) 보관했습니다.`
+          : `프로젝트 "${updated.name}"을(를) 복원했습니다.`
+      );
+    } catch (err) {
+      setError(errMsg(err, '프로젝트 상태를 변경하지 못했습니다.'));
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  function startManageMembers(project: Project) {
+    setEditingProjectId(project.id);
+    setDraftMemberIds([...project.member_ids]);
+  }
+
+  function toggleDraftMember(uid: string) {
+    setDraftMemberIds((prev) =>
+      prev.includes(uid) ? prev.filter((id) => id !== uid) : [...prev, uid]
+    );
+  }
+
+  async function handleSaveProjectMembers(project: Project) {
+    if (!selectedServerId) return;
+    setBusyKey(`members-${project.id}`);
+    setError(null);
+    try {
+      const updated = await api<Project>(
+        `/servers/${selectedServerId}/projects/${project.id}`,
+        'PATCH',
+        { member_ids: draftMemberIds }
+      );
+      setDetail((prev) =>
+        prev
+          ? {
+              ...prev,
+              projects: prev.projects.map((p) => (p.id === updated.id ? updated : p)),
+            }
+          : prev
+      );
+      setEditingProjectId(null);
+      setNotice(`프로젝트 "${updated.name}"의 멤버 권한을 저장했습니다.`);
+    } catch (err) {
+      setError(errMsg(err, '프로젝트 멤버를 저장하지 못했습니다.'));
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  function insertMention(member: Member) {
+    if (!mentionToken) return;
+    const before = draft.slice(0, mentionToken.start);
+    const after = draft.slice(caretPos);
+    const inserted = `@${member.username} `;
+    const next = `${before}${inserted}${after}`;
+    const nextPos = before.length + inserted.length;
+    setDraft(next);
+    setCaretPos(nextPos);
+    pendingClientIdRef.current = null;
+    window.requestAnimationFrame(() => {
+      composerRef.current?.focus();
+      composerRef.current?.setSelectionRange(nextPos, nextPos);
+    });
+  }
+
+  async function handleSendMessage(e?: FormEvent) {
+    e?.preventDefault();
+    if (!selectedServerId || !selectedChannelId || isSelectedArchived) return;
+    const body = draft.trim();
+    if (!body) return;
+    if (!pendingClientIdRef.current) {
+      pendingClientIdRef.current = makeUuid();
+    }
+    const clientId = pendingClientIdRef.current;
+    setBusyKey('send-message');
+    setError(null);
+    try {
+      const created = await api<Message>(
+        `/servers/${selectedServerId}/channels/${selectedChannelId}/messages`,
+        'POST',
+        {
+          body,
+          reply_to: replyTo ? replyTo.id : null,
+          client_id: clientId,
+        }
+      );
+      pendingClientIdRef.current = null;
+      setDraft('');
+      setCaretPos(0);
+      setReplyTo(null);
+      setMessages((prev) => {
+        if (prev.some((m) => m.id === created.id)) return prev;
+        return [...prev, created].sort((a, b) => a.seq - b.seq);
+      });
+      window.requestAnimationFrame(() => {
+        messageEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+      });
+    } catch (err) {
+      setError(errMsg(err, '메시지를 전송하지 못했습니다.'));
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  function handleComposerKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+    if (mentionCandidates.length > 0) {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setMentionIdx((i) => (i + 1) % mentionCandidates.length);
+        return;
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setMentionIdx((i) => (i - 1 + mentionCandidates.length) % mentionCandidates.length);
+        return;
+      }
+      if (e.key === 'Enter' || e.key === 'Tab') {
+        e.preventDefault();
+        const picked = mentionCandidates[mentionIdx];
+        if (picked) insertMention(picked);
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setCaretPos(0);
+        return;
+      }
+    }
+    if (e.key === 'Escape' && replyTo) {
+      e.preventDefault();
+      setReplyTo(null);
+      return;
+    }
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      void handleSendMessage();
+    }
+  }
+
+  function openTaskDraft(msg: Message, decision: boolean) {
+    if (!selectedChannelId || isSelectedArchived) return;
+    setTaskDraft({
+      messageId: msg.id,
+      channelId: selectedChannelId,
+      title: msg.body.replace(/\s+/g, ' ').trim().slice(0, 80),
+      assigneeId: '',
+      due: '',
+      decision,
+    });
+  }
+
+  async function handleCreateTask(e: FormEvent) {
+    e.preventDefault();
+    if (!selectedServerId || !taskDraft) return;
+    const title = taskDraft.title.trim();
+    if (!title) return;
+    setBusyKey('create-task');
+    setError(null);
+    try {
+      const created = await api<Task>(`/servers/${selectedServerId}/tasks`, 'POST', {
+        title,
+        channel_id: taskDraft.channelId,
+        message_id: taskDraft.messageId,
+        assignee_id: taskDraft.assigneeId || null,
+        due: taskDraft.due.trim() || null,
+        decision: taskDraft.decision,
+      });
+      setDetail((prev) => (prev ? { ...prev, tasks: [created, ...prev.tasks] } : prev));
+      setTaskDraft(null);
+      setNotice(created.decision ? '결정 사항을 기록했습니다.' : '작업을 등록했습니다.');
+    } catch (err) {
+      setError(errMsg(err, '작업/결정을 등록하지 못했습니다.'));
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  async function handleUpdateTaskStatus(task: Task, status: TaskStatus) {
+    if (!selectedServerId) return;
+    setBusyKey(`task-${task.id}`);
+    setError(null);
+    try {
+      const updated = await api<Task>(`/servers/${selectedServerId}/tasks/${task.id}`, 'PATCH', {
+        status,
+      });
+      setDetail((prev) =>
+        prev
+          ? {
+              ...prev,
+              tasks: prev.tasks.map((t) => (t.id === updated.id ? updated : t)),
+            }
+          : prev
+      );
+    } catch (err) {
+      setError(errMsg(err, '작업 상태를 변경하지 못했습니다.'));
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  function jumpToMessage(channelId: string, messageId: string) {
+    setActiveTab('chat');
+    if (selectedChannelId !== channelId) {
+      setSelectedChannelId(channelId);
+      setSearchInput('');
+      setAppliedQuery('');
+    }
+    setHighlightMsgId(messageId);
+    window.setTimeout(() => {
+      const el = document.getElementById(`msg-${messageId}`);
+      el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      el?.focus();
+    }, 150);
+  }
+
+  const publicChannels = useMemo(
+    () => (detail?.channels ?? []).filter((c) => c.project_id === null),
+    [detail]
+  );
+
+  const channelsByProject = useMemo(() => {
+    const map = new Map<string, Channel[]>();
+    for (const c of detail?.channels ?? []) {
+      if (!c.project_id) continue;
+      const list = map.get(c.project_id) ?? [];
+      list.push(c);
+      map.set(c.project_id, list);
+    }
+    return map;
+  }, [detail]);
+
+  const filteredTasks = useMemo(() => {
+    return (detail?.tasks ?? []).filter((t) => {
+      if (taskFilterChannelOnly && selectedChannelId && t.channel_id !== selectedChannelId) {
+        return false;
+      }
+      if (taskFilterType === 'task' && t.decision) return false;
+      if (taskFilterType === 'decision' && !t.decision) return false;
+      if (taskFilterStatus !== 'all' && t.status !== taskFilterStatus) return false;
+      return true;
+    });
+  }, [detail, taskFilterChannelOnly, selectedChannelId, taskFilterType, taskFilterStatus]);
+
+  function memberLabel(id: string | null): string {
+    if (!id) return '미지정';
+    const m = memberMap.get(id);
+    return m ? `${m.display_name} (@${m.username})` : '알 수 없는 사용자';
+  }
+
+  function isTaskArchived(task: Task): boolean {
+    const ch = channelMap.get(task.channel_id);
+    if (!ch?.project_id) return false;
+    return Boolean(projectMap.get(ch.project_id)?.archived);
+  }
+
+  return (
+    <div className="split">
+      <aside className="stack scroll" aria-label="서버 및 채널 탐색">
+        <div className="panel stack">
+          <div className="row">
+            <strong>팀 서버</strong>
+            <button
+              type="button"
+              onClick={() => void refreshActive(false)}
+              disabled={loadingServers || loadingDetail}
+              aria-label="새로고침"
+            >
+              <RefreshCw size={14} />
+            </button>
+          </div>
+          {loadingServers ? (
+            <p className="muted">서버를 불러오는 중...</p>
+          ) : servers.length === 0 ? (
+            <p className="muted">참여 중인 서버가 없습니다.</p>
+          ) : (
+            <nav className="stack" aria-label="서버 목록">
+              {servers.map((srv) => (
+                <button
+                  key={srv.id}
+                  type="button"
+                  className={srv.id === selectedServerId ? 'selected' : undefined}
+                  aria-current={srv.id === selectedServerId ? 'true' : undefined}
+                  onClick={() => setSelectedServerId(srv.id)}
+                >
+                  {srv.name}
+                  {srv.owner_id === me.id ? ' (소유자)' : ''}
+                </button>
+              ))}
+            </nav>
+          )}
+          <form className="row" onSubmit={(e) => void handleCreateServer(e)}>
+            <input
+              type="text"
+              value={newServerName}
+              onChange={(e) => setNewServerName(e.target.value)}
+              placeholder="새 서버 이름"
+              aria-label="새 서버 이름"
+              required
+            />
+            <button type="submit" className="primary" disabled={busyKey === 'create-server'}>
+              <Plus size={14} /> 생성
+            </button>
+          </form>
+          <form className="row" onSubmit={(e) => void handleJoinServer(e)}>
+            <input
+              type="text"
+              value={joinCode}
+              onChange={(e) => setJoinCode(e.target.value)}
+              placeholder="초대 코드 입력"
+              aria-label="초대 코드 입력"
+              required
+            />
+            <button type="submit" disabled={busyKey === 'join-server'}>
+              <UserPlus size={14} /> 참여
+            </button>
+          </form>
+        </div>
+
+        {selectedServer && detail && (
+          <div className="panel stack">
+            <strong>공통 채널</strong>
+            <nav className="stack" aria-label="공통 채널 목록">
+              {publicChannels.map((ch) => (
+                <button
+                  key={ch.id}
+                  type="button"
+                  className={
+                    ch.id === selectedChannelId && activeTab === 'chat' ? 'selected' : undefined
+                  }
+                  aria-current={
+                    ch.id === selectedChannelId && activeTab === 'chat' ? 'page' : undefined
+                  }
+                  onClick={() => {
+                    setSelectedChannelId(ch.id);
+                    setActiveTab('chat');
+                  }}
+                >
+                  <Hash size={14} /> {ch.name}
+                </button>
+              ))}
+              {publicChannels.length === 0 && <small className="muted">공통 채널 없음</small>}
+            </nav>
+
+            <hr />
+            <strong>프로젝트 채널</strong>
+            {detail.projects.length === 0 ? (
+              <small className="muted">표시할 프로젝트가 없습니다.</small>
+            ) : (
+              detail.projects.map((proj) => {
+                const pChannels = channelsByProject.get(proj.id) ?? [];
+                return (
+                  <div key={proj.id} className="stack">
+                    <div className="row">
+                      {proj.visibility === 'restricted' ? <Lock size={13} /> : <Globe size={13} />}
+                      <strong>{proj.name}</strong>
+                      {proj.archived && <small className="muted">(보관됨)</small>}
+                    </div>
+                    {pChannels.map((ch) => (
+                      <button
+                        key={ch.id}
+                        type="button"
+                        className={
+                          ch.id === selectedChannelId && activeTab === 'chat'
+                            ? 'selected'
+                            : undefined
+                        }
+                        aria-current={
+                          ch.id === selectedChannelId && activeTab === 'chat' ? 'page' : undefined
+                        }
+                        onClick={() => {
+                          setSelectedChannelId(ch.id);
+                          setActiveTab('chat');
+                        }}
+                      >
+                        <Hash size={14} /> {ch.name}
+                      </button>
+                    ))}
+                  </div>
+                );
+              })
+            )}
+
+            {isOwner && (
+              <form className="stack" onSubmit={(e) => void handleCreateChannel(e)}>
+                <hr />
+                <strong>채널 추가</strong>
+                <input
+                  type="text"
+                  value={newChannelName}
+                  onChange={(e) => setNewChannelName(e.target.value)}
+                  placeholder="채널 이름"
+                  aria-label="새 채널 이름"
+                  required
+                />
+                <select
+                  value={newChannelProjectId}
+                  onChange={(e) => setNewChannelProjectId(e.target.value)}
+                  aria-label="채널 소속 프로젝트"
+                >
+                  <option value="">서버 공통</option>
+                  {detail.projects
+                    .filter((p) => !p.archived)
+                    .map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                </select>
+                <button type="submit" className="primary" disabled={busyKey === 'create-channel'}>
+                  <Plus size={14} /> 채널 생성
+                </button>
+              </form>
+            )}
+          </div>
+        )}
+      </aside>
+
+      <section className="stack" aria-label="팀 작업 영역">
+        {error && (
+          <div className="panel row" role="alert">
+            <span className="danger">{error}</span>
+            <button type="button" onClick={() => setError(null)} aria-label="오류 닫기">
+              <X size={14} />
+            </button>
+          </div>
+        )}
+        {notice && (
+          <div className="panel" role="status" aria-live="polite">
+            <span>{notice}</span>
+          </div>
+        )}
+
+        {!selectedServer ? (
+          <div className="panel stack">
+            <h2>팀 협업 공간</h2>
+            <p className="muted">
+              왼쪽에서 새 서버를 만들거나 초대 코드를 입력해 팀에 참여하세요.
+            </p>
+          </div>
+        ) : loadingDetail && !detail ? (
+          <div className="panel">
+            <p className="muted">서버 데이터를 불러오는 중...</p>
+          </div>
+        ) : (
+          <>
+            <header className="panel stack">
+              <div className="row">
+                <h2>{selectedServer.name}</h2>
+                {selectedChannel && activeTab === 'chat' && (
+                  <span className="muted">
+                    <Hash size={14} /> {selectedChannel.name}
+                    {selectedProject ? ` · ${selectedProject.name}` : ' · 공통'}
+                  </span>
+                )}
+                {isSelectedArchived && activeTab === 'chat' && (
+                  <span className="danger">보관됨 (읽기 전용)</span>
+                )}
+                {isSelectedArchived && isOwner && selectedProject && activeTab === 'chat' && (
+                  <button
+                    type="button"
+                    onClick={() => void handleToggleArchive(selectedProject)}
+                    disabled={busyKey === `archive-${selectedProject.id}`}
+                  >
+                    <RotateCcw size={14} /> 프로젝트 복원
+                  </button>
+                )}
+              </div>
+
+              <div className="row" role="tablist" aria-label="보기 전환">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === 'chat'}
+                  className={activeTab === 'chat' ? 'selected' : undefined}
+                  onClick={() => setActiveTab('chat')}
+                >
+                  <Hash size={14} /> 채팅
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === 'tasks'}
+                  className={activeTab === 'tasks' ? 'selected' : undefined}
+                  onClick={() => setActiveTab('tasks')}
+                >
+                  <CheckSquare size={14} /> 작업 · 결정 ({detail?.tasks.length ?? 0})
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === 'projects'}
+                  className={activeTab === 'projects' ? 'selected' : undefined}
+                  onClick={() => setActiveTab('projects')}
+                >
+                  <Folder size={14} /> 프로젝트 ({detail?.projects.length ?? 0})
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === 'members'}
+                  className={activeTab === 'members' ? 'selected' : undefined}
+                  onClick={() => setActiveTab('members')}
+                >
+                  <Users size={14} /> 멤버 · 초대 ({detail?.members.length ?? 0})
+                </button>
+              </div>
+            </header>
+
+            {activeTab === 'chat' && (
+              <div className="stack">
+                {!selectedChannel ? (
+                  <div className="panel">
+                    <p className="muted">접근 가능한 채널을 선택하세요.</p>
+                  </div>
+                ) : (
+                  <>
+                    <form
+                      className="panel row"
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        setAppliedQuery(searchInput.trim());
+                      }}
+                      role="search"
+                    >
+                      <input
+                        type="search"
+                        value={searchInput}
+                        onChange={(e) => setSearchInput(e.target.value)}
+                        placeholder="이 채널에서 메시지 검색..."
+                        aria-label="채널 메시지 검색"
+                      />
+                      <button type="submit">
+                        <Search size={14} /> 검색
+                      </button>
+                      {appliedQuery && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSearchInput('');
+                              setAppliedQuery('');
+                            }}
+                          >
+                            <X size={14} /> 초기화
+                          </button>
+                          <small className="muted">
+                            "{appliedQuery}" 검색 결과 {messages.length}건
+                          </small>
+                        </>
+                      )}
+                    </form>
+
+                    <Teamfiles key={selectedChannel.id} sid={selectedServer.id} cid={selectedChannel.id}/>
+<div className="panel scroll stack" aria-label="메시지 목록" aria-live="polite">
+                      {loadingMessages && messages.length === 0 ? (
+                        <p className="muted">메시지를 불러오는 중...</p>
+                      ) : messages.length === 0 ? (
+                        <p className="muted">
+                          {appliedQuery
+                            ? '검색 조건에 맞는 메시지가 없습니다.'
+                            : '아직 메시지가 없습니다. 첫 대화를 시작해 보세요.'}
+                        </p>
+                      ) : (
+                        messages.map((msg) => {
+                          const author = memberMap.get(msg.author_id);
+                          const parent = msg.reply_to ? messageMap.get(msg.reply_to) : null;
+                          const linkedTasks = tasksByMessage.get(msg.id) ?? [];
+                          const isHighlighted = highlightMsgId === msg.id;
+                          return (
+                            <article
+                              key={msg.id}
+                              id={`msg-${msg.id}`}
+                              tabIndex={-1}
+                              className={isHighlighted ? 'panel selected stack' : 'panel stack'}
+                            >
+                              <div className="row">
+                                <strong>
+                                  {author ? author.display_name : '멤버'}
+                                  {author ? ` (@${author.username})` : ''}
+                                </strong>
+                                <small className="muted">
+                                  <time dateTime={msg.created_at}>{formatTime(msg.created_at)}</time>
+                                  {' · #'}
+                                  {msg.seq}
+                                </small>
+                              </div>
+
+                              {msg.reply_to && (
+                                <button
+                                  type="button"
+                                  className="muted"
+                                  onClick={() => jumpToMessage(selectedChannel.id, msg.reply_to!)}
+                                >
+                                  <Reply size={12} />{' '}
+                                  {parent
+                                    ? `${memberMap.get(parent.author_id)?.display_name ?? '멤버'}: ${parent.body.slice(0, 60)}`
+                                    : '이전 메시지에 대한 답장'}
+                                </button>
+                              )}
+
+                              <div>{renderMessageBody(msg.body, me.username, appliedQuery)}</div>
+<Teamfiles sid={selectedServer.id} cid={selectedChannel.id} mid={msg.id}/>
+<Threads me={me} sid={selectedServer.id} cid={selectedChannel.id} message={msg} refresh={()=>void refreshActive()}/>
+
+                              {linkedTasks.length > 0 && (
+                                <div className="row">
+                                  {linkedTasks.map((t) => (
+                                    <button
+                                      key={t.id}
+                                      type="button"
+                                      onClick={() => setActiveTab('tasks')}
+                                    >
+                                      {t.decision ? <Flag size={12} /> : <CheckSquare size={12} />}{' '}
+                                      {t.decision ? '결정' : '작업'}: {t.title} (
+                                      {STATUS_LABELS[t.status]})
+                                    </button>
+                                  ))}
+                                </div>
+                              )}
+
+                              {!isSelectedArchived && (
+                                <div className="row">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setReplyTo(msg);
+                                      composerRef.current?.focus();
+                                    }}
+                                  >
+                                    <Reply size={12} /> 답장
+                                  </button>
+                                  <button type="button" onClick={() => openTaskDraft(msg, false)}>
+                                    <CheckSquare size={12} /> 작업 등록
+                                  </button>
+                                  <button type="button" onClick={() => openTaskDraft(msg, true)}>
+                                    <Flag size={12} /> 결정 기록
+                                  </button>
+                                </div>
+                              )}
+                            </article>
+                          );
+                        })
+                      )}
+                      <div ref={messageEndRef} />
+                    </div>
+
+                    {taskDraft && (
+                      <form className="panel stack" onSubmit={(e) => void handleCreateTask(e)}>
+                        <div className="row">
+                          <strong>{taskDraft.decision ? '결정 사항 기록' : '새 작업 등록'}</strong>
+                          <button
+                            type="button"
+                            onClick={() => setTaskDraft(null)}
+                            aria-label="닫기"
+                          >
+                            <X size={14} />
+                          </button>
+                        </div>
+                        <input
+                          type="text"
+                          value={taskDraft.title}
+                          onChange={(e) =>
+                            setTaskDraft({ ...taskDraft, title: e.target.value })
+                          }
+                          placeholder="제목"
+                          aria-label="작업 또는 결정 제목"
+                          required
+                        />
+                        <div className="row">
+                          <select
+                            value={taskDraft.assigneeId}
+                            onChange={(e) =>
+                              setTaskDraft({ ...taskDraft, assigneeId: e.target.value })
+                            }
+                            aria-label="담당자"
+                          >
+                            <option value="">담당자 미지정</option>
+                            {eligibleMembersForChannel(taskDraft.channelId).map((m) => (
+                              <option key={m.id} value={m.id}>
+                                {m.display_name} (@{m.username})
+                              </option>
+                            ))}
+                          </select>
+                          <input
+                            type="date"
+                            value={taskDraft.due}
+                            onChange={(e) =>
+                              setTaskDraft({ ...taskDraft, due: e.target.value })
+                            }
+                            aria-label="마감일"
+                          />
+                          <label className="row">
+                            <input
+                              type="checkbox"
+                              checked={taskDraft.decision}
+                              onChange={(e) =>
+                                setTaskDraft({ ...taskDraft, decision: e.target.checked })
+                              }
+                            />
+                            결정 사항으로 표시
+                          </label>
+                          <button
+                            type="submit"
+                            className="primary"
+                            disabled={busyKey === 'create-task'}
+                          >
+                            저장
+                          </button>
+                        </div>
+                      </form>
+                    )}
+
+                    <form className="panel stack" onSubmit={(e) => void handleSendMessage(e)}>
+                      {isSelectedArchived && (
+                        <p className="muted">
+                          보관된 프로젝트의 채널은 읽기 전용입니다. 메시지를 보낼 수 없습니다.
+                        </p>
+                      )}
+                      {replyTo && (
+                        <div className="row">
+                          <small className="muted">
+                            <Reply size={12} />{' '}
+                            {memberMap.get(replyTo.author_id)?.display_name ?? '멤버'}님에게 답장:{' '}
+                            {replyTo.body.slice(0, 60)}
+                          </small>
+                          <button
+                            type="button"
+                            onClick={() => setReplyTo(null)}
+                            aria-label="답장 취소"
+                          >
+                            <X size={12} />
+                          </button>
+                        </div>
+                      )}
+
+                      {mentionCandidates.length > 0 && !isSelectedArchived && (
+                        <div className="row" role="listbox" aria-label="멘션 추천">
+                          {mentionCandidates.map((m, idx) => (
+                            <button
+                              key={m.id}
+                              type="button"
+                              role="option"
+                              aria-selected={idx === mentionIdx}
+                              className={idx === mentionIdx ? 'selected' : undefined}
+                              onMouseDown={(e) => {
+                                e.preventDefault();
+                                insertMention(m);
+                              }}
+                            >
+                              @{m.username} ({m.display_name})
+                            </button>
+                          ))}
+                        </div>
+                      )}
+
+                      <div className="row">
+                        <textarea
+                          ref={composerRef}
+                          rows={2}
+                          value={draft}
+                          disabled={isSelectedArchived}
+                          placeholder={
+                            isSelectedArchived
+                              ? '읽기 전용 채널입니다.'
+                              : '메시지 입력 (@로 멘션, Enter 전송, Shift+Enter 줄바꿈)'
+                          }
+                          aria-label="메시지 입력"
+                          onChange={(e) => {
+                            setDraft(e.target.value);
+                            setCaretPos(e.target.selectionStart ?? e.target.value.length);
+                            pendingClientIdRef.current = null;
+                          }}
+                          onClick={(e) =>
+                            setCaretPos(e.currentTarget.selectionStart ?? draft.length)
+                          }
+                          onKeyUp={(e) =>
+                            setCaretPos(e.currentTarget.selectionStart ?? draft.length)
+                          }
+                          onKeyDown={handleComposerKeyDown}
+                        />
+                        <button
+                          type="submit"
+                          className="primary"
+                          disabled={
+                            isSelectedArchived || busyKey === 'send-message' || !draft.trim()
+                          }
+                        >
+                          <Send size={14} /> 전송
+                        </button>
+                      </div>
+                    </form>
+                  </>
+                )}
+              </div>
+            )}
+
+            {activeTab === 'tasks' && (
+              <div className="stack">
+                <div className="panel row">
+                  <select
+                    value={taskFilterType}
+                    onChange={(e) =>
+                      setTaskFilterType(e.target.value as 'all' | 'task' | 'decision')
+                    }
+                    aria-label="유형 필터"
+                  >
+                    <option value="all">전체 유형</option>
+                    <option value="task">작업만</option>
+                    <option value="decision">결정만</option>
+                  </select>
+                  <select
+                    value={taskFilterStatus}
+                    onChange={(e) =>
+                      setTaskFilterStatus(e.target.value as 'all' | TaskStatus)
+                    }
+                    aria-label="상태 필터"
+                  >
+                    <option value="all">전체 상태</option>
+                    <option value="todo">할 일</option>
+                    <option value="doing">진행 중</option>
+                    <option value="done">완료</option>
+                  </select>
+                  <label className="row">
+                    <input
+                      type="checkbox"
+                      checked={taskFilterChannelOnly}
+                      onChange={(e) => setTaskFilterChannelOnly(e.target.checked)}
+                    />
+                    현재 채널만 보기
+                  </label>
+                </div>
+
+                <div className="panel scroll stack" aria-label="작업 및 결정 목록">
+                  {filteredTasks.length === 0 ? (
+                    <p className="muted">
+                      표시할 작업이나 결정이 없습니다. 채팅 메시지에서 등록할 수 있습니다.
+                    </p>
+                  ) : (
+                    filteredTasks.map((t) => {
+                      const ch = channelMap.get(t.channel_id);
+                      const archived = isTaskArchived(t);
+                      return (
+                        <article key={t.id} className="panel stack">
+                          <div className="row">
+                            {t.decision ? <Flag size={14} /> : <CheckSquare size={14} />}
+                            <strong>{t.title}</strong>
+                            <small className="muted">{t.decision ? '결정' : '작업'}</small>
+                            {archived && <small className="danger">보관됨</small>}
+                          </div>
+                          <div className="row">
+                            <small className="muted">
+                              채널: #{ch?.name ?? '알 수 없음'} · 담당: {memberLabel(t.assignee_id)}
+                              {t.due ? ` · 마감: ${t.due}` : ''}
+                            </small>
+                            <select
+                              value={t.status}
+                              disabled={archived || busyKey === `task-${t.id}`}
+                              aria-label={`${t.title} 상태`}
+                              onChange={(e) =>
+                                void handleUpdateTaskStatus(t, e.target.value as TaskStatus)
+                              }
+                            >
+                              <option value="todo">할 일</option>
+                              <option value="doing">진행 중</option>
+                              <option value="done">완료</option>
+                            </select>
+                            <button
+                              type="button"
+                              onClick={() => jumpToMessage(t.channel_id, t.message_id)}
+                            >
+                              원본 메시지
+                            </button>
+                          </div>
+                        </article>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+            )}
+
+            {activeTab === 'projects' && detail && (
+              <div className="stack">
+                {isOwner && (
+                  <form className="panel stack" onSubmit={(e) => void handleCreateProject(e)}>
+                    <strong>새 프로젝트 만들기</strong>
+                    <div className="row">
+                      <input
+                        type="text"
+                        value={newProjectName}
+                        onChange={(e) => setNewProjectName(e.target.value)}
+                        placeholder="프로젝트 이름"
+                        aria-label="프로젝트 이름"
+                        required
+                      />
+                      <select
+                        value={newProjectVis}
+                        onChange={(e) => setNewProjectVis(e.target.value as Visibility)}
+                        aria-label="공개 범위" required
+                      >
+                        <option value="" disabled>공개 범위 선택</option>
+                        <option value="server_all">서버 전체 공개</option>
+                        <option value="restricted">제한됨 (선택 멤버만)</option>
+                      </select>
+                      <input
+                        type="number"
+                        min={1}
+                        max={9007199254}
+                        value={newProjectQuota}
+                        onChange={(e) => setNewProjectQuota(e.target.value)}
+                        placeholder="저장 한도 (MB)"
+                        aria-label="프로젝트 저장 한도 (MB)"
+                        required
+                      />
+                      <button
+                        type="submit"
+                        className="primary"
+                        disabled={busyKey === 'create-project'}
+                      >
+                        <Plus size={14} /> 생성
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                <div className="panel scroll stack" aria-label="프로젝트 목록">
+                  {detail.projects.length === 0 ? (
+                    <p className="muted">등록된 프로젝트가 없습니다.</p>
+                  ) : (
+                    detail.projects.map((p) => {
+                      const isEditing = editingProjectId === p.id;
+                      return (
+                        <article key={p.id} className="panel stack">
+                          <div className="row">
+                            {p.visibility === 'restricted' ? (
+                              <Lock size={14} />
+                            ) : (
+                              <Globe size={14} />
+                            )}
+                            <strong>{p.name}</strong>
+                            <small className="muted">
+                              {p.visibility === 'restricted' ? '제한됨' : '서버 전체'} · 할당량{' '}
+                              {p.quota / 1000000} MB · 멤버 {p.member_ids.length}명
+                            </small>
+                            {p.archived && <small className="danger">보관됨</small>}
+                          </div>
+
+                          {isOwner && (
+                            <div className="row">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  isEditing
+                                    ? setEditingProjectId(null)
+                                    : startManageMembers(p)
+                                }
+                              >
+                                <Users size={14} /> 멤버 관리
+                              </button>
+                              <button
+                                type="button"
+                                className={p.archived ? undefined : 'danger'}
+                                disabled={busyKey === `archive-${p.id}`}
+                                onClick={() => void handleToggleArchive(p)}
+                              >
+                                {p.archived ? (
+                                  <>
+                                    <RotateCcw size={14} /> 복원
+                                  </>
+                                ) : (
+                                  <>
+                                    <Archive size={14} /> 보관
+                                  </>
+                                )}
+                              </button>
+                            </div>
+                          )}
+
+                          {isOwner && isEditing && (
+                            <div className="panel stack">
+                              <strong>접근 가능 멤버 선택</strong>
+                              <div className="stack">
+                                {detail.members.map((m) => (
+                                  <label key={m.id} className="row">
+                                    <input
+                                      type="checkbox"
+                                      checked={draftMemberIds.includes(m.id)}
+                                      onChange={() => toggleDraftMember(m.id)}
+                                    />
+                                    <span>
+                                      {m.display_name} (@{m.username})
+                                      {m.id === selectedServer.owner_id ? ' · 소유자' : ''}
+                                    </span>
+                                  </label>
+                                ))}
+                              </div>
+                              <div className="row">
+                                <button
+                                  type="button"
+                                  className="primary"
+                                  disabled={busyKey === `members-${p.id}`}
+                                  onClick={() => void handleSaveProjectMembers(p)}
+                                >
+                                  저장
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingProjectId(null)}
+                                >
+                                  취소
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </article>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+            )}
+
+            {activeTab === 'members' && detail && (
+              <div className="stack">
+                {isOwner && (
+                  <div className="panel stack">
+                    <strong>1회용 초대 코드</strong>
+                    <div className="row">
+                      <button
+                        type="button"
+                        className="primary"
+                        disabled={busyKey === 'create-invite'}
+                        onClick={() => void handleCreateInvite()}
+                      >
+                        <UserPlus size={14} /> 초대 코드 생성
+                      </button>
+                      {inviteCode && (
+                        <>
+                          <code>{inviteCode}</code>
+                          <button type="button" onClick={() => void handleCopyInvite()}>
+                            {copiedCode ? <Check size={14} /> : <Copy size={14} />}
+                            {copiedCode ? '복사됨' : '복사'}
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                <div className="panel scroll stack" aria-label="서버 멤버 목록">
+                  <strong>서버 멤버 ({detail.members.length}명)</strong>
+                  {detail.members.map((m) => (
+                    <div key={m.id} className="row">
+                      <strong>{m.display_name}</strong>
+                      <span className="muted">@{m.username}</span>
+                      {m.id === selectedServer.owner_id && <small>소유자</small>}
+                      {m.id === me.id && <small className="muted">(나)</small>}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </>
+        )}
+      </section>
+    </div>
+  );
+}

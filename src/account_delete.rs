@@ -1,0 +1,54 @@
+use super::*;
+use argon2::{Argon2, PasswordVerifier, password_hash::PasswordHash};
+
+pub fn routes() -> Router<App> {
+    Router::new().route("/account", delete(delete_account))
+}
+
+#[derive(Deserialize)]
+struct DeleteAccountInput {
+    password: String,
+}
+
+async fn delete_account(
+    State(a): State<App>,
+    h: HeaderMap,
+    Json(x): Json<DeleteAccountInput>,
+) -> Result<Response, Error> {
+    let (mut tx, uid) = auth(&a, &h).await?;
+    if x.password.is_empty() || x.password.len() > 256 {
+        return Err(unauthorized());
+    }
+    let hash: Option<String> =
+        sqlx::query_scalar("SELECT password_hash FROM app.users WHERE id=$1 AND state='active'")
+            .bind(uid)
+            .fetch_optional(&mut *tx)
+            .await?
+            .flatten();
+    let Some(hash) = hash else {
+        return Err(bad("비밀번호가 설정되지 않은 계정입니다."));
+    };
+    let password = x.password;
+    tokio::task::spawn_blocking(move || {
+        let parsed = PasswordHash::new(&hash).map_err(|_| unauthorized())?;
+        Argon2::default()
+            .verify_password(password.as_bytes(), &parsed)
+            .map_err(|_| unauthorized())
+    })
+    .await
+    .map_err(|_| unauthorized())??;
+
+    sqlx::query("SELECT app.delete_own_account()")
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+
+    Ok((
+        [(
+            "set-cookie",
+            session_cookie("", 0),
+        )],
+        Json(json!({"deleted": true})),
+    )
+        .into_response())
+}

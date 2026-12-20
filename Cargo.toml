@@ -1,0 +1,18 @@
+[package]
+name = "synalogue"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+axum = {version="0.8",features=["ws","multipart"]}
+tokio = {version="1",features=["full"]}
+sqlx = {version="0.8",default-features=false,features=["runtime-tokio","postgres","uuid","json"]}
+uuid = {version="1",features=["serde","v4","v7"]}
+serde = {version="1",features=["derive"]}
+serde_json = "1"
+argon2 = "0.5"
+sha2 = "0.10"
+tower-http = {version="0.6",features=["fs","limit"]}
+reqwest = {version="0.12",default-features=false,features=["rustls-tls","json"]}
+base64 = "0.22"
+totp-rs = { version = "5", default-features = false }

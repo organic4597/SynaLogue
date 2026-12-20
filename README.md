@@ -1,7 +1,7 @@
 # SynaLogue
 Self-hosted collaborative workspace uniting messaging, tasks, structured Markdown docs, and versioned reviews in one flow. Web-first, Rust + PostgreSQL.
 
-시날로그는 초대받은 사용자가 대화에서 작업을 만들고 Markdown 문서를 함께 검토하는 웹 협업 도구입니다. 현재 개발 초기 단계입니다.
+시날로그는 초대받은 사용자가 대화에서 작업을 만들고 Markdown 문서를 함께 검토하는 웹 협업 도구입니다. 현재 개발 단계이며 완료·운영 준비 상태가 아닙니다.
 
 ## 웹 구현 기준
 
@@ -11,11 +11,39 @@ Self-hosted collaborative workspace uniting messaging, tasks, structured Markdow
 
 워크스페이스는 각 사용자의 서버 분류함입니다. 회원·역할·소유권·용량은 서버 단위로 관리합니다. 설치형 앱과 외부 에이전트 연동은 웹 시범 버전 이후에 다룹니다.
 
-## 개발 단계 0: PostgreSQL 정책 시험
+## 구현된 기능 그룹
 
-Docker와 Bash 4 이상이 있는 개발 환경에서 `bash tests/postgres.sh`를 실행합니다. PostgreSQL 18.7 컨테이너를 외부 네트워크와 분리해 임시 메모리 파일 시스템에 새 DB를 만들고, 시험 종료 시 컨테이너를 제거합니다. 운영 DB나 실제 계정은 사용하지 않습니다.
+- 초대, 이메일 가입·로그인, OAuth(Google·GitHub) 백엔드: 실제 공급자 인증 정보가 필요하며 실제 공급자 E2E는 미검증입니다.
+- 문서, 버전, 편집 임대, 공유, 검토, 첨부.
+- 팀, 채널, 메시지, 작업, 제한.
+- 친구, 그룹 초대.
+- 운영자 지원 권한(운영자 TOTP).
+- 워크스페이스.
+- 검색, 알림.
 
-- 가상 계정으로 다인용 초대의 중복 사용 방지, 초대 사용 취소, 마지막 한 자리 경합, 만료·회수·미등록 코드 거부를 검사합니다.
-- 개인 보관함 조회는 활성 소유자만 허용합니다. 같은 연결의 다음 트랜잭션과 정지 계정에서 접근이 차단되는지도 검사합니다.
+## 아직 남은 작업
 
-현재 마이그레이션은 가입과 조회의 일부만 구현합니다. `app.claim_invite`는 신규 계정 생성과 같은 트랜잭션에서 호출하고, 실패하면 전체를 롤백해야 합니다. `app.user_id`는 인증을 마친 서버가 트랜잭션 범위에서 설정하는 값입니다. 앱 DB 역할을 클라이언트에 직접 제공하면 안 됩니다. 웹 인증과 회원 가입 API는 아직 없습니다.
+- 소유권 이전·서버 수명 처리.
+- 보존 작업 스케줄러 정기 실행과 백업 자동화.
+- 실제 OAuth 공급자 인증 정보를 사용한 종단 검증.
+- 운영 배포·외부 공개는 별도 승인 후 진행합니다.
+
+## 로컬 시험
+
+Docker와 Bash 4 이상이 있는 개발 환경에서 실행합니다. 모든 시험은 임시 컨테이너와 가상 계정만 사용하며 실제 환경 비밀값·운영 DB·실제 계정을 쓰지 않습니다.
+
+- `bash tests/postgres.sh`: 외부 네트워크 없는 임시 PostgreSQL 18.7 컨테이너에서 마이그레이션과 초대·개인 보관함·행 수준 보안 정책을 검사합니다.
+- `bash tests/web.sh`: Vite로 웹을 빌드하고 Rust 서버와 임시 DB를 띄운 뒤 Playwright 전체 시험을 실행하며, 마지막에 `tests/restore.sh`를 호출합니다.
+- `tests/restore.sh`: `web.sh`의 격리 컨테이너에서 `pg_dump`한 덤프를 별도 `--network none` PostgreSQL 컨테이너에 복원해 행·바이너리·RLS 정책이 같은지 검사합니다.
+- `python3 tests/backup.py`: PostgreSQL 서비스 없이 백업 세트 생성·검증·회전을 점검하는 오프라인 시험입니다.
+- `bash tests/retention.sh`: 격리된 임시 컨테이너에서 보존·정리 SQL을 점검하는 유지보수 전용 시험입니다.
+- `bash tests/hardening.sh`: `synalogue_app` 직접 SQL로 세션·계정·프로필·quota·OAuth·친구/팀 membership·stepup을 위조할 수 없는지 검사합니다.
+- `bash tests/perf.sh`: 합성 데이터로 주요 목록·알림 질의의 실행 계획과 HTTP 지연을 측정합니다.
+
+앱 DB 역할을 클라이언트에 직접 제공하면 안 됩니다. `app.user_id`는 인증을 마친 서버가 트랜잭션 범위에서 설정합니다. 여기에 더해 모든 RLS 정책은 서버 전용 비밀 증명(`app.server_authorized()`)을 요구하므로, DB 역할과 `app.user_id`만 아는 직접 SQL은 읽기·쓰기가 모두 거부됩니다.
+
+## 서버 전용 DB 비밀
+
+운영 서버는 `SYNALOGUE_DB_SERVER_SECRET`에 32자 이상의 무작위 값을 설정해야 합니다. DB에는 같은 값의 SHA-256 해시만 `synalogue_owner`가 `app.set_server_secret(...)`로 등록하며, 앱 역할은 비밀이나 해시를 읽을 수 없습니다. 앱은 연결마다 이 값을 세션에 설정하고, RLS는 이 증명이 없으면 모든 행 접근을 거부합니다.
+
+세션 쿠키는 기본으로 `Secure`가 붙습니다. 로컬 HTTP 시험에서만 `SYNALOGUE_COOKIE_SECURE=0`을 사용합니다.
