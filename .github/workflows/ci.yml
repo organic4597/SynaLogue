@@ -18,7 +18,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      # actions/checkout@v4 initializes a SHA-1 repository, but this
+      # repository uses Git's SHA-256 object format. Clone natively instead.
+      - name: Check out triggering commit
+        run: |
+          git clone --no-tags "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$GITHUB_WORKSPACE"
+          cd "$GITHUB_WORKSPACE"
+          git checkout --detach "$GITHUB_SHA"
+          git rev-parse HEAD
       - uses: actions/setup-node@v4
         with:
           node-version: 22
