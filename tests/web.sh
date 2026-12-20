@@ -140,4 +140,8 @@ wait "$secure_pid" 2>/dev/null || true
 secure_pid=
 echo 'PASS: public HTTPS origin, Secure cookie, security headers, authenticated WebSocket'
 
-bash tests/restore.sh "$db"
+if [[ ${SYNALOGUE_SKIP_RESTORE:-0} == 1 ]]; then
+  echo 'SKIP: isolated restore for targeted Playwright run'
+else
+  bash tests/restore.sh "$db"
+fi

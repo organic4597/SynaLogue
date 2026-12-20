@@ -37,7 +37,7 @@ These are the five highest-risk behaviors not fully covered by the existing Rust
 OpenCode runs the commands listed in each task from `/home1/SynaLogue` on 168.
 
 - **Q0 — fast:** `cargo fmt --check && cargo clippy --locked && cargo test --locked`
-- **Q1 — targeted web:** `bash tests/web.sh tests/<spec>.ts ...` (the script builds web/server, starts an isolated DB, runs the selected Playwright specs, then runs `tests/restore.sh`)
+- **Q1 — targeted web:** `SYNALOGUE_SKIP_RESTORE=1 bash tests/web.sh --timeout=60000 tests/<spec>.ts ...` (builds web/server, starts an isolated DB, runs selected Playwright specs with a 60s timeout, and skips the full-suite restore check; Q3 always runs restore)
 - **Q2 — DB/security:** `bash tests/postgres.sh && bash tests/deploy.sh && bash tests/hardening.sh && bash tests/retention.sh && python3 tests/backup.py`
 - **Q3 — full web/restore:** `bash tests/web.sh`
 - **Q4 — performance:** `bash tests/perf.sh`
@@ -302,7 +302,7 @@ git commit -m "refactor(identity): break account and step-up cycle"
 Run Q0 and:
 
 ```bash
-bash tests/web.sh tests/auth.spec.ts tests/stepup.spec.ts tests/support.spec.ts
+SYNALOGUE_SKIP_RESTORE=1 bash tests/web.sh --timeout=60000 tests/auth.spec.ts tests/stepup.spec.ts tests/support.spec.ts
 bash tests/hardening.sh
 ```
 
@@ -371,7 +371,7 @@ git commit -m "refactor(identity): isolate accounts, sessions, step-up, and OAut
 Run Q0 and:
 
 ```bash
-bash tests/web.sh tests/auth.spec.ts tests/account_delete.spec.ts tests/stepup.spec.ts tests/support.spec.ts
+SYNALOGUE_SKIP_RESTORE=1 bash tests/web.sh --timeout=60000 tests/auth.spec.ts tests/account_delete.spec.ts tests/stepup.spec.ts tests/support.spec.ts
 bash tests/hardening.sh
 ```
 
@@ -424,7 +424,7 @@ git commit -m "refactor(documents): split notes, catalog, and attachments"
 Run Q0 and:
 
 ```bash
-bash tests/web.sh tests/notes.spec.ts tests/catalog.spec.ts tests/files.spec.ts tests/journey.spec.ts
+SYNALOGUE_SKIP_RESTORE=1 bash tests/web.sh --timeout=60000 tests/notes.spec.ts tests/catalog.spec.ts tests/files.spec.ts tests/journey.spec.ts
 bash tests/hardening.sh
 ```
 
@@ -478,7 +478,7 @@ git commit -m "refactor(team): separate servers, channels, threads, and files"
 Run Q0 and:
 
 ```bash
-bash tests/web.sh tests/team.spec.ts tests/threads.spec.ts tests/teamfiles.spec.ts tests/journey.spec.ts
+SYNALOGUE_SKIP_RESTORE=1 bash tests/web.sh --timeout=60000 tests/team.spec.ts tests/threads.spec.ts tests/teamfiles.spec.ts tests/journey.spec.ts
 bash tests/hardening.sh
 bash tests/perf.sh
 ```
@@ -531,7 +531,7 @@ git commit -m "refactor(social): separate friends, conversations, and messages"
 Run Q0 and:
 
 ```bash
-bash tests/web.sh tests/social.spec.ts tests/journey.spec.ts
+SYNALOGUE_SKIP_RESTORE=1 bash tests/web.sh --timeout=60000 tests/social.spec.ts tests/journey.spec.ts
 bash tests/hardening.sh
 ```
 
@@ -586,7 +586,7 @@ git commit -m "refactor: finish workspace, delivery, search, and support modules
 Run Q0 and:
 
 ```bash
-bash tests/web.sh tests/notifications.spec.ts tests/search.spec.ts tests/workspace.spec.ts tests/support.spec.ts
+SYNALOGUE_SKIP_RESTORE=1 bash tests/web.sh --timeout=60000 tests/notifications.spec.ts tests/search.spec.ts tests/workspace.spec.ts tests/support.spec.ts
 bash tests/hardening.sh
 bash tests/postgres.sh
 ```
