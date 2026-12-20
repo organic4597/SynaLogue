@@ -2,18 +2,18 @@ use axum::{Router, middleware};
 use tower_http::services::ServeDir;
 
 use crate::{
-    modules::{delivery, documents, identity},
+    modules::{delivery, documents, identity, team},
     notifications,
     platform::{App, guard, security_headers},
-    search, social, support, team, teamfiles, threads, workspace,
+    search, social, support, workspace,
 };
 
 pub(crate) fn router(a: App) -> Router {
     let api = identity::accounts::routes()
         .merge(identity::account_delete::routes())
         .merge(search::routes())
-        .merge(teamfiles::routes())
-        .merge(threads::routes())
+        .merge(team::files::routes())
+        .merge(team::threads::routes())
         .merge(notifications::routes())
         .merge(documents::catalog::routes())
         .merge(workspace::routes())

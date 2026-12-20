@@ -8,9 +8,6 @@ mod routes;
 mod search;
 mod social;
 mod support;
-mod team;
-mod teamfiles;
-mod threads;
 mod workspace;
 
 use platform::App;
