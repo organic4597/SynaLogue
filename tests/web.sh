@@ -7,6 +7,7 @@ server_secret=$(openssl rand -hex 32)
 db=$(docker run --rm -d -p 127.0.0.1::5432 --tmpfs /var/lib/postgresql:rw -e POSTGRES_PASSWORD="$secret" postgres:18.7-alpine)
 cleanup(){
   if [[ -n ${pid:-} ]]; then kill "$pid" 2>/dev/null || true; fi
+  if [[ -n ${secure_pid:-} ]]; then kill "$secure_pid" 2>/dev/null || true; fi
   docker stop -t 3 "$db" >/dev/null
 }
 trap cleanup EXIT
@@ -56,4 +57,60 @@ kill "$pid"
 wait "$pid" || true
 start
 (cd web && npm test -- --workers=1 "$@")
+
+# Public HTTPS origin, Secure cookie, and browser security headers. This uses
+# the same DB on a second loopback instance with production-like settings.
+SYNALOGUE_ADDR=127.0.0.1:39744 SYNALOGUE_COOKIE_SECURE=1 \
+SYNALOGUE_PUBLIC_ORIGIN=https://synalogue.pyochang.online \
+  target/debug/synalogue & secure_pid=$!
+for attempt in {1..50}; do
+  kill -0 "$secure_pid"
+  if curl -sf http://127.0.0.1:39744/ >/dev/null; then break; fi
+  sleep .2
+done
+kill -0 "$secure_pid"
+curl -fsS http://127.0.0.1:39744/ >/dev/null
+
+headers=$(mktemp)
+curl -fsS -D "$headers" -o /dev/null http://127.0.0.1:39744/
+grep -qi '^X-Content-Type-Options: nosniff' "$headers"
+grep -qi '^X-Frame-Options: DENY' "$headers"
+grep -qi '^Referrer-Policy: no-referrer' "$headers"
+grep -qi '^Content-Security-Policy: frame-ancestors '\''none'\''' "$headers"
+grep -qi '^Strict-Transport-Security: max-age=31536000' "$headers"
+
+ws_code(){
+  curl -s -o /dev/null -w '%{http_code}' --max-time 2 \
+    -H 'Host: synalogue.pyochang.online' \
+    -H "Origin: $1" \
+    -H 'Connection: Upgrade' -H 'Upgrade: websocket' \
+    -H 'Sec-WebSocket-Version: 13' \
+    -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' \
+    http://127.0.0.1:39744/api/v1/events
+}
+[[ $(ws_code https://synalogue.pyochang.online) == 401 ]]
+[[ $(ws_code http://synalogue.pyochang.online) == 403 ]]
+
+curl -fsS -o /dev/null -D "$headers" \
+  -H 'X-SynaLogue: 1' -H 'Content-Type: application/json' \
+  -d '{"email":"operator@example.test","password":"test-pass-long-password"}' \
+  http://127.0.0.1:39744/api/v1/login
+grep -qi '^Set-Cookie:.*Secure' "$headers"
+cookie=$(sed -n 's/^[Ss]et-[Cc]ookie: \(syna=[^;]*\).*/\1/p' "$headers" | tr -d '\r' | head -1)
+[[ $cookie == syna=* ]]
+code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 1 \
+  -H 'Host: synalogue.pyochang.online' \
+  -H 'Origin: https://synalogue.pyochang.online' \
+  -H 'Connection: Upgrade' -H 'Upgrade: websocket' \
+  -H 'Sec-WebSocket-Version: 13' \
+  -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' \
+  -H "Cookie: $cookie" \
+  http://127.0.0.1:39744/api/v1/events || true)
+[[ $code == 101 ]]
+rm -f "$headers"
+kill "$secure_pid"
+wait "$secure_pid" 2>/dev/null || true
+secure_pid=
+echo 'PASS: public HTTPS origin, Secure cookie, security headers, authenticated WebSocket'
+
 bash tests/restore.sh "$db"

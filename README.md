@@ -24,15 +24,14 @@ Self-hosted collaborative workspace uniting messaging, tasks, structured Markdow
 ## 아직 남은 작업
 
 - 소유권 이전·서버 수명 처리.
-- 보존 작업 스케줄러 정기 실행과 백업 자동화.
 - 실제 OAuth 공급자 인증 정보를 사용한 종단 검증.
-- 운영 배포·외부 공개는 별도 승인 후 진행합니다.
 
 ## 로컬 시험
 
 Docker와 Bash 4 이상이 있는 개발 환경에서 실행합니다. 모든 시험은 임시 컨테이너와 가상 계정만 사용하며 실제 환경 비밀값·운영 DB·실제 계정을 쓰지 않습니다.
 
 - `bash tests/postgres.sh`: 외부 네트워크 없는 임시 PostgreSQL 18.7 컨테이너에서 마이그레이션과 초대·개인 보관함·행 수준 보안 정책을 검사합니다.
+- `bash tests/deploy.sh`: 운영 역할·초기 운영자 초대·보존 역할 권한을 임시 DB에서 검사합니다.
 - `bash tests/web.sh`: Vite로 웹을 빌드하고 Rust 서버와 임시 DB를 띄운 뒤 Playwright 전체 시험을 실행하며, 마지막에 `tests/restore.sh`를 호출합니다.
 - `tests/restore.sh`: `web.sh`의 격리 컨테이너에서 `pg_dump`한 덤프를 별도 `--network none` PostgreSQL 컨테이너에 복원해 행·바이너리·RLS 정책이 같은지 검사합니다.
 - `python3 tests/backup.py`: PostgreSQL 서비스 없이 백업 세트 생성·검증·회전을 점검하는 오프라인 시험입니다.
@@ -41,6 +40,13 @@ Docker와 Bash 4 이상이 있는 개발 환경에서 실행합니다. 모든 �
 - `bash tests/perf.sh`: 합성 데이터로 주요 목록·알림 질의의 실행 계획과 HTTP 지연을 측정합니다.
 
 앱 DB 역할을 클라이언트에 직접 제공하면 안 됩니다. `app.user_id`는 인증을 마친 서버가 트랜잭션 범위에서 설정합니다. 여기에 더해 모든 RLS 정책은 서버 전용 비밀 증명(`app.server_authorized()`)을 요구하므로, DB 역할과 `app.user_id`만 아는 직접 SQL은 읽기·쓰기가 모두 거부됩니다.
+
+## 릴리스와 운영 배포
+
+- `scripts/package-release.sh vX.Y.Z OUTPUT_DIRECTORY`: 168에서 검증한 깨끗한 커밋으로 Linux x86-64 릴리스 tarball, 체크섬, 빌드 출처 파일을 만듭니다.
+- [운영 배포 절차](deploy/README.md): 101의 전용 서비스 사용자, 루프백 포트, PostgreSQL, 비밀 파일, systemd, 백업과 롤백 방법을 설명합니다.
+
+운영 앱은 `127.0.0.1:39743`에만 바인딩하고, 기존 Cloudflare Tunnel을 통해 `https://synalogue.pyochang.online`으로 공개합니다. `SYNALOGUE_PUBLIC_ORIGIN`으로 WebSocket Origin을 검증하고 `Secure` 쿠키를 사용합니다. OAuth 환경변수는 설정하지 않습니다.
 
 ## 서버 전용 DB 비밀
 

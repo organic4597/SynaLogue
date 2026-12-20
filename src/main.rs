@@ -33,6 +33,7 @@ mod social; mod notes; mod extras;
 struct App {
     pool: PgPool,
     updates: broadcast::Sender<Uuid>,
+    public_origin: Option<String>,
 }
 #[derive(Debug)]
 struct Error(StatusCode, &'static str);
@@ -115,16 +116,61 @@ async fn guard(r: Request, next: Next) -> Response {
         .insert("cache-control", "no-store".parse().unwrap());
     res
 }
+async fn security_headers(r: Request, next: Next) -> Response {
+    let mut res = next.run(r).await;
+    let h = res.headers_mut();
+    if !h.contains_key("x-content-type-options") {
+        h.insert("x-content-type-options", "nosniff".parse().unwrap());
+    }
+    if !h.contains_key("x-frame-options") {
+        h.insert("x-frame-options", "DENY".parse().unwrap());
+    }
+    if !h.contains_key("referrer-policy") {
+        h.insert("referrer-policy", "no-referrer".parse().unwrap());
+    }
+    if !h.contains_key("content-security-policy") {
+        let connect_src = match std::env::var("SYNALOGUE_PUBLIC_ORIGIN") {
+            Ok(origin) => format!(
+                "connect-src 'self' {}",
+                origin.replacen("https://", "wss://", 1)
+            ),
+            Err(_) => "connect-src 'self' ws: wss:".to_string(),
+        };
+        let csp = format!(
+            "frame-ancestors 'none'; base-uri 'self'; object-src 'none'; default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; {connect_src}; form-action 'self'"
+        );
+        h.insert("content-security-policy", csp.parse().unwrap());
+    }
+    if std::env::var("SYNALOGUE_PUBLIC_ORIGIN").is_ok()
+        && !h.contains_key("strict-transport-security")
+    {
+        h.insert(
+            "strict-transport-security",
+            "max-age=31536000".parse().unwrap(),
+        );
+    }
+    res
+}
 async fn events(
     State(a): State<App>,
     h: HeaderMap,
     ws: WebSocketUpgrade,
 ) -> Result<Response, Error> {
-    let host = h
-        .get("host")
+    let origin = h
+        .get("origin")
         .and_then(|v| v.to_str().ok())
         .ok_or_else(forbidden)?;
-    if h.get("origin").and_then(|v| v.to_str().ok()) != Some(&format!("http://{host}")) {
+    let expected = match &a.public_origin {
+        Some(public_origin) => public_origin.clone(),
+        None => {
+            let host = h
+                .get("host")
+                .and_then(|v| v.to_str().ok())
+                .ok_or_else(forbidden)?;
+            format!("http://{host}")
+        }
+    };
+    if origin != expected {
         return Err(forbidden());
     }
     auth(&a, &h).await?.0.commit().await?;
@@ -148,6 +194,13 @@ async fn events(
 }
 #[tokio::main]
 async fn main() {
+    let public_origin = std::env::var("SYNALOGUE_PUBLIC_ORIGIN").ok();
+    if let Some(origin) = &public_origin {
+        assert!(
+            origin.starts_with("https://") && oauth::validate_origin(origin).is_ok(),
+            "SYNALOGUE_PUBLIC_ORIGIN must be an https origin"
+        );
+    }
     let server_secret = std::env::var("SYNALOGUE_DB_SERVER_SECRET")
         .expect("SYNALOGUE_DB_SERVER_SECRET required");
     assert!(server_secret.len() >= 32, "SYNALOGUE_DB_SERVER_SECRET must be at least 32 characters");
@@ -168,6 +221,7 @@ async fn main() {
     let a = App {
         pool,
         updates: broadcast::channel(64).0,
+        public_origin,
     };
     let api = accounts::routes().merge(account_delete::routes()).merge(search::routes()).merge(teamfiles::routes()).merge(threads::routes()).merge(notifications::routes()).merge(catalog::routes()).merge(workspace::routes())
 .merge(stepup::routes())
@@ -180,6 +234,7 @@ async fn main() {
     let app = Router::new()
         .nest("/api/v1", api)
         .fallback_service(ServeDir::new("web/dist"))
+        .layer(middleware::from_fn(security_headers))
         .with_state(a);
     let addr: std::net::SocketAddr = std::env::var("SYNALOGUE_ADDR")
         .unwrap_or("127.0.0.1:39743".into())

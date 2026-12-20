@@ -1,0 +1,16 @@
+[Unit]
+Description=SynaLogue PostgreSQL backup
+Requires=synalogue-postgres.service
+RequiresMountsFor=/srv/nas/wd-1tb
+After=synalogue-postgres.service
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+WorkingDirectory=/home1/synalogue/current
+EnvironmentFile=/home1/synalogue/config/backup.env
+ExecStart=/usr/bin/python3 /home1/synalogue/current/scripts/backup.py --keep-days 1 /srv/nas/wd-1tb/service-backups/synalogue
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true

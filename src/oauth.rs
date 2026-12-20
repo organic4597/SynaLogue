@@ -981,7 +981,7 @@ fn build_callback_redirect(session_response: Response, secure: bool) -> Result<R
     Ok(response)
 }
 
-fn validate_origin(raw: &str) -> Result<String, &'static str> {
+pub(super) fn validate_origin(raw: &str) -> Result<String, &'static str> {
     if raw.is_empty() || raw.len() > 255 || raw != raw.trim() {
         return Err("invalid origin whitespace or length");
     }

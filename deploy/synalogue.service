@@ -1,0 +1,37 @@
+[Unit]
+Description=SynaLogue web collaboration
+After=network-online.target synalogue-postgres.service
+Wants=network-online.target
+Requires=synalogue-postgres.service
+PartOf=synalogue-postgres.service
+
+[Service]
+Type=simple
+User=synalogue
+Group=synalogue
+WorkingDirectory=/home1/synalogue/current
+EnvironmentFile=/home1/synalogue/config/app.env
+UnsetEnvironment=OAUTH_ORIGIN GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET GITHUB_CLIENT_ID GITHUB_CLIENT_SECRET
+ExecStart=/home1/synalogue/current/synalogue
+Restart=on-failure
+RestartSec=2
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ReadWritePaths=/home1/synalogue/data
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+LimitNOFILE=8192
+
+[Install]
+WantedBy=multi-user.target

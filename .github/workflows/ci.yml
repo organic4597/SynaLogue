@@ -1,0 +1,56 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: dtolnay/rust-toolchain@1.100.1
+      - name: Install web dependencies
+        working-directory: web
+        run: npm ci --no-audit --no-fund
+      - name: Install Playwright Chromium
+        working-directory: web
+        run: npx playwright install --with-deps chromium
+      - name: Shell syntax
+        run: bash -n tests/*.sh && sh -n deploy/pg_dump && bash -n scripts/package-release.sh
+      - name: Rust lint
+        run: cargo clippy --locked
+      - name: Rust tests
+        run: cargo test --locked
+      - name: PostgreSQL policy tests
+        run: bash tests/postgres.sh
+      - name: Deployment bootstrap and retention role tests
+        run: bash tests/deploy.sh
+      - name: Web, API, browser, and isolated restore tests
+        run: bash tests/web.sh
+      - name: Direct SQL hardening tests
+        run: bash tests/hardening.sh
+      - name: Retention tests
+        run: bash tests/retention.sh
+      - name: Backup tests
+        run: python3 tests/backup.py
+      - name: Query and HTTP performance checks
+        run: bash tests/perf.sh > /tmp/synalogue-perf.log
+      - name: Performance summary
+        if: always()
+        run: grep -E '===|^[0-9]+(\.[0-9]+)? ms|PASS|FAIL' /tmp/synalogue-perf.log | tail -80 || true

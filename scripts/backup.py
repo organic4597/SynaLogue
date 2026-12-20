@@ -285,8 +285,13 @@ def plan_obsolete_sets(
     retained_days = set(sorted(days, reverse=True)[:keep_days])
     obsolete: List[BackupSet] = []
     for day in sorted(valid_by_day):
+        day_sets = sorted(valid_by_day[day], key=lambda item: item.name)
         if day not in retained_days:
-            obsolete.extend(valid_by_day[day])
+            obsolete.extend(day_sets)
+        else:
+            # A day is one recovery point. Concurrent runs must not leave
+            # multiple valid sets for the same day behind.
+            obsolete.extend(day_sets[:-1])
     return sorted(obsolete, key=lambda item: item.name)
 
 
@@ -507,7 +512,8 @@ def build_argument_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
             "Back up PostgreSQL in custom format into an explicitly supplied "
-            "private development directory, keeping 7 successful days."
+            "private directory, keeping a configurable number of successful "
+            "days (default: 7)."
         )
     )
     parser.add_argument(
@@ -525,6 +531,13 @@ def build_argument_parser() -> argparse.ArgumentParser:
         "--dry-run",
         action="store_true",
         help="show the backup and rotation plan without writing or deleting",
+    )
+    parser.add_argument(
+        "--keep-days",
+        type=int,
+        default=KEEP_DAYS,
+        metavar="N",
+        help="successful daily sets to retain (default: %(default)s)",
     )
     return parser
 
@@ -545,7 +558,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         else arguments.backup_dir_option
     )
     try:
-        run_backup(backup_directory, dry_run=arguments.dry_run)
+        run_backup(
+            backup_directory,
+            dry_run=arguments.dry_run,
+            keep_days=arguments.keep_days,
+        )
     except (BackupError, OSError) as error:
         print("backup.py: error: {}".format(error), file=sys.stderr)
         return 1

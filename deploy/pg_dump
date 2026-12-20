@@ -1,0 +1,26 @@
+#!/bin/sh
+# The Python backup runner passes a destination and PGDATABASE. Use the
+# container-local PostgreSQL socket so the superuser password stays out of env.
+set -eu
+out=
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --file)
+            [ "$#" -ge 2 ] || exit 2
+            out=$2
+            shift 2
+            ;;
+        --file=*)
+            out=${1#--file=}
+            shift
+            ;;
+        *)
+            shift
+            ;;
+    esac
+done
+[ -n "$out" ] || exit 2
+: "${PGDATABASE:?}"
+umask 077
+exec /usr/bin/docker exec -i -u postgres -e PGDATABASE="$PGDATABASE" \
+    synalogue-postgres pg_dump --format=custom --no-password > "$out"

@@ -1,0 +1,14 @@
+[Unit]
+Description=SynaLogue retention cleanup
+Requires=synalogue-postgres.service
+After=synalogue-postgres.service
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+WorkingDirectory=/home1/synalogue/current
+ExecStart=/bin/sh -c '/usr/bin/docker exec -i -u postgres synalogue-postgres psql -XqAt -v ON_ERROR_STOP=1 -U synalogue_maintenance -d synalogue < /home1/synalogue/current/scripts/retention.sql'
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true

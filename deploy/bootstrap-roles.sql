@@ -1,0 +1,5 @@
+\set ON_ERROR_STOP on
+CREATE ROLE synalogue_owner NOLOGIN;
+CREATE ROLE synalogue_app LOGIN PASSWORD :'app_password' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+CREATE ROLE synalogue_maintenance LOGIN BYPASSRLS;
+GRANT CREATE ON DATABASE synalogue TO synalogue_owner;

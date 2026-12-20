@@ -164,6 +164,21 @@ class BackupTests(unittest.TestCase):
         self.assertEqual(rerun_path, created)
         self.assertIn("already", rerun_output.getvalue().lower())
 
+    def test_same_day_duplicate_sets_keep_only_the_latest_recovery_set(self):
+        day = date(2026, 4, 1)
+        self.run_for(day, dump_fn=self.fake_dump("first"))
+        latest = backup.create_backup_set(
+            self.backup_root,
+            self.at(day, hour=4),
+            self.fake_dump("latest"),
+        )
+        self.assertEqual(len(self.valid_sets()), 2)
+
+        self.run_for(day, dump_fn=self.fake_dump("unused"))
+
+        self.assertEqual(len(self.valid_sets()), 1)
+        self.assertEqual(self.valid_sets()[0].name, latest.name)
+
     def test_checksum_corruption_is_not_a_successful_day_and_is_never_deleted(self):
         for day in range(1, 8):
             simulated = date(2026, 2, day)
@@ -234,6 +249,23 @@ class BackupTests(unittest.TestCase):
                 )
         finally:
             self.backup_root.chmod(0o700)
+
+    def test_cli_keep_days_is_forwarded_to_rotation(self):
+        with mock.patch.object(backup, "run_backup", return_value=None) as run:
+            result = backup.main(
+                [
+                    "--keep-days",
+                    "1",
+                    "--dry-run",
+                    "--backup-dir",
+                    str(self.backup_root),
+                ]
+            )
+
+        self.assertEqual(result, 0)
+        run.assert_called_once_with(
+            str(self.backup_root), dry_run=True, keep_days=1
+        )
 
     def test_pg_dump_uses_custom_format_and_keeps_dsn_out_of_process_arguments(self):
         calls = []

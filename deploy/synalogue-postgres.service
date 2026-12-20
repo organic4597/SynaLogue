@@ -1,0 +1,18 @@
+[Unit]
+Description=SynaLogue PostgreSQL container
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/docker start -a synalogue-postgres
+ExecStartPost=/bin/sh -c 'for i in $(seq 1 60); do /usr/bin/docker exec synalogue-postgres pg_isready -U postgres -d synalogue >/dev/null 2>&1 && exit 0; sleep 1; done; exit 1'
+ExecStop=/usr/bin/docker stop -t 30 synalogue-postgres
+Restart=always
+RestartSec=2
+TimeoutStartSec=90
+TimeoutStopSec=45
+
+[Install]
+WantedBy=multi-user.target
