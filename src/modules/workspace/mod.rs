@@ -1,3 +1,9 @@
+//! Personal workspace domain: user-scoped server organization folders and personal tasks.
+//!
+//! Public entry points: `routes`.
+//! Invariant: workspaces and folders are personal organizational views only and never grant
+//! server or channel authorization.
+
 use axum::Json;
 use axum::Router;
 use axum::extract::State;

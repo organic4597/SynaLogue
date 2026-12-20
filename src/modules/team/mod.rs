@@ -1,3 +1,10 @@
+//! Team collaboration domain: servers, projects, channels, messages, team tasks,
+//! threads/reactions/pins/topics, and team files.
+//!
+//! Public entry points: `routes`, `threads::routes`, and `files::routes`.
+//! Invariant: membership/archive checks and sequence allocation commit before broadcasting
+//! channel updates to `App.updates`; team files enforce independent server quota and multipart limits.
+
 use axum::Router;
 use axum::routing::{get, patch, post};
 

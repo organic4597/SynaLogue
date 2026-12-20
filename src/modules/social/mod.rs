@@ -1,3 +1,10 @@
+//! Social domain: user search, friendships, friend requests, blocks, direct/group conversations,
+//! and social messages.
+//!
+//! Public entry points: `routes`.
+//! Invariant: friendship, block, `audience_version`, historical join-sequence visibility, and
+//! message deduplication checks are enforced within each request's RLS transaction.
+
 use axum::Router;
 use axum::routing::{delete, get, post};
 

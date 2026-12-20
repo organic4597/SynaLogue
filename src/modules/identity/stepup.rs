@@ -16,7 +16,7 @@ const MAX_FAILS: i32 = 5;
 const LOCK_SECONDS: i64 = 300;
 const WINDOW_SECONDS: i64 = 600;
 
-pub fn routes() -> Router<App> {
+pub(crate) fn routes() -> Router<App> {
     Router::new()
         .route("/stepup/status", get(status))
         .route("/stepup/verify", post(verify))
@@ -126,7 +126,7 @@ async fn fail(tx: &mut Tx, uid: Uuid, failed: i32, expired: bool) -> Result<bool
 }
 
 // Called by gated endpoints inside the request transaction, so the step-up must belong to this session.
-pub async fn require(tx: &mut Tx, uid: Uuid) -> Result<(), Error> {
+pub(super) async fn require(tx: &mut Tx, uid: Uuid) -> Result<(), Error> {
     let ok: bool = sqlx::query_scalar(
         "SELECT coalesce(p.operator, false) AND EXISTS(
              SELECT 1 FROM app.operator_stepup_sessions s

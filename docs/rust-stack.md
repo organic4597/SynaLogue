@@ -55,20 +55,22 @@ flowchart LR
 
 ## 3. Rust 코드 경계
 
-초기 Cargo 패키지 하나에 기능별 모듈을 둔다. 별도 마이크로서비스나 전 기능 공통 저장소 프레임워크는 도입하지 않는다.
+초기 Cargo 패키지 하나(`src/main.rs`, `src/routes.rs`, `src/platform/`, `src/modules/`)에 얇은 플랫폼 계층과 8개 도메인 모듈을 둔다. 별도 마이크로서비스나 전 기능 공통 저장소 프레임워크는 도입하지 않는다.
 
 | 모듈 | 소유 데이터·책임 | 경계 |
 |---|---|---|
-| `identity` | 계정별 워크스페이스 분류, 서버별 가입·역할, 세션, 항목별 공유·승인 | 워크스페이스는 권한 판정에서 제외. 저장은 현재 열람권 기준. 웹의 버튼 숨김은 보안 판정에 쓰지 않는다 |
-| `documents` | 문서·버전·경로·첨부 참조·가상 Vault | 사람·플러그인·에이전트가 동일한 조건부 저장 명령 사용 |
-| `collaboration` | 프로젝트, 채널, 메시지, 주제, 결정, 읽음 | 문서에는 ID로 연결. 공용 채널 바로가기로 권한 확장 금지 |
-| `collaboration` 개인 영역 C12~13 | 친구·차단·대화 초대·참여 시점 | 계정에 귀속. 참여 버전이 바뀌면 이전 전송 보류, 검색과 첨부도 참여 순번 검사 |
-| `work` | 작업·결정·근거·초안·승인·후속 인계 | 원문 테이블 직접 수정 금지. 첫 웹은 사람의 작업 흐름을 완성하고 모델·에이전트 실행은 외부에 둔다 |
-| `work` 후속 장비 연동 | 장비 연결·예약·보고서 수신·실행별 복구 | 서버별 기능 플래그로 도입. 서버별 경로와 자격 분리. 개인 대리 접속은 장비 등록과 별개 |
-| `delivery` | outbox, 구독, 재연결, 알림·색인 전달 | 현재 접근 권한 재검사. 실패한 쓰기를 이벤트로 전송하지 않는다 |
-| `search` | 파생 색인·검색 결과 | 원본 버전과 권한이 일치할 때만 스니펫 반환. 재생성 가능 |
+| `platform` (`app`, `auth`, `db`, `error`, `http`) | `App`, `Tx`, `Error`, 세션 인증·요청 GUC, 쓰기 방어, 쿠키·보안 헤더 | 도메인 정책·SQL 금지. `modules`에 역의존하지 않는다 |
+| `modules/identity` | 계정(`accounts`), 세션(`session`), 운영자 접근·2단계 인증(`access`, `stepup`), 계정 삭제(`account_delete`), OAuth(`oauth/*`) | `accounts`와 `stepup` 순환을 `access::operator`로 끊고, 웹의 버튼 숨김은 보안 판정에 쓰지 않는다 |
+| `modules/documents` | 노트 CRUD·버전·휴지통(`notes`), 편집 임대(`leases`), 공유(`shares`), 변경안·승인(`proposals`), 임시저장(`drafts`), 카탈로그(`catalog/*`), 개인 첨부(`attachments`) | ETag·임대·멱등성·개인 첨부 용량과 `X-SynaLogue` 검사를 인증된 RLS 트랜잭션 안에서 유지한다 |
+| `modules/team` | 서버·멤버십(`servers`), 프로젝트(`projects`), 채널(`channels`), 메시지(`messages`), 팀 업무(`tasks`), 스레드·반응·고정·주제(`threads/*`), 팀 파일(`files/*`) | 멤버십·보관 검사와 순번 할당을 커밋한 뒤에만 `App.updates`로 브로드캐스트한다 |
+| `modules/social` | 사용자 검색·친구·요청(`friends`), 차단(`blocks`), 1:1·그룹 대화(`conversations`), 메시지(`messages`) | 계정에 귀속. `audience_version`·참여 순번·차단·중복 방지를 매 요청 RLS 트랜잭션에서 검사한다 |
+| `modules/workspace` | 개인 서버 분류 폴더(`folders`), 개인 할 일(`tasks`) | 워크스페이스는 개인 분류 뷰일 뿐 서버·채널 권한 판정에 쓰지 않는다 |
+| `modules/delivery` | WebSocket `/events`(`events`), 통합 알림·음소거(`notifications`, `read_model`) | `/events`는 정확한 Origin·세션과 채널 가시성을 재검사한다. 실패한 쓰기를 이벤트로 전송하지 않는다 |
+| `modules/search` | 통합 검색(`query`), 개인 북마크(`bookmarks`) | 교차 도메인 읽기 전용 모델. 현재 RLS 권한과 일치하는 항목만 반환한다 |
+| `modules/support` | 운영자 지원 열람 권한(`grants`), 승인된 노트 읽기(`read`) | `SET LOCAL app.support_target`을 요청 트랜잭션 범위로 한정하고 만료·회수를 검증한다 |
 
-모듈 내부 SQL과 ORM 타입을 API에 노출하지 않는다. 교차 변경은 명시적 응용 명령에서 같은 트랜잭션을 공유한다. 동기 순환 호출은 허용하지 않는다. 두 번째 실제 소비자, 독립 배포 필요, 장애 격리 또는 계측된 빌드 병목이 생길 때 크레이트 분리를 검토한다.
+- 후속 확장: 공통 업무 추상화(`work`)나 외부 장비·에이전트 연동은 실제 공유 규칙이 확정될 때 별도 모듈로 승격한다.
+- 모듈 내부 SQL을 타 도메인에 노출하지 않는다. 교차 변경은 명시적 `pub(crate)` 유스케이스에서 같은 트랜잭션을 공유하며 동기 순환 호출을 금지한다. 두 번째 실제 소비자, 독립 배포 필요, 장애 격리 또는 계측된 빌드 병목이 생길 때 크레이트 분리를 검토한다.
 
 ## 4. 호환성 규칙
 

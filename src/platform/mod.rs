@@ -1,3 +1,10 @@
+//! Shared HTTP, transaction, authentication, and error primitives.
+//!
+//! Public entry points: `App`, `Error` constructors, `Tx`, `auth`, `guard`, `digest`,
+//! `session_cookie`, and `security_headers`.
+//! Invariant: must never depend on `crate::modules`; all authenticated transactions set
+//! `SET LOCAL app.user_id` and `SET LOCAL app.session_id` before running domain SQL.
+
 pub(crate) mod app;
 pub(crate) mod auth;
 pub(crate) mod db;

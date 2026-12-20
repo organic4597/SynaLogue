@@ -1,3 +1,10 @@
+//! Documents domain: notes CRUD/versions/trash, edit leases, shares, proposals, drafts,
+//! catalog views/hierarchy, and personal attachments.
+//!
+//! Public entry points: `notes_routes`, `catalog::routes`, and `attachments::routes`.
+//! Invariant: note ETag/lease/idempotency checks and personal attachment quota + `X-SynaLogue`
+//! checks execute inside the caller's authenticated RLS transaction.
+
 use axum::Router;
 use axum::routing::{delete, get, patch, post};
 

@@ -1,3 +1,9 @@
+//! Cross-domain search read-model and personal bookmarks domain.
+//!
+//! Public entry points: `routes`.
+//! Invariant: all search scopes and results rely on authenticated RLS transactions so callers
+//! never observe unauthorized servers, channels, notes, or conversations.
+
 use axum::Router;
 use axum::routing::{delete, get};
 

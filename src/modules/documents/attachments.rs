@@ -18,7 +18,7 @@ const MAX_ATTACHMENT_BYTES_I64: i64 = 100 * 1024 * 1024;
 const MULTIPART_OVERHEAD_BYTES: usize = 2 * 1024 * 1024;
 const MAX_FILENAME_CHARS: usize = 200;
 
-pub fn routes() -> Router<App> {
+pub(crate) fn routes() -> Router<App> {
     Router::new()
         .route(
             "/notes/{id}/attachments",
