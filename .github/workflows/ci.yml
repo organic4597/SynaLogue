@@ -2,8 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, develop]
   pull_request:
+    branches: [main, develop]
   workflow_dispatch:
 
 permissions:
@@ -24,6 +25,9 @@ jobs:
         run: |
           git clone --no-tags "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$GITHUB_WORKSPACE"
           cd "$GITHUB_WORKSPACE"
+          # pull_request runs use a synthetic refs/pull/*/merge commit that a
+          # normal clone does not fetch. Fetch the triggering ref first.
+          git fetch --no-tags origin "$GITHUB_REF"
           git checkout --detach "$GITHUB_SHA"
           git rev-parse HEAD
       - uses: actions/setup-node@v4
