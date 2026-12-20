@@ -1,6 +1,19 @@
-use super::*;
+use crate::platform::{App, Error, bad, conflict, digest, forbidden, missing};
+use axum::extract::{Path, Query, State};
+use axum::http::{HeaderMap, StatusCode};
 use axum::http::{HeaderValue, header};
+use axum::response::IntoResponse;
+use axum::response::Response;
+use axum::routing::{get, post};
+use axum::{Json, Router};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use sha2::Digest;
+use sha2::Sha256;
+use sqlx::Row;
+use sqlx::{PgPool, Postgres, Transaction};
+use uuid::Uuid;
 
 use std::fmt;
 use std::fs::File;
@@ -1286,7 +1299,21 @@ fn is_unique_violation(err: &sqlx::Error) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        GITHUB_AUTH_URL, GOOGLE_AUTH_URL, GitHubEmail, GitHubUser, GoogleUserInfo, OAuthConfig,
+        Provider, STATE_COOKIE_NAME, StartInput, VerifiedProfile, build_authorize_url,
+        build_callback_redirect, build_clear_state_cookie, build_state_cookie, ct_eq,
+        derive_username_base, extract_cookie, generate_random_token, pkce_challenge,
+        validate_origin, validate_start_input, validate_username, verify_github_profile,
+        verify_google_userinfo,
+    };
+    use crate::platform::digest;
+    use axum::{
+        Json,
+        http::{HeaderMap, HeaderValue, StatusCode, header},
+        response::IntoResponse,
+    };
+    use serde_json::json;
     use std::collections::HashMap;
 
     fn map_lookup<'a>(
