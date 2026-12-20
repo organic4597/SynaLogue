@@ -51,9 +51,7 @@ interface NavGroupDef {
 }
 
 const NAV_GROUPS: NavGroupDef[] = [
-  { label: "내 작업 공간", items: ["홈", "받은함", "검색"] },
-  { label: "문서 관리", items: ["문서", "정리"] },
-  { label: "팀과 대화", items: ["서버", "대화"] },
+  { label: "작업 공간", items: ["문서", "정리", "서버", "검색"] },
   { label: "도움말 및 관리", items: ["지원", "운영"] },
 ];
 
@@ -315,8 +313,9 @@ export function AppShellFrame({
       <aside className="server-rail" aria-label="서버 전환 레일">
         <a
           href="#홈"
+          aria-current={page === "홈" ? "page" : undefined}
           className={`rail-item${page === "홈" ? " is-active" : ""}`}
-          aria-label="시날로그 홈으로 이동"
+          aria-label="홈"
           title="홈"
         >
           <Home size={19} aria-hidden="true" />
@@ -324,8 +323,9 @@ export function AppShellFrame({
 
         <a
           href="#받은함"
+          aria-current={page === "받은함" ? "page" : undefined}
           className={`rail-item${page === "받은함" ? " is-active" : ""}`}
-          aria-label="받은함으로 이동"
+          aria-label="받은함"
           title="받은함"
         >
           <Inbox size={19} aria-hidden="true" />
@@ -338,8 +338,9 @@ export function AppShellFrame({
 
         <a
           href="#대화"
+          aria-current={page === "대화" ? "page" : undefined}
           className={`rail-item${page === "대화" ? " is-active" : ""}`}
-          aria-label="개인 및 그룹 대화로 이동"
+          aria-label="대화"
           title="대화"
         >
           <MessageSquare size={19} aria-hidden="true" />
@@ -366,14 +367,15 @@ export function AppShellFrame({
           );
         })}
 
-        <a
-          href="#서버"
+        {(page !== "서버" || sidebarCollapsed) && <a
+          href="#서버/new"
+          onClick={() => { if (sidebarCollapsed) toggleSidebar(); }}
           className={`rail-item${page === "서버" && !activeServerId ? " is-active" : ""}`}
           aria-label="서버 만들기 또는 참여"
-          title="서버 관리"
+          title="서버 만들기 또는 참여"
         >
           <Plus size={19} aria-hidden="true" />
-        </a>
+        </a>}
 
         <div className="rail-bottom">
           <button
@@ -417,7 +419,7 @@ export function AppShellFrame({
           )}
           <nav className="stack" aria-label="작업 공간" style={{ gap: 12 }}>
             {(page === '서버' ? [
-              { label: '작업 공간', items: ['대화', '문서', '정리', '검색', '지원', '운영'] },
+              { label: '작업 공간', items: ['문서', '정리', '검색', '지원', '운영'] },
             ] : NAV_GROUPS).map((group) => {
               const visible = group.items.filter((k) => pageKeys.includes(k));
               if (visible.length === 0) return null;
@@ -437,9 +439,6 @@ export function AppShellFrame({
                           <Icon size={16} strokeWidth={1.75} aria-hidden="true" />
                           <span>{k}</span>
                         </span>
-                        {k === "받은함" && unreadCount > 0 && (
-                          <span className="nav-count">{unreadCount}</span>
-                        )}
                       </a>
                     );
                   })}
@@ -448,7 +447,7 @@ export function AppShellFrame({
             })}
           </nav>
 
-          {page !== '서버' && recentNotes.length > 0 && (
+          {!['홈', '문서', '서버'].includes(page) && recentNotes.length > 0 && (
             <div className="nav-group">
               <div className="nav-group-label">최근 문서</div>
               {recentNotes.map((n) => (

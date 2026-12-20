@@ -419,8 +419,10 @@
     background: var(--syna-bg-canvas);
   }
 
+  .login-aside .brand, .login-aside .login-aside-headline { color: #f3f6ff; }
+  .login-aside small.muted, .login-aside .login-aside-copy { color: #bfcef4; }
   .login-aside {
-    background: var(--syna-bg-sidebar);
+    background: #152856;
     border-right: 1px solid var(--syna-border);
     padding: 48px clamp(28px, 5vw, 64px);
     display: flex;
@@ -430,14 +432,14 @@
   }
 
   .login-aside-body {
-    max-width: 400px;
+    margin-top: auto;
     display: flex;
     flex-direction: column;
     gap: 18px;
   }
 
   .login-aside-headline {
-    font-size: 1.85rem;
+    font-size: clamp(2rem, 3.5vw, 4rem);
     font-weight: 750;
     letter-spacing: -0.035em;
     line-height: 1.28;
@@ -450,42 +452,13 @@
     line-height: 1.65;
   }
 
-  .login-pillars {
-    list-style: none;
-    padding: 0;
-    margin: 8px 0 0;
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
+  .paper-flight {
+    background: url('./paper-flight.svg') center / contain no-repeat;
+    aspect-ratio: 2;
+    width: 100%;
   }
-
-  .login-pillars li {
-    display: flex;
-    align-items: flex-start;
-    gap: 12px;
-  }
-
-  .login-pillar-icon {
-    width: 32px;
-    height: 32px;
-    border-radius: var(--syna-radius-md);
-    background: var(--syna-accent-soft);
-    color: var(--syna-accent-ink);
-    display: grid;
-    place-items: center;
-    flex-shrink: 0;
-  }
-
-  .login-pillar-title {
-    font-size: 0.92rem;
-    font-weight: 650;
-    color: var(--syna-ink);
-  }
-
-  .login-pillar-desc {
-    font-size: 0.84rem;
-    color: var(--syna-ink-muted);
-  }
+  .login-aside .paper-flight { max-width: 620px; align-self: center; }
+  .login-aside small { margin-top: auto; }
 
   .login-main {
     display: grid;
@@ -502,11 +475,7 @@
 
   .login-card {
     width: min(100%, 400px);
-    background: var(--syna-bg-surface);
-    border: 1px solid var(--syna-border);
-    border-radius: var(--syna-radius-lg);
-    padding: 30px 26px;
-    box-shadow: var(--syna-shadow-sm);
+    padding: 24px 12px;
   }
 
   .login-card-mobile-brand {
@@ -1345,22 +1314,15 @@
     gap: 24px;
   }
 
-  .home-header {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-end;
-    justify-content: space-between;
-    gap: 12px;
-    padding-bottom: 14px;
-    border-bottom: 1px solid var(--syna-border);
-  }
-
-  .home-header h2 {
-    font-size: clamp(1.5rem, 2.6vw, 2.25rem);
-    letter-spacing: -0.025em;
-    margin-bottom: 3px;
-  }
-
+  .home-intro { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .home-intro > div:first-child { min-width: 0; overflow-wrap: anywhere; }
+  .home-intro time { color: var(--syna-accent-ink); font-size: .875rem; font-weight: 600; }
+  .home-intro h2 { margin-top: 8px; font-size: clamp(1.5rem, 3vw, 2.5rem); letter-spacing: -.04em; word-break: keep-all; }
+  .home-intro .paper-flight { width: 34%; flex-shrink: 0; }
+  .home .item { display: flex; align-items: center; gap: 10px; min-height: 48px; }
+  .home .item .version-badge { margin-left: auto; }
+  .home .item svg { flex-shrink: 0; color: var(--syna-ink-muted); transition: transform var(--syna-dur); }
+  .home .item:is(:hover, :focus-visible) svg { transform: translateX(3px); color: var(--syna-accent-ink); }
   .home-primary-grid {
     display: grid;
     grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.95fr);
@@ -2022,7 +1984,47 @@
   .channel-conversation { display: flex; flex-direction: column; min-width: 0; gap: 12px; }
   .channel-tools { display: flex; flex-wrap: wrap; gap: 10px; align-items: start; }
   .channel-tools .panel { padding: 0; border: none; }
-  .channel-tools form { flex: 1 1 230px; }
+  .channel-search { flex: 1 1 auto; min-width: 0; }
+  .channel-search summary, .document-options summary,
+  .channel-tools section > .row > button:first-child {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 36px;
+    padding: 4px 8px;
+    cursor: pointer;
+    font-size: .86rem;
+    color: var(--syna-ink-secondary);
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+  .channel-search summary:hover, .document-options summary:hover { color: var(--syna-accent-ink); }
+  .document-heading input[aria-label="문서 제목"] {
+    background: transparent;
+    border-color: transparent;
+    padding: 4px;
+    font-size: clamp(1.35rem, 2.5vw, 2rem);
+    font-weight: 720;
+    letter-spacing: -.03em;
+  }
+  .document-heading input[aria-label="문서 제목"]:focus { border-color: var(--syna-border-focus); }
+  .document-options[open] { flex-basis: 100%; }
+  .document-options .danger { margin-inline-start: auto; }
+  .channel-path { flex-wrap: wrap; min-width: 0; overflow-wrap: anywhere; }
+  .channel-path strong { display: inline-flex; align-items: center; gap: 3px; color: var(--syna-accent-ink); }
+  .project-children:has([aria-current="page"]) { border-color: var(--syna-border-focus); }
+  .channel-tree .tray-channel-btn[aria-current="page"] { box-shadow: inset 3px 0 var(--syna-border-focus); }
+  .home .version-badge { border: none; background: transparent; }
+  @media (prefers-reduced-motion: no-preference) {
+    @keyframes unfold { from { opacity: 0; transform: translateY(-4px); } }
+    .project-children:not([hidden]), .document-options[open] > div, .channel-search[open] form { animation: unfold 140ms ease-out; }
+  }
+  .document-options[open] summary { color: var(--syna-accent-ink); }
+  @media (max-width: 740px) {
+    .channel-search summary, .document-options summary, .channel-tools section > .row > button:first-child { min-height: 44px; }
+    .home-intro .paper-flight { width: 28%; }
+  }
   .channel-tools input { flex: 1 1 140px; min-width: 0; max-width: 24rem; }
   .message-log { flex: 1; overflow-wrap: anywhere; }
   .message-log article.panel { padding: 14px 4px; gap: 6px; }
@@ -2086,11 +2088,7 @@
       position: absolute;
       right: 46px;
       top: 4px;
-      padding: 2px;
-      border-radius: 8px;
-      border: 1px solid var(--syna-border);
-      background: var(--syna-bg-popover);
-      box-shadow: var(--syna-shadow-sm);
+      background: var(--syna-bg-subtle);
       opacity: 0;
       pointer-events: none;
       transform: translateY(3px);

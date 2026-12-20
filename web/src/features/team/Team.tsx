@@ -161,7 +161,7 @@ function renderMessageBody(body: string, myUsername: string, search: string) {
 export default function Team({ me }: { me: Me }) {
   const { traySlot, closeMobileDrawer, openInspector, closeInspector } = useWorkspaceShell();
   const pendingHashChannelRef = useRef<string | null>(null);
-  const [showServerForms, setShowServerForms] = useState(false);
+  const [showServerForms, setShowServerForms] = useState(location.hash.endsWith('/new'));
   const [servers, setServers] = useState<Server[]>([]);
   const [selectedServerId, setSelectedServerId] = useState<string | null>(null);
   const [detail, setDetail] = useState<ServerDetail | null>(null);
@@ -405,7 +405,7 @@ export default function Team({ me }: { me: Me }) {
       if (parts[0] !== '서버') return;
       const sid = parts[1];
       const cid = parts[2] || null;
-      if (!sid) { setShowServerForms(true); return; }
+      if (sid === 'new' || !sid) { setShowServerForms(true); return; }
       setShowServerForms(false);
       setActiveTab('chat');
       if (sid === selectedServerId) {
@@ -817,6 +817,7 @@ export default function Team({ me }: { me: Me }) {
 
   function openTaskDraft(msg: Message, decision: boolean) {
     if (!selectedChannelId || isSelectedArchived) return;
+    closeInspector();
     setTaskDraft({
       messageId: msg.id,
       channelId: selectedChannelId,
@@ -1003,7 +1004,7 @@ export default function Team({ me }: { me: Me }) {
         </div>
       </div>
 
-      {showServerForms && serverFormsNode}
+      {selectedServer && showServerForms && serverFormsNode}
 
       {selectedServer && detail && (
         <div className="stack" style={{ gap: 10 }}>
@@ -1126,14 +1127,11 @@ export default function Team({ me }: { me: Me }) {
               <div className="row">
                 <h2>{selectedServer.name}</h2>
                 {selectedChannel && activeTab === 'chat' && (
-                  <span
-                    className="muted"
-                    style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
-                  >
+                  <span className="muted channel-path">
                     <ChevronRight size={14} aria-hidden="true" />
                     {selectedProject?.name ?? '공통'}
                     <ChevronRight size={14} aria-hidden="true" />
-                    <Hash size={14} aria-hidden="true" /> {selectedChannel.name}
+                    <strong><Hash size={14} aria-hidden="true" /> {selectedChannel.name}</strong>
                   </span>
                 )}
                 {isSelectedArchived && activeTab === 'chat' && (
@@ -1199,6 +1197,11 @@ export default function Team({ me }: { me: Me }) {
                 ) : (
                   <>
                     <div className="channel-tools">
+                    <details className="channel-search" onToggle={e => {
+                      if (e.currentTarget.open) e.currentTarget.querySelector('input')?.focus();
+                      else { setSearchInput(''); setAppliedQuery(''); }
+                    }}>
+                    <summary><Search size={15} /> 메시지 검색</summary>
                     <form
                       className="panel row"
                       onSubmit={(e) => {
@@ -1215,7 +1218,7 @@ export default function Team({ me }: { me: Me }) {
                         aria-label="채널 메시지 검색"
                       />
                       <button type="submit">
-                        <Search size={14} /> 검색
+                        검색
                       </button>
                       {appliedQuery && (
                         <>
@@ -1234,7 +1237,7 @@ export default function Team({ me }: { me: Me }) {
                         </>
                       )}
                     </form>
-
+                    </details>
                     <Teamfiles key={selectedChannel.id} sid={selectedServer.id} cid={selectedChannel.id}/>
                     </div>
                     <div className="message-log stack" aria-label="메시지 목록" aria-live="polite">
@@ -1269,8 +1272,6 @@ export default function Team({ me }: { me: Me }) {
                                 {author && <small className="muted">@{author.username}</small>}
                                 <small className="muted">
                                   <time dateTime={msg.created_at}>{formatTime(msg.created_at)}</time>
-                                  {' · #'}
-                                  {msg.seq}
                                 </small>
                               </div>
 
@@ -1307,14 +1308,19 @@ export default function Team({ me }: { me: Me }) {
                               )}
 
                               <div className="row message-actions">
-                                <button type="button" onClick={() => openInspector('스레드 및 메시지 작업',
-                                  <Threads key={msg.id} me={me} sid={selectedServer.id}
-                                    cid={selectedChannel.id} message={msg}
-                                    refresh={() => window.dispatchEvent(new Event('sync'))} />
-                                )}>
-                                  <Reply size={14} /> 스레드
-                                </button>
-                                {!isSelectedArchived && <>
+                                <button type="button" aria-label="스레드 및 메시지 작업"
+                                  onClick={() => openInspector('스레드 및 메시지 작업',
+                                    <div className="stack">
+                                      {!isSelectedArchived && <div className="row">
+                                        <button type="button" onClick={() => openTaskDraft(msg, false)}>작업 등록</button>
+                                        <button type="button" onClick={() => openTaskDraft(msg, true)}>결정 기록</button>
+                                      </div>}
+                                      <Threads key={msg.id} me={me} sid={selectedServer.id}
+                                        cid={selectedChannel.id} message={msg}
+                                        refresh={() => window.dispatchEvent(new Event('sync'))} />
+                                    </div>
+                                  )}>스레드 및 작업</button>
+                                {!isSelectedArchived && (
                                   <button
                                     type="button"
                                     onClick={() => {
@@ -1324,13 +1330,7 @@ export default function Team({ me }: { me: Me }) {
                                   >
                                     <Reply size={12} /> 답장
                                   </button>
-                                  <button type="button" onClick={() => openTaskDraft(msg, false)}>
-                                    <CheckSquare size={12} /> 작업 등록
-                                  </button>
-                                  <button type="button" onClick={() => openTaskDraft(msg, true)}>
-                                    <Flag size={12} /> 결정 기록
-                                  </button>
-                                </>}
+                                )}
                               </div>
                             </article>
                           );
