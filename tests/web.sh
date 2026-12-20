@@ -8,6 +8,7 @@ db=$(docker run --rm -d -p 127.0.0.1::5432 --tmpfs /var/lib/postgresql:rw -e POS
 cleanup(){
   if [[ -n ${pid:-} ]]; then kill "$pid" 2>/dev/null || true; fi
   if [[ -n ${secure_pid:-} ]]; then kill "$secure_pid" 2>/dev/null || true; fi
+  rm -f "${tmp:-}" "${headers:-}"
   docker stop -t 3 "$db" >/dev/null
 }
 trap cleanup EXIT
@@ -56,6 +57,32 @@ done
 kill "$pid"
 wait "$pid" || true
 start
+
+# HTTP contract characterization: keep these assertions stable across the
+# backend module refactor. They intentionally check shape, not exact copy.
+base="http://$SYNALOGUE_ADDR"
+tmp=$(mktemp)
+headers=$(mktemp)
+code=$(curl -sS -o "$tmp" -w '%{http_code}' "$base/api/v1/me")
+[[ $code == 401 ]]
+grep -q '"error"' "$tmp"
+code=$(curl -sS -o "$tmp" -w '%{http_code}' -H 'Content-Type: application/json' -d '{}' "$base/api/v1/login")
+[[ $code == 403 ]]
+grep -q '"error"' "$tmp"
+code=$(curl -sS -o "$tmp" -w '%{http_code}' -H 'X-SynaLogue: 1' -H 'Content-Type: application/json' \
+  -d '{"invite":"dev-only","username":"operator","email":"operator@example.test","password":"test-pass-long-password","display_name":"duplicate"}' \
+  "$base/api/v1/signup")
+[[ $code == 409 ]]
+grep -q '"error"' "$tmp"
+curl -sS -D "$headers" -o /dev/null "$base/api/v1/me"
+grep -qi '^X-Content-Type-Options: nosniff' "$headers"
+grep -qi '^X-Frame-Options: DENY' "$headers"
+grep -qi '^Referrer-Policy: no-referrer' "$headers"
+curl -sS -D "$headers" -o /dev/null "$base/"
+grep -qi '^Content-Type: text/html' "$headers"
+grep -qi '^Content-Security-Policy:' "$headers"
+echo 'PASS: HTTP contract characterization'
+
 (cd web && npm test -- --workers=1 "$@")
 
 # Public HTTPS origin, Secure cookie, and browser security headers. This uses
