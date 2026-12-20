@@ -54,6 +54,7 @@ test("가입 후 한글 문서 작성과 화면 전환", async ({ page }) => {
   await page.getByRole("link",{name:/새 문서/}).first().click();
   await expect(page.locator(".cm-content").first()).toContainText("회의 결과");
   const buffer=Buffer.from("\uFEFF# 원문\r\n한글  \r\n");
+  await page.getByRole('button',{name:'메뉴 열기',exact:true}).click();
   const chooser=page.waitForEvent("filechooser");
   await page.getByRole("button",{name:"마크다운 파일 새 문서로 가져오기"}).click();
   await (await chooser).setFiles({name:"원문.md",mimeType:"text/markdown",buffer});

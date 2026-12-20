@@ -9,6 +9,7 @@ import { lazy, Suspense, useEffect, useState, type ComponentType } from "react";
 import { createRoot } from "react-dom/client";
 import { api, type Me } from "./lib/api";
 import { ThemeProvider } from "./app/ThemeContext";
+import { InspectorProvider } from "./app/InspectorContext";
 import { AppShellFrame } from "./app/AppShellFrame";
 import { LoginView } from "./app/LoginView";
 import { HomeView } from "./app/HomeView";
@@ -149,6 +150,8 @@ function App() {
 
 createRoot(document.getElementById("root")!).render(
   <ThemeProvider>
-    <App />
+    <InspectorProvider>
+      <App />
+    </InspectorProvider>
   </ThemeProvider>,
 );

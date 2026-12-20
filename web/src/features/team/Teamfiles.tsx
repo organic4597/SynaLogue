@@ -10,7 +10,6 @@ import {
   Paperclip,
   RefreshCw,
   Trash2,
-  Upload,
 } from 'lucide-react';
 import { api, type Me } from '../../lib/api';
 
@@ -251,7 +250,7 @@ export default function Teamfiles({ sid, cid, mid }: TeamfilesProps) {
           gap: '8px',
           padding: '6px 8px',
           borderRadius: '6px',
-          border: '1px solid rgba(128, 128, 128, 0.25)',
+          border: '1px solid var(--syna-border)',
         }}
       >
         <div className="row" style={{ alignItems: 'center', gap: '8px', minWidth: 0, flex: 1 }}>
@@ -398,6 +397,7 @@ export default function Teamfiles({ sid, cid, mid }: TeamfilesProps) {
     return null;
   }
 
+  const limit = `${files.length}/${maxPerMsg} · 파일당 최대 ${formatBytes(data?.max_file_bytes ?? DEFAULT_MAX_FILE_BYTES)}`;
   return (
     <div className="stack" style={{ gap: '6px', marginTop: '6px' }} aria-label="메시지 첨부 파일">
       {error && (
@@ -426,24 +426,16 @@ export default function Teamfiles({ sid, cid, mid }: TeamfilesProps) {
           />
           <button
             type="button"
-            className="primary"
+            className="attach-message"
+            aria-label={uploading ? '업로드 중' : '파일 첨부'}
+            aria-description={limit}
+            title={`파일 첨부 · ${limit}`}
             onClick={() => fileInputRef.current?.click()}
             disabled={uploading || files.length >= maxPerMsg}
           >
-            {uploading ? (
-              <>
-                <Loader2 size={14} aria-hidden="true" /> 업로드 중...
-              </>
-            ) : (
-              <>
-                <Upload size={14} aria-hidden="true" /> 파일 첨부
-              </>
-            )}
+            {uploading ? <Loader2 size={16} aria-hidden="true" /> : <Paperclip size={16} aria-hidden="true" />}
           </button>
-          <span className="muted" style={{ fontSize: '0.8em' }}>
-            <Paperclip size={12} aria-hidden="true" /> {files.length}/{maxPerMsg} · 파일당 최대{' '}
-            {formatBytes(data?.max_file_bytes ?? DEFAULT_MAX_FILE_BYTES)}
-          </span>
+          {uploading && <span role="status">업로드 중…</span>}
         </div>
       )}
 

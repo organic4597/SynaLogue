@@ -1,3 +1,4 @@
+import { ContextTray, useWorkspaceShell } from '../../app/InspectorContext';
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   AlertTriangle,
@@ -646,8 +647,10 @@ export default function Social({ me }: { me: Me }) {
     setter(list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
   };
 
+  const { closeMobileDrawer } = useWorkspaceShell();
   return (
-    <div className="split" aria-label="소셜 및 대화">
+    <div className="social-workspace" aria-label="소셜 및 대화">
+      <ContextTray>
       <aside className="stack" aria-label="소셜 탐색">
         <div className="row" role="tablist" aria-label="소셜 메뉴">
           <button
@@ -686,6 +689,7 @@ export default function Social({ me }: { me: Me }) {
               type="button"
               className="primary"
               onClick={() => {
+                closeMobileDrawer();
                 setShowNewGroup((v) => !v);
                 setError(null);
               }}
@@ -708,6 +712,7 @@ export default function Social({ me }: { me: Me }) {
                     style={{ textAlign: 'left', width: '100%' }}
                     onClick={() => {
                       setShowNewGroup(false);
+                      closeMobileDrawer();
                       setSelectedConvId(conv.id);
                     }}
                   >
@@ -769,6 +774,7 @@ export default function Social({ me }: { me: Me }) {
           </div>
         )}
       </aside>
+      </ContextTray>
 
       <section className="stack" aria-label="상세 영역">
         {error && (
@@ -844,11 +850,19 @@ export default function Social({ me }: { me: Me }) {
         )}
 
         {tab === 'conversations' && !showNewGroup && !selectedConv && (
-          <div className="panel stack">
-            <h3>대화를 선택해 주세요</h3>
-            <p className="muted">
-              왼쪽 목록에서 대화를 선택하거나, 친구 탭에서 수락된 친구와 1:1 대화를 시작할 수 있습니다.
-            </p>
+          <div className="conversation-start stack">
+            <h2>{conversations.length ? '최근 대화' : '누구와 이야기할까요?'}</h2>
+            {conversations.slice(0, 8).map(conv => (
+              <button key={conv.id} type="button" className="recent-conversation"
+                onClick={() => setSelectedConvId(conv.id)}>
+                <MessageSquare size={17} aria-hidden="true" />{conversationName(conv)}
+              </button>
+            ))}
+            {!conversations.length && <p className="muted">친구를 찾거나 그룹을 만들어 첫 메시지를 보내세요.</p>}
+            <div className="row">
+              <button type="button" className="primary" onClick={() => setTab('friends')}>친구 찾기</button>
+              <button type="button" onClick={() => setShowNewGroup(true)}>새 그룹 대화</button>
+            </div>
           </div>
         )}
 

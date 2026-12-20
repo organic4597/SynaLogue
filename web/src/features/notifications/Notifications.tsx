@@ -1,3 +1,4 @@
+import { ContextTray } from '../../app/InspectorContext';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
@@ -523,7 +524,8 @@ export default function Notifications({ me }: { me: Me }) {
   }, [kindFilter, unreadCount, counts, includeMuted, mutedUnreadCount]);
 
   return (
-    <div className="split" aria-label="통합 알림함">
+    <div aria-label="통합 알림함">
+      <ContextTray>
       <aside className="panel stack" aria-label="알림 필터 및 채널 음소거">
         <div className="stack">
           <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
@@ -626,6 +628,7 @@ export default function Notifications({ me }: { me: Me }) {
           )}
         </div>
       </aside>
+      </ContextTray>
 
       <section className="panel stack" aria-busy={loading || refreshing}>
         <header
