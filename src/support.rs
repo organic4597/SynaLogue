@@ -22,7 +22,11 @@ struct CreateGrantInput {
     ttl_minutes: Option<i32>,
 }
 
-async fn fetch_grant(tx: &mut Transaction<'static, Postgres>, uid: Uuid, id: Uuid) -> Result<Value, Error> {
+async fn fetch_grant(
+    tx: &mut Transaction<'static, Postgres>,
+    uid: Uuid,
+    id: Uuid,
+) -> Result<Value, Error> {
     sqlx::query_scalar::<_, Value>(
         "SELECT jsonb_build_object(
             'id', g.id, 'note_id', g.note_id,
@@ -64,7 +68,11 @@ async fn list_operators(State(a): State<App>, h: HeaderMap) -> Result<Json<Value
     Ok(Json(json!({ "operators": operators })))
 }
 
-async fn list_grants(State(a): State<App>, h: HeaderMap, Query(q): Query<ListQuery>) -> Result<Json<Value>, Error> {
+async fn list_grants(
+    State(a): State<App>,
+    h: HeaderMap,
+    Query(q): Query<ListQuery>,
+) -> Result<Json<Value>, Error> {
     let role_filter = match q.role.as_deref() {
         None | Some("") => "all",
         Some("requester") => "requester",
@@ -99,10 +107,16 @@ async fn list_grants(State(a): State<App>, h: HeaderMap, Query(q): Query<ListQue
     Ok(Json(json!({ "grants": grants })))
 }
 
-async fn create_grant(State(a): State<App>, h: HeaderMap, Json(x): Json<CreateGrantInput>) -> Result<Json<Value>, Error> {
+async fn create_grant(
+    State(a): State<App>,
+    h: HeaderMap,
+    Json(x): Json<CreateGrantInput>,
+) -> Result<Json<Value>, Error> {
     let ttl = x.ttl_minutes.unwrap_or(120);
     if !(1..=1440).contains(&ttl) {
-        return Err(bad("유효 시간은 1분 이상 24시간(1440분) 이하로 설정해야 합니다."));
+        return Err(bad(
+            "유효 시간은 1분 이상 24시간(1440분) 이하로 설정해야 합니다.",
+        ));
     }
     let reason = x.reason.trim();
     if reason.chars().count() > 500 {
@@ -119,22 +133,28 @@ async fn create_grant(State(a): State<App>, h: HeaderMap, Json(x): Json<CreateGr
         .await?
         .ok_or_else(|| bad("지정한 운영자를 찾을 수 없습니다."))?;
     if !op_row.try_get::<bool, _>("operator")? {
-        return Err(bad("운영자 권한이 없는 사용자에게는 지원 권한을 부여할 수 없습니다."));
+        return Err(bad(
+            "운영자 권한이 없는 사용자에게는 지원 권한을 부여할 수 없습니다.",
+        ));
     }
     let operator_id: Uuid = op_row.try_get("user_id")?;
     if operator_id == uid {
         return Err(forbidden());
     }
-    let note_row = sqlx::query("SELECT owner_id, (trashed_at IS NOT NULL) AS trashed FROM app.notes WHERE id = $1")
-        .bind(x.note_id)
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or_else(missing)?;
+    let note_row = sqlx::query(
+        "SELECT owner_id, (trashed_at IS NOT NULL) AS trashed FROM app.notes WHERE id = $1",
+    )
+    .bind(x.note_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(missing)?;
     if note_row.try_get::<Uuid, _>("owner_id")? != uid {
         return Err(forbidden());
     }
     if note_row.try_get::<bool, _>("trashed")? {
-        return Err(bad("휴지통에 있는 노트에는 지원 권한을 부여할 수 없습니다."));
+        return Err(bad(
+            "휴지통에 있는 노트에는 지원 권한을 부여할 수 없습니다.",
+        ));
     }
     let dup: bool = sqlx::query_scalar(
         "SELECT EXISTS (
@@ -149,7 +169,9 @@ async fn create_grant(State(a): State<App>, h: HeaderMap, Json(x): Json<CreateGr
     .fetch_one(&mut *tx)
     .await?;
     if dup {
-        return Err(conflict("해당 운영자에게 이미 활성화된 지원 권한이 있습니다."));
+        return Err(conflict(
+            "해당 운영자에게 이미 활성화된 지원 권한이 있습니다.",
+        ));
     }
     let grant_id: Uuid = sqlx::query_scalar(
         "INSERT INTO app.support_grants (note_id, requester_id, operator_id, reason, expires_at)
@@ -173,7 +195,11 @@ async fn create_grant(State(a): State<App>, h: HeaderMap, Json(x): Json<CreateGr
     Ok(Json(grant))
 }
 
-async fn revoke_grant(State(a): State<App>, h: HeaderMap, Path(id): Path<Uuid>) -> Result<Json<Value>, Error> {
+async fn revoke_grant(
+    State(a): State<App>,
+    h: HeaderMap,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Value>, Error> {
     let (mut tx, uid) = auth(&a, &h).await?;
     let row = sqlx::query("SELECT requester_id, (revoked_at IS NOT NULL) AS revoked FROM app.support_grants WHERE id = $1")
         .bind(id)
@@ -206,13 +232,18 @@ async fn revoke_grant(State(a): State<App>, h: HeaderMap, Path(id): Path<Uuid>) 
     Ok(Json(grant))
 }
 
-async fn read_granted_note(State(a): State<App>, h: HeaderMap, Path(id): Path<Uuid>) -> Result<Json<Value>, Error> {
+async fn read_granted_note(
+    State(a): State<App>,
+    h: HeaderMap,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Value>, Error> {
     let (mut tx, uid) = auth(&a, &h).await?;
-    let is_op: bool = sqlx::query_scalar("SELECT operator FROM app.user_profiles WHERE user_id = $1")
-        .bind(uid)
-        .fetch_optional(&mut *tx)
-        .await?
-        .unwrap_or(false);
+    let is_op: bool =
+        sqlx::query_scalar("SELECT operator FROM app.user_profiles WHERE user_id = $1")
+            .bind(uid)
+            .fetch_optional(&mut *tx)
+            .await?
+            .unwrap_or(false);
     if !is_op {
         return Err(forbidden());
     }

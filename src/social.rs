@@ -12,12 +12,21 @@ pub fn routes() -> Router<App> {
         .route("/social/blocks", get(list_blocks).post(block_user))
         .route("/social/blocks/{user_id}", delete(unblock_user))
         .route("/social/conversations", get(list_conversations))
-        .route("/social/conversations/direct", post(open_direct_conversation))
-        .route("/social/conversations/group", post(create_group_conversation))
+        .route(
+            "/social/conversations/direct",
+            post(open_direct_conversation),
+        )
+        .route(
+            "/social/conversations/group",
+            post(create_group_conversation),
+        )
         .route("/social/conversations/{id}", get(get_conversation))
         .route("/social/conversations/{id}/invite", post(invite_members))
         .route("/social/conversations/{id}/leave", post(leave_conversation))
-        .route("/social/conversations/{id}/rejoin", post(rejoin_conversation))
+        .route(
+            "/social/conversations/{id}/rejoin",
+            post(rejoin_conversation),
+        )
         .route(
             "/social/conversations/{id}/messages",
             get(poll_messages).post(send_message),
@@ -90,12 +99,11 @@ async fn resolve_target_user(
     input: &TargetUserInput,
 ) -> Result<Uuid, Error> {
     if let Some(id) = input.user_id {
-        let exists: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM app.user_profiles WHERE user_id = $1)",
-        )
-        .bind(id)
-        .fetch_one(&mut **tx)
-        .await?;
+        let exists: bool =
+            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM app.user_profiles WHERE user_id = $1)")
+                .bind(id)
+                .fetch_one(&mut **tx)
+                .await?;
         if exists {
             return Ok(id);
         }
@@ -106,12 +114,11 @@ async fn resolve_target_user(
         if normalized.is_empty() {
             return Err(bad("사용자 아이디를 입력해 주세요."));
         }
-        let found: Option<Uuid> = sqlx::query_scalar(
-            "SELECT user_id FROM app.user_profiles WHERE username = $1",
-        )
-        .bind(normalized)
-        .fetch_optional(&mut **tx)
-        .await?;
+        let found: Option<Uuid> =
+            sqlx::query_scalar("SELECT user_id FROM app.user_profiles WHERE username = $1")
+                .bind(normalized)
+                .fetch_optional(&mut **tx)
+                .await?;
         return found.ok_or_else(missing);
     }
     Err(bad("대상 사용자 아이디 또는 식별자를 입력해 주세요."))
@@ -374,13 +381,12 @@ async fn remove_friend(
         return Err(bad("유효하지 않은 대상입니다."));
     }
     let (low, high) = ordered_pair(uid, target_id);
-    let res = sqlx::query(
-        "DELETE FROM app.social_friendships WHERE user_low = $1 AND user_high = $2",
-    )
-    .bind(low)
-    .bind(high)
-    .execute(&mut *tx)
-    .await?;
+    let res =
+        sqlx::query("DELETE FROM app.social_friendships WHERE user_low = $1 AND user_high = $2")
+            .bind(low)
+            .bind(high)
+            .execute(&mut *tx)
+            .await?;
     if res.rows_affected() == 0 {
         return Err(missing());
     }
@@ -476,7 +482,9 @@ async fn send_request(
         if sender == uid {
             return Err(conflict("이미 친구 요청을 보냈습니다."));
         }
-        return Err(conflict("상대방이 이미 친구 요청을 보냈습니다. 받은 요청을 수락해 주세요."));
+        return Err(conflict(
+            "상대방이 이미 친구 요청을 보냈습니다. 받은 요청을 수락해 주세요.",
+        ));
     }
 
     let req_json: Value = sqlx::query_scalar(
@@ -650,7 +658,11 @@ async fn cancel_request(
         return Err(conflict("이미 처리된 친구 요청입니다."));
     }
 
-    let next_status = if sender_id == uid { "canceled" } else { "declined" };
+    let next_status = if sender_id == uid {
+        "canceled"
+    } else {
+        "declined"
+    };
     sqlx::query(
         "UPDATE app.social_friend_requests
         SET status = $2, responded_at = now()
@@ -661,10 +673,16 @@ async fn cancel_request(
     .execute(&mut *tx)
     .await?;
 
-    let other = if sender_id == uid { recipient_id } else { sender_id };
+    let other = if sender_id == uid {
+        recipient_id
+    } else {
+        sender_id
+    };
     write_audit(&mut tx, uid, "social.friend_request_cancel", other).await?;
     tx.commit().await?;
-    Ok(Json(json!({ "canceled": true, "id": req_id, "status": next_status })))
+    Ok(Json(
+        json!({ "canceled": true, "id": req_id, "status": next_status }),
+    ))
 }
 
 async fn list_blocks(State(a): State<App>, h: HeaderMap) -> Result<Json<Value>, Error> {
@@ -759,13 +777,12 @@ async fn unblock_user(
     Path(target_id): Path<Uuid>,
 ) -> Result<Json<Value>, Error> {
     let (mut tx, uid) = auth(&a, &h).await?;
-    let res = sqlx::query(
-        "DELETE FROM app.social_blocks WHERE blocker_id = $1 AND blocked_id = $2",
-    )
-    .bind(uid)
-    .bind(target_id)
-    .execute(&mut *tx)
-    .await?;
+    let res =
+        sqlx::query("DELETE FROM app.social_blocks WHERE blocker_id = $1 AND blocked_id = $2")
+            .bind(uid)
+            .bind(target_id)
+            .execute(&mut *tx)
+            .await?;
     if res.rows_affected() == 0 {
         return Err(missing());
     }
@@ -1157,7 +1174,9 @@ async fn invite_members(
     }
 
     if added.is_empty() {
-        return Err(conflict("선택한 친구가 이미 대화에 참여 중이거나 초대 대기 중입니다."));
+        return Err(conflict(
+            "선택한 친구가 이미 대화에 참여 중이거나 초대 대기 중입니다.",
+        ));
     }
 
     sqlx::query(
@@ -1200,7 +1219,9 @@ async fn invite_members(
         .await?
         .ok_or_else(missing)?;
     tx.commit().await?;
-    Ok(Json(json!({ "conversation": conv, "invited_count": added.len() })))
+    Ok(Json(
+        json!({ "conversation": conv, "invited_count": added.len() }),
+    ))
 }
 
 async fn leave_conversation(
@@ -1210,12 +1231,11 @@ async fn leave_conversation(
 ) -> Result<Json<Value>, Error> {
     let (mut tx, uid) = auth(&a, &h).await?;
 
-    let exists: Option<Uuid> = sqlx::query_scalar(
-        "SELECT id FROM app.social_conversations WHERE id = $1 FOR UPDATE",
-    )
-    .bind(conv_id)
-    .fetch_optional(&mut *tx)
-    .await?;
+    let exists: Option<Uuid> =
+        sqlx::query_scalar("SELECT id FROM app.social_conversations WHERE id = $1 FOR UPDATE")
+            .bind(conv_id)
+            .fetch_optional(&mut *tx)
+            .await?;
     if exists.is_none() {
         return Err(missing());
     }

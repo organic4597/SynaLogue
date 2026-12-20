@@ -96,14 +96,8 @@ impl OAuthConfig {
         let raw_origin = lookup("OAUTH_ORIGIN")?;
         let origin = validate_origin(&raw_origin).ok()?;
 
-        let google = load_credentials(
-            lookup("GOOGLE_CLIENT_ID"),
-            lookup("GOOGLE_CLIENT_SECRET"),
-        );
-        let github = load_credentials(
-            lookup("GITHUB_CLIENT_ID"),
-            lookup("GITHUB_CLIENT_SECRET"),
-        );
+        let google = load_credentials(lookup("GOOGLE_CLIENT_ID"), lookup("GOOGLE_CLIENT_SECRET"));
+        let github = load_credentials(lookup("GITHUB_CLIENT_ID"), lookup("GITHUB_CLIENT_SECRET"));
 
         Some(Self {
             origin,
@@ -131,7 +125,11 @@ impl OAuthConfig {
     }
 
     fn redirect_uri(&self, provider: Provider) -> String {
-        format!("{}/api/v1/oauth/{}/callback", self.origin, provider.as_str())
+        format!(
+            "{}/api/v1/oauth/{}/callback",
+            self.origin,
+            provider.as_str()
+        )
     }
 
     fn is_secure_origin(&self) -> bool {
@@ -143,7 +141,9 @@ fn load_credentials(
     client_id: Option<String>,
     client_secret: Option<String>,
 ) -> Option<ProviderCredentials> {
-    let client_id = client_id.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())?;
+    let client_id = client_id
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())?;
     let client_secret = client_secret
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())?;
@@ -301,11 +301,9 @@ async fn start_oauth(
         .execute(&a.pool)
         .await?;
 
-    let cookie_value = HeaderValue::from_str(&build_state_cookie(
-        &state,
-        config.is_secure_origin(),
-    ))
-    .map_err(|_| bad("OAuth 상태 쿠키를 생성할 수 없습니다."))?;
+    let cookie_value =
+        HeaderValue::from_str(&build_state_cookie(&state, config.is_secure_origin()))
+            .map_err(|_| bad("OAuth 상태 쿠키를 생성할 수 없습니다."))?;
 
     let mut response = (StatusCode::OK, Json(json!({ "url": authorize_url }))).into_response();
     let headers = response.headers_mut();
@@ -365,12 +363,8 @@ async fn callback_oauth(
         .ok_or_else(|| bad("OAuth 인증 요청이 만료되었거나 이미 사용되었습니다."))?;
 
     let profile = match provider {
-        Provider::Google => {
-            exchange_google(&config, creds, code, &consumed.pkce_verifier).await?
-        }
-        Provider::Github => {
-            exchange_github(&config, creds, code, &consumed.pkce_verifier).await?
-        }
+        Provider::Google => exchange_google(&config, creds, code, &consumed.pkce_verifier).await?,
+        Provider::Github => exchange_github(&config, creds, code, &consumed.pkce_verifier).await?,
     };
 
     let mut tx = a.pool.begin().await?;
@@ -472,13 +466,11 @@ async fn login_existing_user(
     .execute(&mut *tx)
     .await?;
 
-    sqlx::query(
-        "INSERT INTO app.audit_logs (actor_id, action, target_id) VALUES ($1, $2, $1)",
-    )
-    .bind(user_id)
-    .bind("oauth.login")
-    .execute(&mut *tx)
-    .await?;
+    sqlx::query("INSERT INTO app.audit_logs (actor_id, action, target_id) VALUES ($1, $2, $1)")
+        .bind(user_id)
+        .bind("oauth.login")
+        .execute(&mut *tx)
+        .await?;
 
     super::accounts::session(tx, user_id).await
 }
@@ -577,13 +569,11 @@ async fn signup_with_invite(
         Err(err) => return Err(err.into()),
     }
 
-    sqlx::query(
-        "INSERT INTO app.audit_logs (actor_id, action, target_id) VALUES ($1, $2, $1)",
-    )
-    .bind(user_id)
-    .bind("oauth.signup")
-    .execute(&mut *tx)
-    .await?;
+    sqlx::query("INSERT INTO app.audit_logs (actor_id, action, target_id) VALUES ($1, $2, $1)")
+        .bind(user_id)
+        .bind("oauth.signup")
+        .execute(&mut *tx)
+        .await?;
 
     super::accounts::session(tx, user_id).await
 }
@@ -826,8 +816,8 @@ fn http_client() -> Result<&'static reqwest::Client, Error> {
 }
 
 fn load_active_config(provider: Provider) -> Result<OAuthConfig, Error> {
-    let config = OAuthConfig::from_env()
-        .ok_or_else(|| bad("OAuth 기능이 설정되어 있지 않습니다."))?;
+    let config =
+        OAuthConfig::from_env().ok_or_else(|| bad("OAuth 기능이 설정되어 있지 않습니다."))?;
     if config.credentials(provider).is_none() {
         return Err(bad("해당 OAuth 제공자가 활성화되어 있지 않습니다."));
     }
@@ -878,7 +868,9 @@ fn verify_google_userinfo(info: GoogleUserInfo) -> Result<VerifiedProfile, Error
     }
 
     if info.email_verified != Some(true) {
-        return Err(bad("이메일 인증이 완료된 Google 계정만 사용할 수 있습니다."));
+        return Err(bad(
+            "이메일 인증이 완료된 Google 계정만 사용할 수 있습니다.",
+        ));
     }
 
     let raw_email = info
@@ -1051,8 +1043,8 @@ fn is_valid_hostname(host: &str) -> bool {
 
 fn generate_random_bytes(len: usize) -> Result<Vec<u8>, Error> {
     let mut buf = vec![0u8; len];
-    let mut file = File::open("/dev/urandom")
-        .map_err(|_| bad("안전한 난수 생성기를 열 수 없습니다."))?;
+    let mut file =
+        File::open("/dev/urandom").map_err(|_| bad("안전한 난수 생성기를 열 수 없습니다."))?;
     file.read_exact(&mut buf)
         .map_err(|_| bad("안전한 난수를 생성하지 못했습니다."))?;
     Ok(buf)
@@ -1160,7 +1152,9 @@ fn validate_username(raw: &str) -> Result<String, Error> {
         return Err(bad("사용자 이름은 3~32자여야 합니다."));
     }
     if !bytes[0].is_ascii_lowercase() && !bytes[0].is_ascii_digit() {
-        return Err(bad("사용자 이름은 영문 소문자 또는 숫자로 시작해야 합니다."));
+        return Err(bad(
+            "사용자 이름은 영문 소문자 또는 숫자로 시작해야 합니다.",
+        ));
     }
     if !bytes[bytes.len() - 1].is_ascii_lowercase() && !bytes[bytes.len() - 1].is_ascii_digit() {
         return Err(bad("사용자 이름은 영문 소문자 또는 숫자로 끝나야 합니다."));
@@ -1654,10 +1648,20 @@ mod tests {
             .map(|v| v.to_str().unwrap())
             .collect();
         assert_eq!(cookies.len(), 3);
-        assert!(cookies.iter().any(|c| c.starts_with("synalogue_session=sess_tok")));
-        assert!(cookies.iter().any(|c| c.starts_with("synalogue_csrf=csrf_tok")));
-        assert!(cookies.iter().any(|c| {
-            c.starts_with("synalogue_oauth_state=;") && c.contains("Max-Age=0")
-        }));
+        assert!(
+            cookies
+                .iter()
+                .any(|c| c.starts_with("synalogue_session=sess_tok"))
+        );
+        assert!(
+            cookies
+                .iter()
+                .any(|c| c.starts_with("synalogue_csrf=csrf_tok"))
+        );
+        assert!(
+            cookies
+                .iter()
+                .any(|c| { c.starts_with("synalogue_oauth_state=;") && c.contains("Max-Age=0") })
+        );
     }
 }

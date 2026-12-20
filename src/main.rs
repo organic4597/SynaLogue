@@ -12,23 +12,25 @@ use axum::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use sqlx::{postgres::PgPoolOptions, PgPool, Postgres, Row, Transaction};
+use sqlx::{PgPool, Postgres, Row, Transaction, postgres::PgPoolOptions};
 use tokio::sync::broadcast;
 use tower_http::services::ServeDir;
 use uuid::Uuid;
-mod accounts;
 mod account_delete;
-mod stepup;
+mod accounts;
+mod catalog;
+mod extras;
+mod notes;
+mod notifications;
+mod oauth;
 mod search;
+mod social;
+mod stepup;
+mod support;
+mod team;
 mod teamfiles;
 mod threads;
-mod notifications;
-mod catalog;
 mod workspace;
-mod team;
-mod support;
-mod oauth;
-mod social; mod notes; mod extras;
 #[derive(Clone)]
 struct App {
     pool: PgPool,
@@ -71,7 +73,13 @@ impl From<sqlx::Error> for Error {
             }
             sqlx::Error::Database(ref d) if d.code().as_deref() == Some("42501") => forbidden(),
             _ => {
-                eprintln!("database: {:?} {}", e.as_database_error().map(|d| d.message()), e.as_database_error().and_then(|d| d.code()).unwrap_or_default());
+                eprintln!(
+                    "database: {:?} {}",
+                    e.as_database_error().map(|d| d.message()),
+                    e.as_database_error()
+                        .and_then(|d| d.code())
+                        .unwrap_or_default()
+                );
                 Error(StatusCode::INTERNAL_SERVER_ERROR, "처리하지 못했습니다.")
             }
         }
@@ -184,11 +192,24 @@ async fn events(
                 },
                 update=rx.recv()=>match update {Ok(id)=>id,Err(_)=>break},
             };
-            let Ok((mut tx,_))=auth(&a,&h).await else {break};
-            let Ok(visible)=sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT FROM app.team_channels WHERE id=$1)")
-                .bind(channel).fetch_one(&mut *tx).await else {break};
-            if tx.commit().await.is_err(){break}
-            if visible && socket.send(Message::Text("sync".into())).await.is_err(){break}
+            let Ok((mut tx, _)) = auth(&a, &h).await else {
+                break;
+            };
+            let Ok(visible) = sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS(SELECT FROM app.team_channels WHERE id=$1)",
+            )
+            .bind(channel)
+            .fetch_one(&mut *tx)
+            .await
+            else {
+                break;
+            };
+            if tx.commit().await.is_err() {
+                break;
+            }
+            if visible && socket.send(Message::Text("sync".into())).await.is_err() {
+                break;
+            }
         }
     }))
 }
@@ -201,9 +222,12 @@ async fn main() {
             "SYNALOGUE_PUBLIC_ORIGIN must be an https origin"
         );
     }
-    let server_secret = std::env::var("SYNALOGUE_DB_SERVER_SECRET")
-        .expect("SYNALOGUE_DB_SERVER_SECRET required");
-    assert!(server_secret.len() >= 32, "SYNALOGUE_DB_SERVER_SECRET must be at least 32 characters");
+    let server_secret =
+        std::env::var("SYNALOGUE_DB_SERVER_SECRET").expect("SYNALOGUE_DB_SERVER_SECRET required");
+    assert!(
+        server_secret.len() >= 32,
+        "SYNALOGUE_DB_SERVER_SECRET must be at least 32 characters"
+    );
     let pool = PgPoolOptions::new()
         .after_connect(move |conn, _meta| {
             let secret = server_secret.clone();
@@ -223,12 +247,21 @@ async fn main() {
         updates: broadcast::channel(64).0,
         public_origin,
     };
-    let api = accounts::routes().merge(account_delete::routes()).merge(search::routes()).merge(teamfiles::routes()).merge(threads::routes()).merge(notifications::routes()).merge(catalog::routes()).merge(workspace::routes())
-.merge(stepup::routes())
-.merge(team::routes())
-.merge(support::routes())
-.merge(oauth::routes())
-.merge(notes::routes()).merge(social::routes()).merge(extras::routes())
+    let api = accounts::routes()
+        .merge(account_delete::routes())
+        .merge(search::routes())
+        .merge(teamfiles::routes())
+        .merge(threads::routes())
+        .merge(notifications::routes())
+        .merge(catalog::routes())
+        .merge(workspace::routes())
+        .merge(stepup::routes())
+        .merge(team::routes())
+        .merge(support::routes())
+        .merge(oauth::routes())
+        .merge(notes::routes())
+        .merge(social::routes())
+        .merge(extras::routes())
         .route("/events", get(events))
         .layer(middleware::from_fn(guard));
     let app = Router::new()

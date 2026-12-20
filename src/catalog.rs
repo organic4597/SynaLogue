@@ -115,9 +115,18 @@ fn validate_sort(raw: &str) -> Result<(&'static str, &'static str), Error> {
         "updated_asc" => Ok(("updated_asc", "n.updated_at ASC, n.id ASC")),
         "title_asc" => Ok(("title_asc", "lower(n.title) ASC, n.id ASC")),
         "title_desc" => Ok(("title_desc", "lower(n.title) DESC, n.id DESC")),
-        "due_asc" => Ok(("due_asc", "c.due_date ASC NULLS LAST, n.updated_at DESC, n.id DESC")),
-        "due_desc" => Ok(("due_desc", "c.due_date DESC NULLS LAST, n.updated_at DESC, n.id DESC")),
-        "position_asc" => Ok(("position_asc", "COALESCE(c.position, 0) ASC, lower(n.title) ASC, n.id ASC")),
+        "due_asc" => Ok((
+            "due_asc",
+            "c.due_date ASC NULLS LAST, n.updated_at DESC, n.id DESC",
+        )),
+        "due_desc" => Ok((
+            "due_desc",
+            "c.due_date DESC NULLS LAST, n.updated_at DESC, n.id DESC",
+        )),
+        "position_asc" => Ok((
+            "position_asc",
+            "COALESCE(c.position, 0) ASC, lower(n.title) ASC, n.id ASC",
+        )),
         _ => Err(bad("정렬 기준이 올바르지 않습니다.")),
     }
 }
@@ -131,9 +140,15 @@ fn validate_due_date(raw: &str) -> Result<String, Error> {
     if b[4] != b'-' || b[7] != b'-' {
         return Err(bad("마감일은 YYYY-MM-DD 형식이어야 합니다."));
     }
-    let y: i32 = s[0..4].parse().map_err(|_| bad("마감일 연도가 올바르지 않습니다."))?;
-    let m: u32 = s[5..7].parse().map_err(|_| bad("마감일 월이 올바르지 않습니다."))?;
-    let d: u32 = s[8..10].parse().map_err(|_| bad("마감일 일자가 올바르지 않습니다."))?;
+    let y: i32 = s[0..4]
+        .parse()
+        .map_err(|_| bad("마감일 연도가 올바르지 않습니다."))?;
+    let m: u32 = s[5..7]
+        .parse()
+        .map_err(|_| bad("마감일 월이 올바르지 않습니다."))?;
+    let d: u32 = s[8..10]
+        .parse()
+        .map_err(|_| bad("마감일 일자가 올바르지 않습니다."))?;
     if !(1970..=2100).contains(&y) || !(1..=12).contains(&m) {
         return Err(bad("마감일 범위가 올바르지 않습니다."));
     }
@@ -522,7 +537,9 @@ async fn upsert_note_catalog(
 
     if let Some(pid) = next_parent {
         if pid == note_id {
-            return Err(conflict("노트는 자기 자신을 상위 노트로 지정할 수 없습니다."));
+            return Err(conflict(
+                "노트는 자기 자신을 상위 노트로 지정할 수 없습니다.",
+            ));
         }
         let parent_trashed = ensure_owned_note(&mut tx, pid, uid).await?;
         if parent_trashed {
@@ -629,10 +646,7 @@ async fn reset_note_catalog(
     Ok(Json(item))
 }
 
-async fn list_views(
-    State(a): State<App>,
-    h: HeaderMap,
-) -> Result<Json<Value>, Error> {
+async fn list_views(State(a): State<App>, h: HeaderMap) -> Result<Json<Value>, Error> {
     let (mut tx, uid) = auth(&a, &h).await?;
 
     let views: Vec<Value> = sqlx::query_scalar::<_, Value>(

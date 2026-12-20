@@ -73,24 +73,21 @@ async fn verify_scope(
     channel_id: Option<Uuid>,
 ) -> Result<(), Error> {
     if let Some(sid) = server_id {
-        let ok: Option<i32> = sqlx::query_scalar(
-            "SELECT 1 FROM app.team_servers WHERE id = $1",
-        )
-        .bind(sid)
-        .fetch_optional(&mut **tx)
-        .await?;
+        let ok: Option<i32> = sqlx::query_scalar("SELECT 1 FROM app.team_servers WHERE id = $1")
+            .bind(sid)
+            .fetch_optional(&mut **tx)
+            .await?;
         if ok.is_none() {
             return Err(missing());
         }
     }
 
     if let Some(cid) = channel_id {
-        let chan_sid: Option<Uuid> = sqlx::query_scalar(
-            "SELECT server_id FROM app.team_channels WHERE id = $1",
-        )
-        .bind(cid)
-        .fetch_optional(&mut **tx)
-        .await?;
+        let chan_sid: Option<Uuid> =
+            sqlx::query_scalar("SELECT server_id FROM app.team_channels WHERE id = $1")
+                .bind(cid)
+                .fetch_optional(&mut **tx)
+                .await?;
         let Some(chan_sid) = chan_sid else {
             return Err(missing());
         };
@@ -104,10 +101,7 @@ async fn verify_scope(
     Ok(())
 }
 
-async fn list_scopes(
-    State(a): State<App>,
-    h: HeaderMap,
-) -> Result<Json<Value>, Error> {
+async fn list_scopes(State(a): State<App>, h: HeaderMap) -> Result<Json<Value>, Error> {
     let (mut tx, _uid) = auth(&a, &h).await?;
 
     let servers: Value = sqlx::query_scalar(
@@ -491,12 +485,11 @@ async fn create_bookmark(
     let (mut tx, uid) = auth(&a, &h).await?;
 
     let (server_id, channel_id, bookmark_id, created) = if kind == "message" {
-        let target: Option<(Uuid, Uuid)> = sqlx::query_as(
-            "SELECT server_id, channel_id FROM app.team_messages WHERE id = $1",
-        )
-        .bind(input.target_id)
-        .fetch_optional(&mut *tx)
-        .await?;
+        let target: Option<(Uuid, Uuid)> =
+            sqlx::query_as("SELECT server_id, channel_id FROM app.team_messages WHERE id = $1")
+                .bind(input.target_id)
+                .fetch_optional(&mut *tx)
+                .await?;
         let Some((sid, cid)) = target else {
             return Err(missing());
         };
@@ -531,12 +524,11 @@ async fn create_bookmark(
             (sid, cid, id, false)
         }
     } else {
-        let target: Option<(Uuid, Uuid)> = sqlx::query_as(
-            "SELECT server_id, channel_id FROM app.team_tasks WHERE id = $1",
-        )
-        .bind(input.target_id)
-        .fetch_optional(&mut *tx)
-        .await?;
+        let target: Option<(Uuid, Uuid)> =
+            sqlx::query_as("SELECT server_id, channel_id FROM app.team_tasks WHERE id = $1")
+                .bind(input.target_id)
+                .fetch_optional(&mut *tx)
+                .await?;
         let Some((sid, cid)) = target else {
             return Err(missing());
         };

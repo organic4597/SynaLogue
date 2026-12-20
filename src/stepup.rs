@@ -17,11 +17,17 @@ pub fn routes() -> Router<App> {
         .route("/probe/support", get(probe_support))
         .route("/probe/operator", get(probe_operator))
 }
-async fn probe_support(State(a):State<App>,h:HeaderMap)->Result<Json<Value>,Error>{
- let (mut tx,uid)=auth(&a,&h).await?;require(&mut tx,uid).await?;tx.commit().await?;Ok(Json(json!({})))
+async fn probe_support(State(a): State<App>, h: HeaderMap) -> Result<Json<Value>, Error> {
+    let (mut tx, uid) = auth(&a, &h).await?;
+    require(&mut tx, uid).await?;
+    tx.commit().await?;
+    Ok(Json(json!({})))
 }
-async fn probe_operator(State(a):State<App>,h:HeaderMap)->Result<Json<Value>,Error>{
- let (mut tx,uid)=super::accounts::operator(&a,&h).await?;require(&mut tx,uid).await?;tx.commit().await?;Ok(Json(json!({})))
+async fn probe_operator(State(a): State<App>, h: HeaderMap) -> Result<Json<Value>, Error> {
+    let (mut tx, uid) = super::accounts::operator(&a, &h).await?;
+    require(&mut tx, uid).await?;
+    tx.commit().await?;
+    Ok(Json(json!({})))
 }
 
 #[derive(Deserialize)]
@@ -44,7 +50,12 @@ fn now_secs() -> Result<u64, Error> {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
-        .map_err(|_| Error(StatusCode::INTERNAL_SERVER_ERROR, "서버 시각을 확인할 수 없습니다."))
+        .map_err(|_| {
+            Error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "서버 시각을 확인할 수 없습니다.",
+            )
+        })
 }
 
 // Base32 secret comes only from SYNALOGUE_TOTP_<uuid without dashes>; missing or invalid means denied.
@@ -59,18 +70,21 @@ fn totp(uid: Uuid) -> Option<TOTP> {
 }
 
 async fn session_id(tx: &mut Tx) -> Result<Uuid, Error> {
-    let sid: Option<Uuid> = sqlx::query_scalar("SELECT nullif(current_setting('app.session_id', true), '')::uuid")
-        .fetch_one(&mut **tx)
-        .await?;
+    let sid: Option<Uuid> =
+        sqlx::query_scalar("SELECT nullif(current_setting('app.session_id', true), '')::uuid")
+            .fetch_one(&mut **tx)
+            .await?;
     sid.ok_or_else(forbidden)
 }
 
 async fn is_operator(tx: &mut Tx, uid: Uuid) -> Result<bool, Error> {
-    Ok(sqlx::query_scalar("SELECT operator FROM app.user_profiles WHERE user_id = $1")
-        .bind(uid)
-        .fetch_optional(&mut **tx)
-        .await?
-        .unwrap_or(false))
+    Ok(
+        sqlx::query_scalar("SELECT operator FROM app.user_profiles WHERE user_id = $1")
+            .bind(uid)
+            .fetch_optional(&mut **tx)
+            .await?
+            .unwrap_or(false),
+    )
 }
 
 async fn audit(tx: &mut Tx, uid: Uuid, action: &str, target: Uuid) -> Result<(), Error> {
@@ -182,10 +196,12 @@ async fn verify(
         return Err(forbidden());
     }
     let sid = session_id(&mut tx).await?;
-    sqlx::query("INSERT INTO app.operator_stepup_attempts(user_id) VALUES($1) ON CONFLICT DO NOTHING")
-        .bind(uid)
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query(
+        "INSERT INTO app.operator_stepup_attempts(user_id) VALUES($1) ON CONFLICT DO NOTHING",
+    )
+    .bind(uid)
+    .execute(&mut *tx)
+    .await?;
     let (failed, locked, expired): (i32, bool, bool) = sqlx::query_as(
         "SELECT failed_count, COALESCE(locked_until > now(), false),
                 window_started_at < now() - make_interval(secs => $2)

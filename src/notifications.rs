@@ -338,10 +338,7 @@ FROM summary s
     Ok(Json(payload))
 }
 
-async fn notifications_summary(
-    State(a): State<App>,
-    h: HeaderMap,
-) -> Result<Json<Value>, Error> {
+async fn notifications_summary(State(a): State<App>, h: HeaderMap) -> Result<Json<Value>, Error> {
     let (mut tx, _uid) = auth(&a, &h).await?;
     let summary = fetch_summary(&mut tx).await?;
     tx.commit().await?;
@@ -468,10 +465,7 @@ SELECT count(*)::bigint FROM upserted
     })))
 }
 
-async fn list_muted_channels(
-    State(a): State<App>,
-    h: HeaderMap,
-) -> Result<Json<Value>, Error> {
+async fn list_muted_channels(State(a): State<App>, h: HeaderMap) -> Result<Json<Value>, Error> {
     let (mut tx, _uid) = auth(&a, &h).await?;
 
     let muted_channels = sqlx::query_scalar::<_, Value>(

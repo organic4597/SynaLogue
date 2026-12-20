@@ -178,16 +178,14 @@ fn parse_optional_idempotency_key(h: &HeaderMap) -> Result<Option<String>, Error
 }
 
 fn require_idempotency_key(h: &HeaderMap) -> Result<String, Error> {
-    parse_optional_idempotency_key(h)?
-        .ok_or_else(|| bad("Idempotency-Key 헤더가 필요합니다."))
+    parse_optional_idempotency_key(h)?.ok_or_else(|| bad("Idempotency-Key 헤더가 필요합니다."))
 }
 
 async fn current_session_id(tx: &mut Transaction<'static, Postgres>) -> Result<Uuid, Error> {
-    let sid: Option<Uuid> = sqlx::query_scalar(
-        "SELECT nullif(current_setting('app.session_id', true), '')::uuid",
-    )
-    .fetch_one(&mut **tx)
-    .await?;
+    let sid: Option<Uuid> =
+        sqlx::query_scalar("SELECT nullif(current_setting('app.session_id', true), '')::uuid")
+            .fetch_one(&mut **tx)
+            .await?;
     sid.ok_or_else(forbidden)
 }
 
@@ -251,14 +249,12 @@ async fn insert_audit(
     action: &'static str,
     target_id: Uuid,
 ) -> Result<(), Error> {
-    sqlx::query(
-        "INSERT INTO app.audit_logs (actor_id, action, target_id) VALUES ($1, $2, $3)",
-    )
-    .bind(actor_id)
-    .bind(action)
-    .bind(target_id)
-    .execute(&mut **tx)
-    .await?;
+    sqlx::query("INSERT INTO app.audit_logs (actor_id, action, target_id) VALUES ($1, $2, $3)")
+        .bind(actor_id)
+        .bind(action)
+        .bind(target_id)
+        .execute(&mut **tx)
+        .await?;
     Ok(())
 }
 
@@ -266,12 +262,11 @@ async fn compute_request_hash(
     tx: &mut Transaction<'static, Postgres>,
     payload: &Value,
 ) -> Result<String, Error> {
-    let hash: String = sqlx::query_scalar(
-        "SELECT encode(sha256(convert_to($1::jsonb::text, 'UTF8')), 'hex')",
-    )
-    .bind(payload)
-    .fetch_one(&mut **tx)
-    .await?;
+    let hash: String =
+        sqlx::query_scalar("SELECT encode(sha256(convert_to($1::jsonb::text, 'UTF8')), 'hex')")
+            .bind(payload)
+            .fetch_one(&mut **tx)
+            .await?;
     Ok(hash)
 }
 
@@ -366,12 +361,11 @@ async fn list_notes(
 ) -> Result<Json<Value>, Error> {
     let (mut tx, uid) = auth(&a, &h).await?;
 
-    let pattern = q
-        .q
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(|s| format!("%{}%", escape_like(s)));
+    let pattern =
+        q.q.as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| format!("%{}%", escape_like(s)));
 
     let notes: Value = sqlx::query_scalar::<_, Value>(
         "SELECT coalesce( \
@@ -581,8 +575,13 @@ async fn acquire_lease(
     // The note lock serializes acquisition. Two tabs may share one session.
     sqlx::query("UPDATE app.note_edit_leases SET released_at=expires_at WHERE note_id=$1 AND released_at IS NULL AND expires_at<=clock_timestamp()")
         .bind(note_id).execute(&mut *tx).await?;
-    if sqlx::query_scalar::<_,bool>("SELECT EXISTS (SELECT FROM app.note_edit_leases WHERE note_id=$1 AND released_at IS NULL)")
-        .bind(note_id).fetch_one(&mut *tx).await? {
+    if sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS (SELECT FROM app.note_edit_leases WHERE note_id=$1 AND released_at IS NULL)",
+    )
+    .bind(note_id)
+    .fetch_one(&mut *tx)
+    .await?
+    {
         return Err(conflict("다른 탭 또는 사용자가 편집하고 있습니다."));
     }
 
@@ -627,7 +626,9 @@ async fn renew_lease(
 ) -> Result<Json<Value>, Error> {
     let (hdr_lease_id, hdr_fencing) = parse_edit_lease_header(&h)?;
     if hdr_lease_id != lease_id {
-        return Err(bad("경로의 잠금 ID와 X-Edit-Lease 헤더가 일치하지 않습니다."));
+        return Err(bad(
+            "경로의 잠금 ID와 X-Edit-Lease 헤더가 일치하지 않습니다.",
+        ));
     }
 
     let (mut tx, uid) = auth(&a, &h).await?;
@@ -641,7 +642,9 @@ async fn renew_lease(
         return Err(conflict("휴지통에 있는 노트는 편집할 수 없습니다."));
     }
     if note.approval_required {
-        return Err(conflict("승인이 필요한 노트에는 편집 잠금을 사용할 수 없습니다."));
+        return Err(conflict(
+            "승인이 필요한 노트에는 편집 잠금을 사용할 수 없습니다.",
+        ));
     }
 
     let lease = sqlx::query(
@@ -696,7 +699,9 @@ async fn release_lease(
 ) -> Result<Json<Value>, Error> {
     let (hdr_lease_id, hdr_fencing) = parse_edit_lease_header(&h)?;
     if hdr_lease_id != lease_id {
-        return Err(bad("경로의 잠금 ID와 X-Edit-Lease 헤더가 일치하지 않습니다."));
+        return Err(bad(
+            "경로의 잠금 ID와 X-Edit-Lease 헤더가 일치하지 않습니다.",
+        ));
     }
 
     let (mut tx, uid) = auth(&a, &h).await?;
@@ -812,7 +817,9 @@ async fn update_note(
     }
 
     if expected_version != note.version {
-        return Err(conflict("노트 버전이 충돌했습니다. 최신 내용을 확인하세요."));
+        return Err(conflict(
+            "노트 버전이 충돌했습니다. 최신 내용을 확인하세요.",
+        ));
     }
 
     let new_version: i32 = sqlx::query_scalar(
@@ -994,7 +1001,9 @@ async fn upsert_share(
     if let Some(hours) = x.hours
         && !(1..=MAX_SHARE_HOURS).contains(&hours)
     {
-        return Err(bad("공유 만료 시간은 1시간 이상 8760시간 이하로 지정해야 합니다."));
+        return Err(bad(
+            "공유 만료 시간은 1시간 이상 8760시간 이하로 지정해야 합니다.",
+        ));
     }
 
     let (mut tx, uid) = auth(&a, &h).await?;
@@ -1004,13 +1013,11 @@ async fn upsert_share(
         return Err(forbidden());
     }
 
-    let target = sqlx::query(
-        "SELECT user_id, username FROM app.user_profiles WHERE username = $1",
-    )
-    .bind(&username)
-    .fetch_optional(&mut *tx)
-    .await?
-    .ok_or_else(missing)?;
+    let target = sqlx::query("SELECT user_id, username FROM app.user_profiles WHERE username = $1")
+        .bind(&username)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(missing)?;
 
     let target_user_id: Uuid = target.try_get("user_id")?;
     let target_username: String = target.try_get("username")?;
@@ -1169,10 +1176,14 @@ async fn create_proposal(
         return Err(forbidden());
     }
     if note.trashed {
-        return Err(conflict("휴지통에 있는 노트에는 수정 제안을 제출할 수 없습니다."));
+        return Err(conflict(
+            "휴지통에 있는 노트에는 수정 제안을 제출할 수 없습니다.",
+        ));
     }
     if !note.approval_required {
-        return Err(bad("승인이 필요한 노트에만 수정 제안을 제출할 수 있습니다."));
+        return Err(bad(
+            "승인이 필요한 노트에만 수정 제안을 제출할 수 있습니다.",
+        ));
     }
 
     let req_hash = if let Some(ref key) = idem_key {
@@ -1194,7 +1205,9 @@ async fn create_proposal(
     };
 
     if x.version != note.version {
-        return Err(conflict("노트 버전이 일치하지 않습니다. 최신 버전을 확인하세요."));
+        return Err(conflict(
+            "노트 버전이 일치하지 않습니다. 최신 버전을 확인하세요.",
+        ));
     }
 
     let proposal_id: Uuid = sqlx::query_scalar(
@@ -1254,7 +1267,9 @@ async fn review_proposal(
         return Err(forbidden());
     }
     if note.trashed {
-        return Err(conflict("휴지통에 있는 노트의 수정 제안은 처리할 수 없습니다."));
+        return Err(conflict(
+            "휴지통에 있는 노트의 수정 제안은 처리할 수 없습니다.",
+        ));
     }
     if !note.approval_required {
         return Err(bad("승인이 필요한 노트가 아닙니다."));
@@ -1264,8 +1279,7 @@ async fn review_proposal(
     let req_hash = if let Some(ref key) = idem_key {
         let payload = json!({ "approve": x.approve });
         let hash = compute_request_hash(&mut tx, &payload).await?;
-        if let Some(cached) =
-            check_idempotency(&mut tx, uid, note_id, &op_name, key, &hash).await?
+        if let Some(cached) = check_idempotency(&mut tx, uid, note_id, &op_name, key, &hash).await?
         {
             tx.commit().await?;
             return Ok(Json(cached));
@@ -1302,7 +1316,9 @@ async fn review_proposal(
 
     let response = if x.approve {
         if base_version != note.version {
-            return Err(conflict("노트가 이미 변경되어 이 제안을 승인할 수 없습니다."));
+            return Err(conflict(
+                "노트가 이미 변경되어 이 제안을 승인할 수 없습니다.",
+            ));
         }
 
         let new_version: i32 = sqlx::query_scalar(
@@ -1395,10 +1411,7 @@ async fn review_proposal(
     Ok(Json(response))
 }
 
-async fn list_drafts(
-    State(a): State<App>,
-    h: HeaderMap,
-) -> Result<Json<Value>, Error> {
+async fn list_drafts(State(a): State<App>, h: HeaderMap) -> Result<Json<Value>, Error> {
     let (mut tx, uid) = auth(&a, &h).await?;
 
     let drafts: Value = sqlx::query_scalar::<_, Value>(

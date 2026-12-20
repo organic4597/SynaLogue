@@ -64,10 +64,7 @@ pub(super) async fn session(mut tx: Tx, id: Uuid) -> Result<Response, Error> {
         .await?;
     tx.commit().await?;
     Ok((
-        [(
-            "set-cookie",
-            session_cookie(&token, 604800),
-        )],
+        [("set-cookie", session_cookie(&token, 604800))],
         Json(json!({"id":id})),
     )
         .into_response())
@@ -76,7 +73,8 @@ async fn signup(State(a): State<App>, Json(x): Json<Signup>) -> Result<Response,
     let email = x.credentials.email.trim().to_lowercase();
     let username = x.username.trim().to_lowercase();
     let p = x.credentials.password;
-    if p.chars().count()<12 || p.len()>256
+    if p.chars().count() < 12
+        || p.len() > 256
         || email.len() > 254
         || email.contains(char::is_whitespace)
         || !email
@@ -142,14 +140,7 @@ async fn logout(State(a): State<App>, h: HeaderMap) -> Result<Response, Error> {
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
-    Ok((
-        [(
-            "set-cookie",
-            session_cookie("", 0),
-        )],
-        Json(json!({})),
-    )
-        .into_response())
+    Ok(([("set-cookie", session_cookie("", 0))], Json(json!({}))).into_response())
 }
 async fn me(State(a): State<App>, h: HeaderMap) -> Result<Json<Value>, Error> {
     let (mut tx, id) = auth(&a, &h).await?;
@@ -166,7 +157,7 @@ pub(super) async fn operator(a: &App, h: &HeaderMap) -> Result<(Tx, Uuid), Error
     {
         return Err(forbidden());
     }
-    crate::stepup::require(&mut tx,id).await?;
+    crate::stepup::require(&mut tx, id).await?;
     Ok((tx, id))
 }
 async fn admin(State(a): State<App>, h: HeaderMap) -> Result<Json<Value>, Error> {

@@ -35,7 +35,10 @@ pub fn routes() -> Router<App> {
         .layer(DefaultBodyLimit::max(MAX_UPLOAD_BODY_BYTES));
 
     Router::new()
-        .route("/servers/{sid}/channels/{cid}/files", get(list_channel_files))
+        .route(
+            "/servers/{sid}/channels/{cid}/files",
+            get(list_channel_files),
+        )
         .route(
             "/servers/{sid}/channels/{cid}/files/{fid}",
             get(download_file).delete(delete_file),
@@ -87,7 +90,10 @@ async fn read_quota_usage(
     .await?;
 
     let (server_quota, server_used) = match server_row {
-        Some(r) => (r.try_get::<i64, _>("quota_bytes")?, r.try_get::<i64, _>("used_bytes")?),
+        Some(r) => (
+            r.try_get::<i64, _>("quota_bytes")?,
+            r.try_get::<i64, _>("used_bytes")?,
+        ),
         None => (SERVER_QUOTA_BYTES, 0),
     };
 
@@ -297,12 +303,21 @@ async fn upload_message_file(
         return Ok(response);
     }
 
-    if sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM app.team_server_quotas WHERE server_id=$1)")
-        .bind(sid).fetch_one(&mut *tx).await? {
+    if sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(SELECT 1 FROM app.team_server_quotas WHERE server_id=$1)",
+    )
+    .bind(sid)
+    .fetch_one(&mut *tx)
+    .await?
+    {
         // Already created by server trigger.
     } else {
-        sqlx::query("INSERT INTO app.team_server_quotas (server_id) VALUES ($1) ON CONFLICT DO NOTHING")
-            .bind(sid).execute(&mut *tx).await?;
+        sqlx::query(
+            "INSERT INTO app.team_server_quotas (server_id) VALUES ($1) ON CONFLICT DO NOTHING",
+        )
+        .bind(sid)
+        .execute(&mut *tx)
+        .await?;
     }
 
     let quota_row = sqlx::query(
@@ -357,7 +372,19 @@ async fn upload_message_file(
         }
     }
 
-    let response = insert_file(&mut tx, sid, cid, mid, uid, &filename, &content_type, size_bytes, part.data, false).await?;
+    let response = insert_file(
+        &mut tx,
+        sid,
+        cid,
+        mid,
+        uid,
+        &filename,
+        &content_type,
+        size_bytes,
+        part.data,
+        false,
+    )
+    .await?;
     tx.commit().await?;
     Ok(response)
 }
@@ -446,13 +473,34 @@ async fn download_file(
     let mut resp = Response::new(Body::from(data));
     *resp.status_mut() = StatusCode::OK;
     let headers = resp.headers_mut();
-    headers.insert(header::CONTENT_TYPE, HeaderValue::from_str(&safe_ct).unwrap_or_else(|_| HeaderValue::from_static("application/octet-stream")));
-    headers.insert(header::CONTENT_DISPOSITION, HeaderValue::from_str(&disposition).unwrap_or_else(|_| HeaderValue::from_static("attachment; filename=\"download\"")));
-    headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
-    headers.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static("default-src 'none'; sandbox"));
-    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("private, no-store"));
-    if let Ok(len_val) = HeaderValue::from_str(&size_bytes.to_string()) { headers.insert(header::CONTENT_LENGTH, len_val); }
-    if let Ok(etag_val) = HeaderValue::from_str(&etag) { headers.insert(header::ETAG, etag_val); }
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_str(&safe_ct)
+            .unwrap_or_else(|_| HeaderValue::from_static("application/octet-stream")),
+    );
+    headers.insert(
+        header::CONTENT_DISPOSITION,
+        HeaderValue::from_str(&disposition)
+            .unwrap_or_else(|_| HeaderValue::from_static("attachment; filename=\"download\"")),
+    );
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static("default-src 'none'; sandbox"),
+    );
+    headers.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("private, no-store"),
+    );
+    if let Ok(len_val) = HeaderValue::from_str(&size_bytes.to_string()) {
+        headers.insert(header::CONTENT_LENGTH, len_val);
+    }
+    if let Ok(etag_val) = HeaderValue::from_str(&etag) {
+        headers.insert(header::ETAG, etag_val);
+    }
     Ok(resp)
 }
 
@@ -575,7 +623,8 @@ fn parse_multipart_file<'a>(h: &HeaderMap, body: &'a [u8]) -> Result<MultipartFi
     let boundary = extract_boundary(h)?;
     let marker = format!("--{boundary}").into_bytes();
 
-    let first = find_bytes(body, &marker).ok_or_else(|| bad("멀티파트 본문이 올바르지 않습니다."))?;
+    let first =
+        find_bytes(body, &marker).ok_or_else(|| bad("멀티파트 본문이 올바르지 않습니다."))?;
     let mut pos = first + marker.len();
 
     while pos < body.len() {
@@ -675,11 +724,12 @@ fn parse_disposition_filename(val: &str) -> Option<String> {
                 }
             }
         } else if key == "filename" {
-            let unquoted = if let Some(inner) = raw.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
-                inner.replace("\\\"", "\"").replace("\\\\", "\\")
-            } else {
-                raw.to_string()
-            };
+            let unquoted =
+                if let Some(inner) = raw.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
+                    inner.replace("\\\"", "\"").replace("\\\\", "\\")
+                } else {
+                    raw.to_string()
+                };
             plain = Some(unquoted);
         }
     }
@@ -719,7 +769,12 @@ fn sanitize_filename(raw: &str) -> Result<String, Error> {
 }
 
 fn sanitize_content_type(raw: &str) -> String {
-    let essence = raw.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+    let essence = raw
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
     let valid = !essence.is_empty()
         && essence.len() <= 127
         && essence.matches('/').count() == 1

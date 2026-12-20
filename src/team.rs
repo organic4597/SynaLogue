@@ -265,11 +265,13 @@ async fn create_server(
     .fetch_one(&mut *tx)
     .await?;
 
-    sqlx::query("INSERT INTO app.team_memberships (server_id, user_id, active) VALUES ($1, $2, true)")
-        .bind(sid)
-        .bind(uid)
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query(
+        "INSERT INTO app.team_memberships (server_id, user_id, active) VALUES ($1, $2, true)",
+    )
+    .bind(sid)
+    .bind(uid)
+    .execute(&mut *tx)
+    .await?;
 
     let cid: Uuid = sqlx::query_scalar(
         "INSERT INTO app.team_channels (server_id, project_id, name)
@@ -371,11 +373,10 @@ async fn get_server(
     let sid = parse_uuid(&sid_raw, "서버 ID 형식이 올바르지 않습니다.")?;
     let (mut tx, _uid) = auth(&a, &h).await?;
 
-    let exists: Option<Uuid> =
-        sqlx::query_scalar("SELECT id FROM app.team_servers WHERE id = $1")
-            .bind(sid)
-            .fetch_optional(&mut *tx)
-            .await?;
+    let exists: Option<Uuid> = sqlx::query_scalar("SELECT id FROM app.team_servers WHERE id = $1")
+        .bind(sid)
+        .fetch_optional(&mut *tx)
+        .await?;
     if exists.is_none() {
         return Err(missing());
     }
@@ -573,7 +574,9 @@ async fn update_project(
             .fetch_one(&mut *tx)
             .await?;
             if active_cnt as usize != ids.len() {
-                return Err(bad("서버의 활성 멤버만 프로젝트 멤버로 지정할 수 있습니다."));
+                return Err(bad(
+                    "서버의 활성 멤버만 프로젝트 멤버로 지정할 수 있습니다.",
+                ));
             }
         }
 
@@ -596,14 +599,12 @@ async fn update_project(
     }
 
     if let Some(arch) = x.archived {
-        sqlx::query(
-            "UPDATE app.team_projects SET archived = $1 WHERE id = $2 AND server_id = $3",
-        )
-        .bind(arch)
-        .bind(pid)
-        .bind(sid)
-        .execute(&mut *tx)
-        .await?;
+        sqlx::query("UPDATE app.team_projects SET archived = $1 WHERE id = $2 AND server_id = $3")
+            .bind(arch)
+            .bind(pid)
+            .bind(sid)
+            .execute(&mut *tx)
+            .await?;
     }
 
     let project = fetch_project_json(&mut tx, sid, pid).await?;
@@ -677,12 +678,11 @@ async fn list_messages(
 ) -> Result<Json<Value>, Error> {
     let sid = parse_uuid(&sid_raw, "서버 ID 형식이 올바르지 않습니다.")?;
     let cid = parse_uuid(&cid_raw, "채널 ID 형식이 올바르지 않습니다.")?;
-    let pattern = q
-        .q
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(escape_like);
+    let pattern =
+        q.q.as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(escape_like);
 
     let (mut tx, _uid) = auth(&a, &h).await?;
     let exists: Option<Uuid> =
@@ -839,8 +839,9 @@ async fn create_message(
 
     let msg = match inserted {
         Some(v) => v,
-        None => sqlx::query_scalar::<_, Value>(
-            "SELECT jsonb_build_object(
+        None => {
+            sqlx::query_scalar::<_, Value>(
+                "SELECT jsonb_build_object(
                'id', id,
                'author_id', author_id,
                'body', body,
@@ -850,12 +851,13 @@ async fn create_message(
              )
              FROM app.team_messages
              WHERE channel_id = $1 AND author_id = $2 AND client_id = $3",
-        )
-        .bind(cid)
-        .bind(uid)
-        .bind(client_id)
-        .fetch_one(&mut *tx)
-        .await?,
+            )
+            .bind(cid)
+            .bind(uid)
+            .bind(client_id)
+            .fetch_one(&mut *tx)
+            .await?
+        }
     };
 
     tx.commit().await?;

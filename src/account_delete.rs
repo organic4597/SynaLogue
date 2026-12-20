@@ -44,10 +44,7 @@ async fn delete_account(
     tx.commit().await?;
 
     Ok((
-        [(
-            "set-cookie",
-            session_cookie("", 0),
-        )],
+        [("set-cookie", session_cookie("", 0))],
         Json(json!({"deleted": true})),
     )
         .into_response())

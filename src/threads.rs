@@ -356,7 +356,9 @@ async fn edit_message(
     let (mut tx, uid) = auth(&a, &h).await?;
     let ctx = load_channel(&mut tx, sid, cid, uid).await?;
     if ctx.archived {
-        return Err(conflict("보관된 프로젝트에서는 메시지를 수정할 수 없습니다."));
+        return Err(conflict(
+            "보관된 프로젝트에서는 메시지를 수정할 수 없습니다.",
+        ));
     }
 
     let meta = load_message_meta(&mut tx, sid, cid, mid).await?;
@@ -415,7 +417,9 @@ async fn delete_message(
     let (mut tx, uid) = auth(&a, &h).await?;
     let ctx = load_channel(&mut tx, sid, cid, uid).await?;
     if ctx.archived {
-        return Err(conflict("보관된 프로젝트에서는 메시지를 삭제할 수 없습니다."));
+        return Err(conflict(
+            "보관된 프로젝트에서는 메시지를 삭제할 수 없습니다.",
+        ));
     }
 
     let meta = load_message_meta(&mut tx, sid, cid, mid).await?;
@@ -589,7 +593,9 @@ async fn pin_message(
     let (mut tx, uid) = auth(&a, &h).await?;
     let ctx = load_channel(&mut tx, sid, cid, uid).await?;
     if ctx.archived {
-        return Err(conflict("보관된 프로젝트에서는 메시지를 고정할 수 없습니다."));
+        return Err(conflict(
+            "보관된 프로젝트에서는 메시지를 고정할 수 없습니다.",
+        ));
     }
 
     let meta = load_message_meta(&mut tx, sid, cid, mid).await?;
@@ -655,7 +661,9 @@ async fn unpin_message(
     let (mut tx, uid) = auth(&a, &h).await?;
     let ctx = load_channel(&mut tx, sid, cid, uid).await?;
     if ctx.archived {
-        return Err(conflict("보관된 프로젝트에서는 고정 상태를 변경할 수 없습니다."));
+        return Err(conflict(
+            "보관된 프로젝트에서는 고정 상태를 변경할 수 없습니다.",
+        ));
     }
 
     let _meta = load_message_meta(&mut tx, sid, cid, mid).await?;
@@ -738,7 +746,9 @@ async fn reopen_topic(
     let (mut tx, uid) = auth(&a, &h).await?;
     let ctx = load_channel(&mut tx, sid, cid, uid).await?;
     if ctx.archived {
-        return Err(conflict("보관된 프로젝트에서는 토픽을 다시 열 수 없습니다."));
+        return Err(conflict(
+            "보관된 프로젝트에서는 토픽을 다시 열 수 없습니다.",
+        ));
     }
 
     let meta = load_message_meta(&mut tx, sid, cid, mid).await?;
