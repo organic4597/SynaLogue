@@ -1116,6 +1116,10 @@
     border-left-color: var(--syna-accent);
   }
 
+  .cm-editor .cm-placeholder {
+    color: var(--syna-ink-subtle);
+  }
+
   .cm-content {
     font-family: var(--syna-font-sans);
     line-height: 1.75;

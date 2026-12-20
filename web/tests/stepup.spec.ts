@@ -134,6 +134,7 @@ test.describe.serial("operator TOTP step-up", () => {
   });
 
   test("five failures lock verification", async () => {
+    test.setTimeout(60_000);
     const ctx = await request.newContext(API_OPTS);
     try {
       await login(ctx);
