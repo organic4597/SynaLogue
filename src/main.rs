@@ -6,7 +6,6 @@ mod notifications;
 mod platform;
 mod routes;
 mod search;
-mod social;
 mod support;
 mod workspace;
 

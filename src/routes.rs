@@ -2,10 +2,10 @@ use axum::{Router, middleware};
 use tower_http::services::ServeDir;
 
 use crate::{
-    modules::{delivery, documents, identity, team},
+    modules::{delivery, documents, identity, social, team},
     notifications,
     platform::{App, guard, security_headers},
-    search, social, support, workspace,
+    search, support, workspace,
 };
 
 pub(crate) fn router(a: App) -> Router {
