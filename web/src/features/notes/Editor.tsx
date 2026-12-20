@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { basicSetup } from 'codemirror';
 import { EditorView, keymap, placeholder, type ViewUpdate } from '@codemirror/view';
@@ -23,6 +24,8 @@ import {
   Layers,
   Link2,
   Lock,
+  Maximize2,
+  Minimize2,
   Pencil,
   Plus,
   RefreshCw,
@@ -36,6 +39,7 @@ import {
   X,
 } from 'lucide-react';
 import { api, type Me } from '../../lib/api';
+import { useWorkspaceShell } from '../../app/InspectorContext';
 import Extras from './Extras';
 
 export interface Note {
@@ -1007,8 +1011,8 @@ function RichPreview({ content, notesByTitle, notesById, onNavigateWiki }: RichP
                           borderBottom: exists ? '1px solid currentColor' : '1px dashed var(--syna-warning)',
                           borderRadius: '3px',
                           background: exists
-                            ? 'rgba(59, 130, 246, 0.1)'
-                            : 'rgba(245, 158, 11, 0.12)',
+                            ? 'var(--syna-accent-soft)'
+                            : 'var(--syna-warning-bg)',
                           color: exists ? 'var(--syna-accent-ink)' : 'var(--syna-warning)',
                           cursor: 'pointer',
                           font: 'inherit',
@@ -1032,10 +1036,10 @@ function RichPreview({ content, notesByTitle, notesById, onNavigateWiki }: RichP
                 th: ({ children }) => (
                   <th
                     style={{
-                      border: '1px solid rgba(128,128,128,0.35)',
+                      border: '1px solid var(--syna-border-strong)',
                       padding: '0.4rem 0.6rem',
                       textAlign: 'left',
-                      background: 'rgba(128,128,128,0.08)',
+                      background: 'var(--syna-bg-subtle)',
                     }}
                   >
                     {children}
@@ -1044,7 +1048,7 @@ function RichPreview({ content, notesByTitle, notesById, onNavigateWiki }: RichP
                 td: ({ children }) => (
                   <td
                     style={{
-                      border: '1px solid rgba(128,128,128,0.35)',
+                      border: '1px solid var(--syna-border-strong)',
                       padding: '0.4rem 0.6rem',
                     }}
                   >
@@ -1057,7 +1061,7 @@ function RichPreview({ content, notesByTitle, notesById, onNavigateWiki }: RichP
                       overflowX: 'auto',
                       padding: '0.75rem',
                       borderRadius: '6px',
-                      background: 'rgba(128,128,128,0.1)',
+                      background: 'var(--syna-bg-subtle)',
                     }}
                   >
                     {children}
@@ -1075,6 +1079,7 @@ function RichPreview({ content, notesByTitle, notesById, onNavigateWiki }: RichP
 }
 
 export default function Editor({ me }: { me: Me }) {
+  const { sidebarCollapsed, toggleSidebar, traySlot, closeMobileDrawer } = useWorkspaceShell();
   const [allNotes, setAllNotes] = useState<Note[]>([]);
   const [notes, setNotes] = useState<Note[]>([]);
   const [searchQ, setSearchQ] = useState('');
@@ -1373,7 +1378,7 @@ export default function Editor({ me }: { me: Me }) {
       try {
         await api('/drafts', 'PUT', { target, body: serialized });
         setDrafts((prev) => ({ ...prev, [target]: serialized }));
-        setConflictOpen(true);
+        setConflictOpen(!window.matchMedia('(max-width: 900px)').matches);
       } catch (err) {
         setError(
           `충돌 복구 초안 저장 실패: ${err instanceof Error ? err.message : '알 수 없는 오류'}`,
@@ -1451,6 +1456,18 @@ export default function Editor({ me }: { me: Me }) {
   useEffect(() => {
     void load('');
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Sync note selection when clicking recent docs in sidebar while on #문서
+  useEffect(() => {
+    const onHash = () => {
+      const parts = decodeURIComponent(location.hash.slice(1)).split('/');
+      if (parts[0] === '문서' && parts[1]) {
+        setSelectedId(parts[1]);
+      }
+    };
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, []);
 
   // Debounced sidebar search
   const handleSearchChange = (value: string) => {
@@ -1683,7 +1700,7 @@ export default function Editor({ me }: { me: Me }) {
     });
 
     const hasConflict = Boolean(drafts[`${CONFLICT_PREFIX}${note.id}`]);
-    setConflictOpen(hasConflict);
+    setConflictOpen(hasConflict && !window.matchMedia('(max-width: 900px)').matches);
 
     if (note.can_edit && !note.trashed && !note.approval_required) {
       void acquireLease(note);
@@ -1961,7 +1978,7 @@ export default function Editor({ me }: { me: Me }) {
             height: '100%',
             minHeight: '380px',
             fontSize: '0.95rem',
-            border: '1px solid rgba(128,128,128,0.28)',
+            border: '1px solid var(--syna-border)',
             borderRadius: '6px',
           },
           '.cm-scroller': {
@@ -2375,7 +2392,7 @@ export default function Editor({ me }: { me: Me }) {
   }, [saveStatus, proposalSubmitting, selectedNote, isDirty, lastSavedAt]);
 
   return (
-    <div className="split" style={{ minHeight: 'calc(100vh - 64px)', gap: '1rem' }}>
+    <div className="document-workspace">
       {/* Hidden file inputs for Markdown import */}
       <input
         ref={importNewInputRef}
@@ -2400,11 +2417,10 @@ export default function Editor({ me }: { me: Me }) {
         }}
       />
 
-      {/* Left Sidebar */}
+      {traySlot && createPortal(
       <aside
-        className="stack panel scroll"
+        className="stack document-tray"
         aria-label="문서 탐색기"
-        style={{ padding: '0.75rem', gap: '0.65rem', maxHeight: 'calc(100vh - 64px)' }}
       >
         <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
           <strong style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
@@ -2428,13 +2444,13 @@ export default function Editor({ me }: { me: Me }) {
               type="button"
               className="primary"
               style={{ flex: 1, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '0.3rem' }}
-              onClick={() => void createNote('새 문서', '', newApprovalRequired)}
+              onClick={() => { closeMobileDrawer(); void createNote('새 문서', '', newApprovalRequired); }}
             >
               <Plus size={14} aria-hidden="true" />새 문서
             </button>
             <button
               type="button"
-              onClick={() => setTemplatesOpen((v) => !v)}
+              onClick={() => { closeMobileDrawer(); setTemplatesOpen((v) => !v); }}
               aria-expanded={templatesOpen}
               title="템플릿 선택"
             >
@@ -2442,7 +2458,7 @@ export default function Editor({ me }: { me: Me }) {
             </button>
             <button
               type="button"
-              onClick={() => importNewInputRef.current?.click()}
+              onClick={() => { importNewInputRef.current?.click(); closeMobileDrawer(); }}
               title="마크다운 파일 가져오기 (새 문서)"
               aria-label="마크다운 파일 새 문서로 가져오기"
             >
@@ -2527,7 +2543,7 @@ export default function Editor({ me }: { me: Me }) {
                   type="button"
 
                   className={`stack ${isSelected ? 'selected' : ''}`}
-                  onClick={() => setSelectedId(n.id)}
+                  onClick={() => { location.hash = `문서/${n.id}`; setSelectedId(n.id); closeMobileDrawer(); }}
                   style={{
                     textAlign: 'left',
                     padding: '0.5rem 0.6rem',
@@ -2569,7 +2585,7 @@ export default function Editor({ me }: { me: Me }) {
             })
           )}
         </div>
-      </aside>
+      </aside>, traySlot)}
 
       {/* Main Workspace */}
       <section className="stack" style={{ flex: 1, minWidth: 0, gap: '0.75rem' }}>
@@ -2750,10 +2766,10 @@ export default function Editor({ me }: { me: Me }) {
                     onClick={() => setConflictOpen((v) => !v)}
                     aria-expanded={conflictOpen}
                   >
-                    {conflictOpen ? '비교 숨기기' : '비교 보기'}
+                    {conflictOpen ? '비교 숨기기' : '비교 및 해결'}
                   </button>
                 </div>
-                <div className="row" style={{ gap: '0.4rem' }}>
+                {conflictOpen && <div className="row" style={{ gap: '0.4rem' }}>
                   {canModifyCurrent && (
                     <button
                       type="button"
@@ -2773,21 +2789,21 @@ export default function Editor({ me }: { me: Me }) {
                   >
                     서버 버전 유지 (초안 삭제)
                   </button>
-                </div>
+                </div>}
 
                 {conflictOpen && conflictDiff && (
                   <div
                     className="scroll"
                     style={{
                       maxHeight: '220px',
-                      border: '1px solid rgba(128,128,128,0.25)',
+                      border: '1px solid var(--syna-border)',
                       borderRadius: '6px',
                       fontFamily: 'monospace',
                       fontSize: '0.82rem',
                     }}
                   >
                     {currentConflict.title !== selectedNote.title && (
-                      <div style={{ padding: '0.35rem 0.6rem', borderBottom: '1px solid rgba(128,128,128,0.2)' }}>
+                      <div style={{ padding: '0.35rem 0.6rem', borderBottom: '1px solid var(--syna-border)' }}>
                         제목 변경: <del>{selectedNote.title}</del> → <strong>{currentConflict.title}</strong>
                       </div>
                     )}
@@ -2799,9 +2815,9 @@ export default function Editor({ me }: { me: Me }) {
                           whiteSpace: 'pre-wrap',
                           background:
                             line.type === 'add'
-                              ? 'rgba(16, 185, 129, 0.14)'
+                              ? 'var(--syna-diff-add-bg)'
                               : line.type === 'del'
-                                ? 'rgba(239, 68, 68, 0.14)'
+                                ? 'var(--syna-diff-del-bg)'
                                 : 'transparent',
                         }}
                       >
@@ -2961,6 +2977,21 @@ export default function Editor({ me }: { me: Me }) {
 
                   <button
                     type="button"
+                    className={sidebarCollapsed ? 'selected' : ''}
+                    aria-pressed={sidebarCollapsed}
+                    onClick={toggleSidebar}
+                    title={sidebarCollapsed ? '사이드바 펼치기 (Ctrl+\\)' : '집중 편집 (Ctrl+\\)'}
+                    aria-label={sidebarCollapsed ? '집중 편집 해제' : '집중 편집'}
+                  >
+                    {sidebarCollapsed ? (
+                      <Minimize2 size={13} aria-hidden="true" />
+                    ) : (
+                      <Maximize2 size={13} aria-hidden="true" />
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
                     className={findOpen ? 'selected' : ''}
                     onClick={() => setFindOpen((v) => !v)}
                     title="문서 내 찾기/바꾸기 (Ctrl/Cmd+F)"
@@ -3017,6 +3048,8 @@ export default function Editor({ me }: { me: Me }) {
 
               {/* Editor Formatting & Block Toolbar */}
               {viewMode !== 'preview' && canModifyCurrent && (
+                <details className="format-tools">
+                  <summary>서식 및 블록 도구</summary>
                 <div
                   className="row"
                   role="toolbar"
@@ -3024,7 +3057,7 @@ export default function Editor({ me }: { me: Me }) {
                   style={{
                     gap: '0.3rem',
                     paddingTop: '0.45rem',
-                    borderTop: '1px solid rgba(128,128,128,0.2)',
+                    borderTop: '1px solid var(--syna-border)',
                     fontSize: '0.78rem',
                   }}
                 >
@@ -3120,6 +3153,7 @@ export default function Editor({ me }: { me: Me }) {
                     줄바꿈: {(currentByteMeta?.lineEnding ?? 'lf').toUpperCase()}
                   </button>
                 </div>
+                </details>
               )}
 
               {/* In-document Find & Replace Bar */}
@@ -3132,7 +3166,7 @@ export default function Editor({ me }: { me: Me }) {
                     gap: '0.4rem',
                     alignItems: 'center',
                     paddingTop: '0.45rem',
-                    borderTop: '1px solid rgba(128,128,128,0.2)',
+                    borderTop: '1px solid var(--syna-border)',
                   }}
                 >
                   <input
@@ -3536,7 +3570,7 @@ export default function Editor({ me }: { me: Me }) {
                           className="scroll"
                           style={{
                             maxHeight: '260px',
-                            border: '1px solid rgba(128,128,128,0.25)',
+                            border: '1px solid var(--syna-border)',
                             borderRadius: '6px',
                             fontFamily: 'monospace',
                             fontSize: '0.8rem',
@@ -3553,9 +3587,9 @@ export default function Editor({ me }: { me: Me }) {
                                 wordBreak: 'break-word',
                                 background:
                                   line.type === 'add'
-                                    ? 'rgba(16, 185, 129, 0.14)'
+                                    ? 'var(--syna-diff-add-bg)'
                                     : line.type === 'del'
-                                      ? 'rgba(239, 68, 68, 0.14)'
+                                      ? 'var(--syna-diff-del-bg)'
                                       : 'transparent',
                               }}
                             >

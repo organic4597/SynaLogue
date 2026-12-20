@@ -1,12 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import {
-  Compass,
-  FileText,
-  Moon,
-  Search,
-  Sun,
-  X,
-} from "lucide-react";
+import { Compass, FileText, Hash, Moon, Search, Sun, X } from "lucide-react";
 import { api } from "../lib/api";
 import { useColorMode } from "./ThemeContext";
 
@@ -17,67 +10,89 @@ interface NoteSummary {
   trashed?: boolean;
 }
 
+interface ServerSummary {
+  id: string;
+  name: string;
+}
+
 export function CommandPalette({
   open,
   onClose,
   pages,
+  servers,
 }: {
   open: boolean;
   onClose: () => void;
   pages: string[];
+  servers: ServerSummary[];
 }) {
   const [query, setQuery] = useState("");
   const [notes, setNotes] = useState<NoteSummary[]>([]);
   const inputRef = useRef<HTMLInputElement>(null);
+  const dialogRef = useRef<HTMLDialogElement>(null);
   const { mode, toggleMode } = useColorMode();
 
   useEffect(() => {
     if (!open) return;
     setQuery("");
-    const timer = window.setTimeout(() => inputRef.current?.focus(), 10);
+    const dialog = dialogRef.current!;
+    dialog.showModal();
+    inputRef.current?.focus();
     api<NoteSummary[]>("/notes")
-      .then((list) => setNotes(list.filter((n) => !n.trashed)))
+      .then((list) => setNotes((list ?? []).filter((n) => !n.trashed)))
       .catch(() => setNotes([]));
-    return () => window.clearTimeout(timer);
+    return () => dialog.close();
   }, [open]);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
 
   const q = query.trim().toLowerCase();
   const filteredPages = useMemo(
     () => (q ? pages.filter((p) => p.toLowerCase().includes(q)) : pages),
     [pages, q],
   );
-  const filteredNotes = useMemo(() => {
-    const base = q
-      ? notes.filter((n) => n.title.toLowerCase().includes(q))
-      : notes;
-    return base.slice(0, 8);
-  }, [notes, q]);
+  const filteredServers = useMemo(
+    () =>
+      (q ? servers.filter((s) => s.name.toLowerCase().includes(q)) : servers).slice(
+        0,
+        8,
+      ),
+    [servers, q],
+  );
+  const filteredNotes = useMemo(
+    () =>
+      (q ? notes.filter((n) => n.title.toLowerCase().includes(q)) : notes).slice(
+        0,
+        8,
+      ),
+    [notes, q],
+  );
 
   if (!open) return null;
 
   return (
-    <div
+    <dialog
+      ref={dialogRef}
       className="cmd-backdrop"
-      role="presentation"
+      aria-label="빠른 이동"
+      onCancel={onClose}
+      onKeyDown={(event) => {
+        if (event.nativeEvent.isComposing) return;
+        const items = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('.cmd-item'));
+        if (event.key === 'Enter' && event.target === inputRef.current) {
+          event.preventDefault();
+          items[0]?.click();
+        }
+        if (!['ArrowUp', 'ArrowDown'].includes(event.key)) return;
+        event.preventDefault();
+        const index = items.indexOf(event.target as HTMLButtonElement);
+        const next = event.key === 'ArrowDown' ? index + 1 : index < 0 ? items.length - 1 : index - 1;
+        (items[next] ?? inputRef.current)?.focus();
+      }}
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div
-        className="cmd-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-label="빠른 이동"
-      >
+      <div className="cmd-dialog">
         <div className="cmd-input-row">
           <Search size={16} aria-hidden="true" className="muted" />
           <input
@@ -85,7 +100,7 @@ export function CommandPalette({
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="화면, 문서 제목 검색…"
+            placeholder="화면, 서버, 문서 제목 검색…"
             aria-label="빠른 이동 검색"
           />
           <button
@@ -122,6 +137,29 @@ export function CommandPalette({
             </>
           )}
 
+          {filteredServers.length > 0 && (
+            <>
+              <div className="cmd-group-title">팀 서버</div>
+              {filteredServers.map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  className="cmd-item"
+                  onClick={() => {
+                    location.hash = "#서버/" + s.id;
+                    onClose();
+                  }}
+                >
+                  <span className="cmd-item-left">
+                    <Hash size={15} aria-hidden="true" className="muted" />
+                    {s.name}
+                  </span>
+                  <small>서버</small>
+                </button>
+              ))}
+            </>
+          )}
+
           {filteredNotes.length > 0 && (
             <>
               <div className="cmd-group-title">문서</div>
@@ -145,6 +183,7 @@ export function CommandPalette({
             </>
           )}
 
+          {!q && <>
           <div className="cmd-group-title">환경 설정</div>
           <button
             type="button"
@@ -165,13 +204,19 @@ export function CommandPalette({
             <small>{mode === "dark" ? "Light" : "Dark"}</small>
           </button>
 
-          {filteredPages.length === 0 && filteredNotes.length === 0 && (
-            <p className="muted" style={{ padding: "12px 10px", fontSize: "0.875rem" }}>
-              일치하는 화면이나 문서가 없습니다.
-            </p>
-          )}
+          </>}
+          {filteredPages.length === 0 &&
+            filteredServers.length === 0 &&
+            filteredNotes.length === 0 && (
+              <p
+                className="muted"
+                style={{ padding: "12px 10px", fontSize: "0.875rem" }}
+              >
+                일치하는 화면, 서버, 문서가 없습니다.
+              </p>
+            )}
         </div>
       </div>
-    </div>
+    </dialog>
   );
 }

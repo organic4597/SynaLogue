@@ -1,3 +1,4 @@
+import { ContextTray } from '../../app/InspectorContext';
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
   Bookmark,
@@ -484,7 +485,8 @@ export default function Catalog({ me }: { me: Me }) {
         : null;
 
   return (
-    <div className="split">
+    <div className="catalog-workspace">
+      <ContextTray>
       <aside className="stack scroll" aria-label="카탈로그 탐색">
         <div className="panel stack">
           <div className="row" style={{ alignItems: 'center', justifyContent: 'space-between' }}>
@@ -614,6 +616,7 @@ export default function Catalog({ me }: { me: Me }) {
           </form>
         </div>
       </aside>
+      </ContextTray>
 
       <section className="stack scroll" aria-label="카탈로그 목록 및 속성 편집">
         <div className="panel stack">

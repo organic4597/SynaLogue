@@ -827,7 +827,7 @@ export default function Extras({ me, note, refresh }: ExtrasProps) {
                         height: '6px',
                         width: '100%',
                         borderRadius: '999px',
-                        backgroundColor: 'rgba(128,128,128,0.2)',
+                        backgroundColor: 'var(--syna-border-strong)',
                         overflow: 'hidden',
                       }}
                     >
@@ -928,7 +928,7 @@ export default function Extras({ me, note, refresh }: ExtrasProps) {
                             justifyContent: 'space-between',
                             gap: '0.5rem',
                             padding: '0.5rem 0.6rem',
-                            border: '1px solid rgba(128,128,128,0.22)',
+                            border: '1px solid var(--syna-border)',
                             borderRadius: '6px',
                           }}
                         >
@@ -1189,7 +1189,7 @@ export default function Extras({ me, note, refresh }: ExtrasProps) {
                             justifyContent: 'space-between',
                             gap: '0.5rem',
                             padding: '0.45rem 0.6rem',
-                            border: '1px solid rgba(128,128,128,0.22)',
+                            border: '1px solid var(--syna-border)',
                             borderRadius: '6px',
                           }}
                         >
@@ -1323,7 +1323,7 @@ export default function Extras({ me, note, refresh }: ExtrasProps) {
                           style={{
                             gap: '0.45rem',
                             padding: '0.6rem',
-                            border: '1px solid rgba(128,128,128,0.22)',
+                            border: '1px solid var(--syna-border)',
                             borderRadius: '6px',
                           }}
                         >
@@ -1376,7 +1376,7 @@ export default function Extras({ me, note, refresh }: ExtrasProps) {
                                 fontFamily: 'monospace',
                                 fontSize: '0.8rem',
                                 lineHeight: 1.45,
-                                border: '1px solid rgba(128,128,128,0.2)',
+                                border: '1px solid var(--syna-border)',
                                 borderRadius: '4px',
                                 padding: '0.4rem',
                                 whiteSpace: 'pre-wrap',
@@ -1393,9 +1393,9 @@ export default function Extras({ me, note, refresh }: ExtrasProps) {
                                       padding: '0 0.25rem',
                                       backgroundColor:
                                         line.kind === 'add'
-                                          ? 'rgba(46, 160, 67, 0.16)'
+                                          ? 'var(--syna-diff-add-bg)'
                                           : line.kind === 'del'
-                                            ? 'rgba(248, 81, 73, 0.16)'
+                                            ? 'var(--syna-diff-del-bg)'
                                             : 'transparent',
                                     }}
                                   >
@@ -1421,7 +1421,7 @@ export default function Extras({ me, note, refresh }: ExtrasProps) {
                                 fontSize: '0.82rem',
                                 whiteSpace: 'pre-wrap',
                                 wordBreak: 'break-word',
-                                border: '1px solid rgba(128,128,128,0.2)',
+                                border: '1px solid var(--syna-border)',
                                 borderRadius: '4px',
                                 padding: '0.45rem',
                               }}

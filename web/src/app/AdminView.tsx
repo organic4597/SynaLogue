@@ -1,33 +1,104 @@
 import { useEffect, useState } from "react";
-import { KeyRound, ShieldAlert, Users } from "lucide-react";
+import { KeyRound, RefreshCw, ShieldAlert, Trash2, Users } from "lucide-react";
 import { api, type Me } from "../lib/api";
 
+interface AdminUser {
+  id: string;
+  username: string;
+  state: string;
+  quota: number;
+  used: number;
+}
+
+interface AdminInvite {
+  id: string;
+  max_uses: number;
+  used_count: number;
+  expires_at: string;
+}
+
+interface AdminAudit {
+  id: string;
+  occurred_at: string;
+  action: string;
+  actor_id: string | null;
+  target_id: string | null;
+}
+
+interface OperatorOverview {
+  users: AdminUser[];
+  invites: AdminInvite[];
+  audit: AdminAudit[];
+}
+
 export function AdminView({ me }: { me: Me }) {
-  const [data, set] = useState<any>();
+  const [data, setData] = useState<OperatorOverview | null>(null);
   const [code, setCode] = useState("");
+  const [busy, setBusy] = useState(false);
   const [error, fail] = useState("");
 
   function load() {
-    api<any>("/admin/overview")
-      .then(set)
+    fail("");
+    api<OperatorOverview>("/operator")
+      .then(setData)
       .catch((e) => fail((e as Error).message));
   }
 
   useEffect(load, []);
 
-  async function act(path: string, body?: unknown) {
+  async function createInvite(uses: number) {
+    setBusy(true);
     fail("");
     try {
-      const r = await api<any>(path, "POST", body);
-      if (r.code) setCode(r.code);
+      const r = await api<{ code: string }>("/operator/invites", "POST", { uses });
+      setCode(r.code);
       load();
     } catch (e) {
       fail((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function revokeInvite(id: string) {
+    setBusy(true);
+    fail("");
+    try {
+      await api(`/operator/invites/${id}`, "DELETE");
+      load();
+    } catch (e) {
+      fail((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function manageUser(
+    id: string,
+    payload: { state?: "active" | "suspended"; quota?: number },
+  ) {
+    setBusy(true);
+    fail("");
+    try {
+      await api(`/operator/users/${id}`, "PATCH", payload);
+      load();
+    } catch (e) {
+      fail((e as Error).message);
+    } finally {
+      setBusy(false);
     }
   }
 
   return (
     <section className="admin-grid">
+      <div className="row" style={{ justifyContent: "space-between" }}>
+        <p className="muted">가입 초대, 계정 상태, 용량 및 감사 기록을 관리합니다.</p>
+        <button type="button" onClick={load} disabled={busy}>
+          <RefreshCw size={14} aria-hidden="true" />
+          새로고침
+        </button>
+      </div>
+
       {error && <p role="alert">{error}</p>}
 
       <div className="panel stack">
@@ -40,41 +111,53 @@ export function AdminView({ me }: { me: Me }) {
           onSubmit={(e) => {
             e.preventDefault();
             const f = new FormData(e.currentTarget);
-            act("/admin/invites", {
-              max_uses: Number(f.get("max_uses")),
-              hours: Number(f.get("hours")),
-            });
+            void createInvite(Number(f.get("uses")));
           }}
         >
           <label className="row" style={{ gap: 6, fontSize: "0.875rem" }}>
-            사용 횟수
+            사용 인원 (1~100)
             <input
-              name="max_uses"
+              name="uses"
               type="number"
               min="1"
               max="100"
               defaultValue="1"
-              style={{ width: 88 }}
+              style={{ width: 92 }}
             />
           </label>
-          <label className="row" style={{ gap: 6, fontSize: "0.875rem" }}>
-            만료(시간)
-            <input
-              name="hours"
-              type="number"
-              min="1"
-              max="720"
-              defaultValue="72"
-              style={{ width: 96 }}
-            />
-          </label>
-          <button className="primary" type="submit">
+          <button className="primary" type="submit" disabled={busy}>
             초대 발급
           </button>
         </form>
         {code && (
           <div role="status">
-            발급된 초대 코드: <code>{code}</code>
+            발급된 초대 코드 (7일 유효): <code>{code}</code>
+          </div>
+        )}
+        {data && data.invites.length > 0 && (
+          <div className="stack" style={{ gap: 4 }}>
+            <small className="muted">활성 초대 ({data.invites.length}건)</small>
+            {data.invites.map((inv) => (
+              <div key={inv.id} className="admin-row">
+                <div className="row" style={{ gap: 8 }}>
+                  <span className="version-badge">
+                    {inv.used_count} / {inv.max_uses}
+                  </span>
+                  <small className="muted">
+                    만료: {new Date(inv.expires_at).toLocaleString("ko-KR")}
+                  </small>
+                </div>
+                <button
+                  type="button"
+                  className="danger"
+                  disabled={busy}
+                  onClick={() => void revokeInvite(inv.id)}
+                >
+                  <Trash2 size={13} aria-hidden="true" />
+                  회수
+                </button>
+              </div>
+            ))}
           </div>
         )}
       </div>
@@ -82,56 +165,62 @@ export function AdminView({ me }: { me: Me }) {
       <div className="panel stack">
         <h2 className="row" style={{ gap: 8 }}>
           <Users size={17} aria-hidden="true" className="muted" />
-          회원 관리
+          회원 관리 ({data?.users.length ?? 0})
         </h2>
         <div>
-          {data?.users.map((u: any) => (
-            <div key={u.id} className="admin-row">
-              <div className="row" style={{ gap: 8 }}>
-                <strong>{u.display_name}</strong>
-                <span className="muted">@{u.username}</span>
-                <span className="version-badge">{u.state}</span>
+          {!data ? (
+            <p className="muted">회원 목록을 불러오고 있습니다…</p>
+          ) : (
+            data.users.map((u) => (
+              <div key={u.id} className="admin-row">
+                <div className="row" style={{ gap: 8 }}>
+                  <strong>@{u.username}</strong>
+                  <span className="version-badge">{u.state}</span>
+                  <small className="muted">
+                    사용 {Math.ceil(u.used / 1e6)} MB
+                  </small>
+                </div>
+                <div className="row">
+                  <label className="row" style={{ gap: 4, fontSize: "0.8rem" }}>
+                    <span className="muted">한도(MB)</span>
+                    <input
+                      aria-label={`${u.username} 첨부 한도(MB)`}
+                      type="number"
+                      min="1"
+                      max="10240"
+                      defaultValue={Math.round(u.quota / 1e6)}
+                      style={{ width: 92 }}
+                      onBlur={(e) => {
+                        const mb = Number(e.target.value);
+                        if (mb > 0 && mb * 1e6 !== u.quota) {
+                          void manageUser(u.id, { quota: mb * 1e6 });
+                        }
+                      }}
+                    />
+                  </label>
+                  {u.id !== me.id && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      className={u.state === "active" ? "danger" : undefined}
+                      onClick={() => {
+                        const next =
+                          u.state === "active" ? "suspended" : "active";
+                        if (
+                          next === "active" ||
+                          confirm(`${u.username} 계정을 정지할까요?`)
+                        ) {
+                          void manageUser(u.id, { state: next });
+                        }
+                      }}
+                    >
+                      {u.state === "active" ? "정지" : "정지 해제"}
+                    </button>
+                  )}
+                </div>
               </div>
-              <div className="row">
-                <input
-                  aria-label={`${u.username} 첨부 한도(MB)`}
-                  type="number"
-                  min="1"
-                  max="2048"
-                  defaultValue={Math.round(u.quota / 1e6)}
-                  style={{ width: 96 }}
-                  onBlur={(e) => {
-                    const mb = Number(e.target.value);
-                    if (mb > 0 && mb * 1e6 !== u.quota)
-                      act(`/admin/users/${u.id}/manage`, {
-                        action: "quota",
-                        quota: mb * 1e6,
-                      });
-                  }}
-                />
-                {u.id !== me.id && (
-                  <button
-                    type="button"
-                    className={u.state === "active" ? "danger" : undefined}
-                    onClick={() => {
-                      const next = u.state === "active" ? "suspended" : "active";
-                      if (
-                        next === "active" ||
-                        confirm(`${u.username} 계정을 정지할까요?`)
-                      ) {
-                        act(`/admin/users/${u.id}/manage`, {
-                          action: "state",
-                          state: next,
-                        });
-                      }
-                    }}
-                  >
-                    {u.state === "active" ? "정지" : "정지 해제"}
-                  </button>
-                )}
-              </div>
-            </div>
-          ))}
+            ))
+          )}
         </div>
       </div>
 
@@ -141,11 +230,18 @@ export function AdminView({ me }: { me: Me }) {
           최근 감사 기록
         </h2>
         <div className="scroll">
-          {data?.audit.map((l: any) => (
-            <div key={l.id} className="audit-line">
-              {new Date(l.occurred_at).toLocaleString()} · {l.action} · {l.actor_id}
-            </div>
-          ))}
+          {!data ? (
+            <p className="muted">감사 기록을 불러오고 있습니다…</p>
+          ) : data.audit.length === 0 ? (
+            <p className="muted">감사 기록이 없습니다.</p>
+          ) : (
+            data.audit.map((l) => (
+              <div key={l.id} className="audit-line">
+                {new Date(l.occurred_at).toLocaleString("ko-KR")} · {l.action} ·{" "}
+                {l.actor_id ?? "system"}
+              </div>
+            ))
+          )}
         </div>
       </div>
     </section>

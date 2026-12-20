@@ -1,9 +1,16 @@
 import { lazy, Suspense, useEffect, useState } from "react";
-import { ArrowRight, FilePlus2, FileText, Share2 } from "lucide-react";
+import {
+  ArrowRight,
+  Bell,
+  FilePlus2,
+  FileText,
+  Inbox,
+  Share2,
+} from "lucide-react";
 import { api, type Me } from "../lib/api";
+import type { NotificationItem } from "../features/notifications/Notifications";
 
 const Workspace = lazy(() => import("../features/workspace/Workspace"));
-const AccountDelete = lazy(() => import("../features/security/AccountDelete"));
 
 interface NoteItem {
   id: string;
@@ -13,136 +20,233 @@ interface NoteItem {
   trashed: boolean;
 }
 
+interface NotificationsPayload {
+  items: NotificationItem[];
+  unread_count: number;
+}
+
+const KIND_LABELS: Record<string, string> = {
+  mention: "멘션",
+  reply: "답글",
+  task: "작업",
+  friend_request: "친구 요청",
+};
+
 export function HomeView({ me }: { me: Me }) {
-  const [notes, set] = useState<NoteItem[]>();
-  const [error, fail] = useState("");
+  const [notes, setNotes] = useState<NoteItem[] | null>(null);
+  const [notesErr, setNotesErr] = useState("");
+  const [inbox, setInbox] = useState<NotificationsPayload | null>(null);
+  const [inboxErr, setInboxErr] = useState("");
 
   useEffect(() => {
+    let alive = true;
     api<NoteItem[]>("/notes")
-      .then(set)
-      .catch((e) => fail((e as Error).message));
-  }, []);
+      .then((list) => {
+        if (alive) setNotes(list ?? []);
+      })
+      .catch((e) => {
+        if (alive) setNotesErr((e as Error).message);
+      });
 
-  const usedMb = Math.ceil(me.used / 1e6);
-  const quotaMb = Math.max(1, Math.round(me.quota / 1e6));
-  const pct = Math.min(100, Math.round((me.used / Math.max(1, me.quota)) * 100));
+    api<NotificationsPayload>("/notifications?unread_only=true&limit=6")
+      .then((res) => {
+        if (alive) setInbox(res);
+      })
+      .catch((e) => {
+        if (alive) setInboxErr((e as Error).message);
+      });
+
+    const onSync = () => {
+      api<NotificationsPayload>("/notifications?unread_only=true&limit=6")
+        .then((res) => {
+          if (alive) setInbox(res);
+        })
+        .catch(() => {});
+    };
+    window.addEventListener("sync", onSync);
+    return () => {
+      alive = false;
+      window.removeEventListener("sync", onSync);
+    };
+  }, [me.id]);
+
+  const ownNotes = (notes ?? []).filter((n) => n.owner && !n.trashed);
+  const sharedNotes = (notes ?? []).filter((n) => !n.owner && !n.trashed);
+  const unreadItems = (inbox?.items ?? []).filter((i) => !i.is_read).slice(0, 6);
 
   return (
     <section className="home">
-      <div className="home-hero">
-        <div>
-          <h2>{me.display_name}님의 작업 공간</h2>
-          <p className="muted">
-            최근 문서를 이어서 쓰거나 팀 서버·대화로 빠르게 이동하세요.
-          </p>
-        </div>
-
-        <div className="quota-box">
-          <div className="quota-meta">
-            <span>개인 첨부 용량</span>
-            <span>
-              {usedMb} MB / {quotaMb} MB ({pct}%)
-            </span>
-          </div>
-          <div
-            className="quota-track"
-            role="progressbar"
-            aria-label="개인 첨부 용량 사용률"
-            aria-valuenow={pct}
-            aria-valuemin={0}
-            aria-valuemax={100}
-          >
-            <div className="quota-fill" style={{ width: `${pct}%` }} />
-          </div>
-        </div>
+      <div className="home-header">
+        <h2>내 작업 공간</h2>
+        <a
+          href="#문서"
+          style={{
+            display: "inline-flex",
+            alignItems: "center",
+            gap: 6,
+            fontSize: "0.875rem",
+            fontWeight: 600,
+            textDecoration: "none",
+          }}
+        >
+          <FilePlus2 size={15} aria-hidden="true" />
+          문서함 열기
+        </a>
       </div>
 
-      {error ? (
-        <p role="alert">{error}</p>
-      ) : !notes ? (
-        <div className="panel muted">문서를 읽고 있습니다.</div>
-      ) : (
-        <div className="home-grid">
-          {[true, false].map((own) => {
-            const list = notes.filter((n) => n.owner === own && !n.trashed);
-            return (
-              <section key={String(own)} className="home-section">
-                <div className="home-section-head">
-                  <h3 className="row" style={{ gap: 7 }}>
-                    {own ? (
-                      <FileText size={16} aria-hidden="true" className="muted" />
-                    ) : (
-                      <Share2 size={16} aria-hidden="true" className="muted" />
-                    )}
-                    {own ? "이어서 작업" : "공유받은 문서"}
-                  </h3>
-                  <a
-                    href="#문서"
+      {/* Priority 1: Recent Documents & Inbox */}
+      <div className="home-primary-grid">
+        <section className="home-section" aria-label="이어서 작업">
+          <div className="home-section-head">
+            <h3>
+              <FileText size={16} aria-hidden="true" className="muted" />
+              이어서 작업
+            </h3>
+            <a href="#문서" className="home-section-link">
+              전체 보기 <ArrowRight size={13} aria-hidden="true" />
+            </a>
+          </div>
+
+          {notesErr ? (
+            <p role="alert">{notesErr}</p>
+          ) : notes === null ? (
+            <div className="home-empty">문서를 불러오고 있습니다…</div>
+          ) : ownNotes.length > 0 ? (
+            <div className="stack" style={{ gap: 2 }}>
+              {ownNotes.slice(0, 8).map((n) => (
+                <a className="item" key={n.id} href={"#문서/" + n.id}>
+                  <span
                     style={{
-                      fontSize: "0.8125rem",
-                      display: "inline-flex",
-                      alignItems: "center",
-                      gap: 4,
-                      textDecoration: "none",
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
+                      whiteSpace: "nowrap",
                     }}
                   >
-                    전체 보기
-                    <ArrowRight size={13} aria-hidden="true" />
-                  </a>
-                </div>
+                    {n.title || "제목 없는 문서"}
+                  </span>
+                  <span className="version-badge">v{n.version}</span>
+                </a>
+              ))}
+            </div>
+          ) : (
+            <div className="home-empty">
+              <span>아직 작성한 문서가 없습니다. 첫 노트를 시작해 보세요.</span>
+              <a
+                href="#문서"
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 6,
+                  fontWeight: 600,
+                }}
+              >
+                <FilePlus2 size={15} aria-hidden="true" />첫 문서 작성하기
+              </a>
+            </div>
+          )}
+        </section>
 
-                {list.length ? (
-                  <div className="stack" style={{ gap: 2 }}>
-                    {list.slice(0, 10).map((n) => (
-                      <a className="item" key={n.id} href={"#문서/" + n.id}>
-                        <span
-                          style={{
-                            overflow: "hidden",
-                            textOverflow: "ellipsis",
-                            whiteSpace: "nowrap",
-                          }}
-                        >
-                          {n.title || "제목 없는 문서"}
-                        </span>
-                        <span className="version-badge">버전 {n.version}</span>
-                      </a>
-                    ))}
-                  </div>
-                ) : own ? (
-                  <div className="home-empty">
-                    <span>아직 작성한 문서가 없습니다. 첫 노트를 만들어 보세요.</span>
-                    <a
-                      href="#문서"
-                      style={{
-                        display: "inline-flex",
-                        alignItems: "center",
-                        gap: 6,
-                        fontWeight: 600,
-                      }}
-                    >
-                      <FilePlus2 size={15} aria-hidden="true" />첫 문서 작성하기
-                    </a>
-                  </div>
-                ) : (
-                  <div className="home-empty">
-                    <p>아직 공유받은 문서가 없습니다.</p>
-                  </div>
-                )}
-              </section>
-            );
-          })}
-        </div>
-      )}
+        <section className="home-section" aria-label="받은함 요약">
+          <div className="home-section-head">
+            <h3>
+              <Inbox size={16} aria-hidden="true" className="muted" />
+              받은함
+              {inbox && inbox.unread_count > 0 && (
+                <span className="nav-count">{inbox.unread_count}</span>
+              )}
+            </h3>
+            <a href="#받은함" className="home-section-link">
+              모두 보기 <ArrowRight size={13} aria-hidden="true" />
+            </a>
+          </div>
 
-      <Suspense fallback={<div className="panel muted">워크스페이스 불러오는 중…</div>}>
-        <Workspace me={me} />
-      </Suspense>
-
-      <div className="home-danger-zone">
-        <Suspense fallback={null}>
-          <AccountDelete me={me} />
-        </Suspense>
+          {inboxErr ? (
+            <p role="alert">{inboxErr}</p>
+          ) : inbox === null ? (
+            <div className="home-empty">알림을 확인하고 있습니다…</div>
+          ) : unreadItems.length > 0 ? (
+            <div className="stack" style={{ gap: 2 }}>
+              {unreadItems.map((item) => (
+                <a
+                  key={item.id}
+                  href={item.link || "#받은함"}
+                  className="inbox-row"
+                >
+                  <span className="inbox-dot" aria-hidden="true" />
+                  <div className="inbox-row-body">
+                    <span className="inbox-row-title">
+                      {KIND_LABELS[item.kind] ?? "알림"}
+                      {item.actor_display_name
+                        ? ` · ${item.actor_display_name}`
+                        : ""}
+                    </span>
+                    <span className="inbox-row-snippet">
+                      {item.title || item.body || "새 활동이 있습니다."}
+                    </span>
+                  </div>
+                </a>
+              ))}
+            </div>
+          ) : (
+            <div className="home-empty">
+              <span className="row" style={{ gap: 7 }}>
+                <Bell size={15} aria-hidden="true" />
+                새 알림을 모두 확인했습니다.
+              </span>
+            </div>
+          )}
+        </section>
       </div>
+
+      {/* Priority 2: Shared Documents */}
+      <section className="home-section" aria-label="공유받은 문서">
+        <div className="home-section-head">
+          <h3>
+            <Share2 size={16} aria-hidden="true" className="muted" />
+            공유받은 문서
+          </h3>
+          <a href="#문서" className="home-section-link">
+            문서로 이동 <ArrowRight size={13} aria-hidden="true" />
+          </a>
+        </div>
+
+        {notesErr ? (
+          <p role="alert">{notesErr}</p>
+        ) : notes === null ? (
+          <div className="home-empty">공유 문서를 불러오고 있습니다…</div>
+        ) : sharedNotes.length > 0 ? (
+          <div className="stack" style={{ gap: 2 }}>
+            {sharedNotes.slice(0, 8).map((n) => (
+              <a className="item" key={n.id} href={"#문서/" + n.id}>
+                <span
+                  style={{
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  {n.title || "제목 없는 문서"}
+                </span>
+                <span className="version-badge">v{n.version}</span>
+              </a>
+            ))}
+          </div>
+        ) : (
+          <div className="home-empty">
+            <p>아직 공유받은 문서가 없습니다.</p>
+          </div>
+        )}
+      </section>
+
+      {/* Priority 3: Workspace Folders & Tasks (cleanly collapsible) */}
+      <details className="home-secondary-details">
+        <summary>내 폴더 · 팀 할 일 · 개인 할 일</summary>
+        <Suspense
+          fallback={<div className="muted">워크스페이스를 불러오는 중…</div>}
+        >
+          <Workspace me={me} />
+        </Suspense>
+      </details>
     </section>
   );
 }

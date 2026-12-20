@@ -1,11 +1,8 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
-  ChevronDown,
-  ChevronRight,
   CircleDot,
   History,
-  MessageSquare,
   Pencil,
   Pin,
   PinOff,
@@ -138,8 +135,6 @@ function getErrorMessage(err: unknown): string {
 }
 
 export default function Threads({ me, sid, cid, message, refresh }: ThreadsProps) {
-  const panelId = useId();
-  const [expanded, setExpanded] = useState(false);
   const [thread, setThread] = useState<ThreadData | null>(null);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -159,7 +154,6 @@ export default function Threads({ me, sid, cid, message, refresh }: ThreadsProps
 
   useEffect(() => {
     reqSeqRef.current += 1;
-    setExpanded(false);
     setThread(null);
     setLoading(false);
     setBusy(false);
@@ -189,14 +183,10 @@ export default function Threads({ me, sid, cid, message, refresh }: ThreadsProps
     }
   }, [basePath]);
 
-  const handleToggleExpand = () => {
-    if (expanded) {
-      setExpanded(false);
-      return;
-    }
-    setExpanded(true);
+  useEffect(() => {
     void fetchThread();
-  };
+    return () => { reqSeqRef.current += 1; };
+  }, [fetchThread]);
 
   const runAction = async (
     task: () => Promise<ThreadData>,
@@ -294,17 +284,6 @@ export default function Threads({ me, sid, cid, message, refresh }: ThreadsProps
   return (
     <div className="stack" style={{ marginTop: 6 }}>
       <div className="row" style={{ alignItems: 'center', gap: 6 }}>
-        <button
-          type="button"
-          onClick={handleToggleExpand}
-          aria-expanded={expanded}
-          aria-controls={panelId}
-          aria-label={expanded ? '스레드 및 메시지 작업 접기' : '스레드 및 메시지 작업 열기'}
-        >
-          {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-          <MessageSquare size={14} />
-          <span>{expanded ? '스레드 접기' : '스레드·작업'}</span>
-        </button>
         {thread?.pin && (
           <span className="muted" style={{ fontSize: 12 }}>
             <Pin size={12} /> 고정됨
@@ -322,8 +301,7 @@ export default function Threads({ me, sid, cid, message, refresh }: ThreadsProps
         )}
       </div>
 
-      {expanded && (
-        <div id={panelId} className="panel stack" aria-live="polite">
+        <div className="panel stack" aria-live="polite">
           {loading && !thread && (
             <div className="muted" role="status">
               스레드 정보를 불러오는 중...
@@ -650,7 +628,6 @@ export default function Threads({ me, sid, cid, message, refresh }: ThreadsProps
             </>
           )}
         </div>
-      )}
     </div>
   );
 }
