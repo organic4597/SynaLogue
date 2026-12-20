@@ -1,0 +1,154 @@
+import "./styles/layers.css";
+import "@astryxdesign/core/reset.css";
+import "@astryxdesign/core/astryx.css";
+import "./astryx-themes";
+import "./styles/tokens.css";
+import "./styles/app.css";
+
+import { lazy, Suspense, useEffect, useState, type ComponentType } from "react";
+import { createRoot } from "react-dom/client";
+import { api, type Me } from "./lib/api";
+import { ThemeProvider } from "./app/ThemeContext";
+import { AppShellFrame } from "./app/AppShellFrame";
+import { LoginView } from "./app/LoginView";
+import { HomeView } from "./app/HomeView";
+import { AdminView } from "./app/AdminView";
+
+const Editor = lazy(() => import("./features/notes/Editor"));
+const Team = lazy(() => import("./features/team/Team"));
+const Social = lazy(() => import("./features/social/Social"));
+const Catalog = lazy(() => import("./features/catalog/Catalog"));
+const Notifications = lazy(
+  () => import("./features/notifications/Notifications"),
+);
+const Search = lazy(() => import("./features/search/Search"));
+const Support = lazy(() => import("./features/support/Support"));
+const Stepup = lazy(() => import("./features/security/Stepup"));
+
+function route() {
+  return decodeURIComponent(location.hash.slice(1).split("/")[0]) || "홈";
+}
+
+function App() {
+  const [me, set] = useState<Me | null | undefined>(undefined);
+  const [page, nav] = useState(route);
+  const [error, fail] = useState("");
+  const [wsConnected, setWsConnected] = useState(false);
+
+  function load() {
+    fail("");
+    api<Me>("/me")
+      .then(set)
+      .catch((e) => {
+        if ((e as Error).message !== "로그인이 필요합니다.") {
+          fail((e as Error).message);
+        }
+        set(null);
+      });
+  }
+
+  useEffect(() => {
+    const hash = () => nav(route());
+    const expired = () => set(null);
+    window.addEventListener("hashchange", hash);
+    window.addEventListener("expired", expired);
+    load();
+    return () => {
+      window.removeEventListener("hashchange", hash);
+      window.removeEventListener("expired", expired);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!me) {
+      setWsConnected(false);
+      return;
+    }
+    let ended = false;
+    let ws: WebSocket;
+    let timeout: number;
+
+    function connect() {
+      const proto = location.protocol === "https:" ? "wss:" : "ws:";
+      ws = new WebSocket(`${proto}//${location.host}/api/v1/events`);
+      ws.onopen = () => setWsConnected(true);
+      ws.onmessage = () => window.dispatchEvent(new Event("sync"));
+      ws.onclose = () => {
+        setWsConnected(false);
+        if (!ended) timeout = window.setTimeout(connect, 5000);
+      };
+    }
+
+    connect();
+    return () => {
+      ended = true;
+      window.clearTimeout(timeout);
+      ws.close();
+    };
+  }, [me]);
+
+  if (me === undefined) {
+    return <main className="loading-shell">세션 확인 중…</main>;
+  }
+
+  if (!me) {
+    return <LoginView done={load} externalError={error} />;
+  }
+
+  const pages: Record<string, ComponentType<{ me: Me }>> = {
+    홈: HomeView,
+    정리: Catalog,
+    받은함: Notifications,
+    검색: Search,
+    지원: Support,
+    문서: Editor,
+    서버: Team,
+    대화: Social,
+    ...(me.operator
+      ? {
+          운영: () => (
+            <Stepup me={me}>
+              <AdminView me={me} />
+            </Stepup>
+          ),
+          지원: () => (
+            <Stepup me={me}>
+              <Support me={me} />
+            </Stepup>
+          ),
+        }
+      : {}),
+  };
+
+  const activePage = Object.hasOwn(pages, page) ? page : "홈";
+  const Page = pages[activePage];
+
+  return (
+    <AppShellFrame
+      me={me}
+      page={activePage}
+      pageKeys={Object.keys(pages)}
+      wsConnected={wsConnected}
+      error={error}
+      onLogout={async () => {
+        try {
+          await api("/logout", "POST");
+          location.hash = "";
+          set(null);
+        } catch (e) {
+          fail((e as Error).message);
+        }
+      }}
+    >
+      <Suspense fallback={<div className="panel muted">화면을 여는 중…</div>}>
+        <Page key={me.id} me={me} />
+      </Suspense>
+    </AppShellFrame>
+  );
+}
+
+createRoot(document.getElementById("root")!).render(
+  <ThemeProvider>
+    <App />
+  </ThemeProvider>,
+);

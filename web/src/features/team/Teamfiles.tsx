@@ -12,7 +12,7 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
-import { api, type Me } from './api';
+import { api, type Me } from '../../lib/api';
 
 export interface TeamfilesProps {
   sid: string;

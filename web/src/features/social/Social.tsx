@@ -15,7 +15,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { api, type Me } from './api';
+import { api, type Me } from '../../lib/api';
 
 type Tab = 'conversations' | 'friends' | 'blocks';
 

@@ -14,7 +14,7 @@ import {
   SmilePlus,
   Trash2,
 } from 'lucide-react';
-import { api, type Me } from './api';
+import { api, type Me } from '../../lib/api';
 
 interface ThreadMessage {
   id: string;

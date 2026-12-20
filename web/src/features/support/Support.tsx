@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Ban, Clock, Eye, FileText, RefreshCw, Search, Shield } from 'lucide-react';
-import { api, type Me } from './api';
+import { api, type Me } from '../../lib/api';
 
 type Note = { id: string; title: string; body: string; owner: boolean; trashed: boolean };
 type Operator = { id: string; username: string; display_name: string };

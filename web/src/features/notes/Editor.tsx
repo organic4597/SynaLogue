@@ -35,8 +35,8 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { api, type Me } from './api';
-import Extras from './extras';
+import { api, type Me } from '../../lib/api';
+import Extras from './Extras';
 
 export interface Note {
   id: string;
@@ -875,10 +875,10 @@ const CALLOUT_STYLES: Record<
   'info' | 'tip' | 'warn' | 'danger',
   { border: string; bg: string; heading: string }
 > = {
-  info: { border: '#3b82f6', bg: 'rgba(59, 130, 246, 0.08)', heading: '#1d4ed8' },
-  tip: { border: '#10b981', bg: 'rgba(16, 185, 129, 0.08)', heading: '#047857' },
-  warn: { border: '#f59e0b', bg: 'rgba(245, 158, 11, 0.1)', heading: '#92400e' },
-  danger: { border: '#ef4444', bg: 'rgba(239, 68, 68, 0.09)', heading: '#b91c1c' },
+  info: { border: 'var(--syna-border-strong)', bg: 'var(--syna-accent-soft)', heading: 'var(--syna-accent-ink)' },
+  tip: { border: 'var(--syna-success-border)', bg: 'var(--syna-success-bg)', heading: 'var(--syna-success)' },
+  warn: { border: 'var(--syna-warning-border)', bg: 'var(--syna-warning-bg)', heading: 'var(--syna-warning)' },
+  danger: { border: 'var(--syna-danger-border)', bg: 'var(--syna-danger-bg)', heading: 'var(--syna-danger)' },
 };
 
 function RichPreview({ content, notesByTitle, notesById, onNavigateWiki }: RichPreviewProps) {
@@ -898,7 +898,7 @@ function RichPreview({ content, notesByTitle, notesById, onNavigateWiki }: RichP
               key={idx}
               role="note"
               style={{
-                borderLeft: `4px solid ${palette.border}`,
+                border: `1px solid ${palette.border}`,
                 background: palette.bg,
                 borderRadius: '6px',
                 padding: '0.75rem 1rem',
@@ -957,7 +957,7 @@ function RichPreview({ content, notesByTitle, notesById, onNavigateWiki }: RichP
               key={idx}
               style={{
                 display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 220px), 1fr))',
                 gap: '0.75rem',
               }}
             >
@@ -1004,12 +1004,12 @@ function RichPreview({ content, notesByTitle, notesById, onNavigateWiki }: RichP
                           padding: '0 0.25rem',
                           margin: '0 0.1rem',
                           border: 'none',
-                          borderBottom: exists ? '1px solid currentColor' : '1px dashed #d97706',
+                          borderBottom: exists ? '1px solid currentColor' : '1px dashed var(--syna-warning)',
                           borderRadius: '3px',
                           background: exists
                             ? 'rgba(59, 130, 246, 0.1)'
                             : 'rgba(245, 158, 11, 0.12)',
-                          color: exists ? '#2563eb' : '#92400e',
+                          color: exists ? 'var(--syna-accent-ink)' : 'var(--syna-warning)',
                           cursor: 'pointer',
                           font: 'inherit',
                         }}
@@ -2557,11 +2557,11 @@ export default function Editor({ me }: { me: Me }) {
                   </div>
                   <div className="row" style={{ gap: '0.3rem', fontSize: '0.72rem' }}>
                     {!n.owner && <span className="muted">공유됨</span>}
-                    {n.approval_required && <span style={{ color: '#92400e' }}>승인필요</span>}
+                    {n.approval_required && <span style={{ color: 'var(--syna-warning)' }}>승인필요</span>}
                     {!n.can_edit && <span className="muted">읽기전용</span>}
                     {n.trashed && <span className="danger">휴지통</span>}
                     {hasConflictDraft && (
-                      <span style={{ color: '#b91c1c', fontWeight: 600 }}>복구초안</span>
+                      <span style={{ color: 'var(--syna-danger)', fontWeight: 600 }}>복구초안</span>
                     )}
                   </div>
                 </button>
@@ -2581,12 +2581,12 @@ export default function Editor({ me }: { me: Me }) {
             style={{
               justifyContent: 'space-between',
               alignItems: 'center',
-              borderLeft: '4px solid #ef4444',
+              borderColor: 'var(--syna-danger-border)', background: 'var(--syna-danger-bg)',
               padding: '0.55rem 0.75rem',
             }}
           >
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
-              <AlertTriangle size={16} color="#ef4444" aria-hidden="true" />
+              <AlertTriangle size={16} style={{ color: "var(--syna-danger)" }} aria-hidden="true" />
               {error}
             </span>
             <button type="button" onClick={() => setError(null)} aria-label="오류 닫기">
@@ -2603,7 +2603,7 @@ export default function Editor({ me }: { me: Me }) {
             style={{
               justifyContent: 'space-between',
               alignItems: 'center',
-              borderLeft: '4px solid #3b82f6',
+              borderColor: 'var(--syna-border-strong)', background: 'var(--syna-accent-soft)',
               padding: '0.45rem 0.75rem',
               fontSize: '0.88rem',
             }}
@@ -2631,7 +2631,7 @@ export default function Editor({ me }: { me: Me }) {
             <div
               style={{
                 display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 210px), 1fr))',
                 gap: '0.5rem',
               }}
             >
@@ -2711,7 +2711,7 @@ export default function Editor({ me }: { me: Me }) {
                 style={{
                   justifyContent: 'space-between',
                   alignItems: 'center',
-                  borderLeft: '4px solid #f59e0b',
+                  borderColor: 'var(--syna-warning-border)', background: 'var(--syna-warning-bg)',
                   padding: '0.6rem 0.85rem',
                 }}
               >
@@ -2735,13 +2735,13 @@ export default function Editor({ me }: { me: Me }) {
                 role="region"
                 aria-label="충돌 복구 초안"
                 style={{
-                  borderLeft: '4px solid #b91c1c',
+                  borderColor: 'var(--syna-danger-border)', background: 'var(--syna-danger-bg)',
                   padding: '0.75rem',
                   gap: '0.6rem',
                 }}
               >
                 <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
-                  <strong style={{ color: '#b91c1c', display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
+                  <strong style={{ color: 'var(--syna-danger)', display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
                     <AlertTriangle size={16} aria-hidden="true" />
                     충돌 복구 초안이 감지되었습니다 (기준 v{currentConflict.baseVersion || '?'})
                   </strong>
@@ -3244,7 +3244,7 @@ export default function Editor({ me }: { me: Me }) {
                   <div
                     style={{
                       display: 'grid',
-                      gridTemplateColumns: 'repeat(auto-fill, minmax(185px, 1fr))',
+                      gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 185px), 1fr))',
                       gap: '0.3rem',
                     }}
                   >
@@ -3276,7 +3276,7 @@ export default function Editor({ me }: { me: Me }) {
               style={{
                 display: 'grid',
                 gridTemplateColumns:
-                  viewMode === 'split' ? 'repeat(auto-fit, minmax(320px, 1fr))' : '1fr',
+                  viewMode === 'split' ? 'repeat(auto-fit, minmax(min(100%, 300px), 1fr))' : '1fr',
                 gap: '0.75rem',
                 alignItems: 'stretch',
               }}
@@ -3301,7 +3301,7 @@ export default function Editor({ me }: { me: Me }) {
 
               {viewMode !== 'edit' && (
                 <div
-                  className="panel scroll"
+                  className="panel scroll md-preview"
                   aria-label="마크다운 미리보기"
                   style={{
                     padding: '1rem',
@@ -3343,7 +3343,7 @@ export default function Editor({ me }: { me: Me }) {
                 <div
                   style={{
                     display: 'grid',
-                    gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
+                    gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 240px), 1fr))',
                     gap: '0.75rem',
                   }}
                 >
@@ -3495,8 +3495,8 @@ export default function Editor({ me }: { me: Me }) {
                           <span style={{ fontSize: '0.85rem' }}>
                             <strong>v{selectedCompareVersionObj.version}</strong> →{' '}
                             <strong>현재 편집본 (v{selectedNote.version})</strong>{' '}
-                            <span style={{ color: '#047857' }}>+{versionDiff.added}</span>{' '}
-                            <span style={{ color: '#b91c1c' }}>-{versionDiff.removed}</span>
+                            <span style={{ color: 'var(--syna-success)' }}>+{versionDiff.added}</span>{' '}
+                            <span style={{ color: 'var(--syna-danger)' }}>-{versionDiff.removed}</span>
                           </span>
                           <div className="row" style={{ gap: '0.35rem' }}>
                             <button

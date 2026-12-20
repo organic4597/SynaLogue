@@ -1,0 +1,120 @@
+@layer app {
+  :root,
+  [data-theme="light"] {
+    color-scheme: light;
+    --syna-font-sans: "Pretendard Variable", "Pretendard", var(--font-family-body, system-ui),
+      "Apple SD Gothic Neo", "Malgun Gothic", -apple-system, BlinkMacSystemFont, sans-serif;
+    --syna-font-mono: "JetBrains Mono", var(--font-family-code, ui-monospace),
+      SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+    /* Surfaces */
+    --syna-bg-canvas: #ffffff;
+    --syna-bg-sidebar: #f6f8fb;
+    --syna-bg-surface: #ffffff;
+    --syna-bg-subtle: #f1f5f9;
+    --syna-bg-hover: #e9eff7;
+    --syna-bg-active: #e0ebff;
+    --syna-bg-popover: #ffffff;
+    --syna-bg-code: #f3f6fa;
+
+    /* Borders */
+    --syna-border: #e2e8f0;
+    --syna-border-strong: #cbd5e1;
+    --syna-border-control: #cbd5e1;
+    --syna-border-focus: #1d4ed8;
+
+    /* Text (WCAG 2.2 AA >= 4.5:1 verified) */
+    --syna-ink: #0f172a;
+    --syna-ink-secondary: #334155;
+    --syna-ink-muted: #475569;
+    --syna-ink-subtle: #52627a;
+    --syna-ink-on-accent: #ffffff;
+
+    /* Brand Accent: Cobalt Blue */
+    --syna-accent: #1d4ed8;
+    --syna-accent-hover: #1e40af;
+    --syna-accent-soft: #e6f0ff;
+    --syna-accent-ink: #103285;
+
+    /* Semantic Status */
+    --syna-danger: #b91c1c;
+    --syna-danger-bg: #fef2f2;
+    --syna-danger-border: #fecaca;
+    --syna-warning: #9a3412;
+    --syna-warning-bg: #fff7ed;
+    --syna-warning-border: #fed7aa;
+    --syna-success: #166534;
+    --syna-success-bg: #f0fdf4;
+    --syna-success-border: #bbf7d0;
+
+    /* Elevation (offset + soft blur only) */
+    --syna-shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.05);
+    --syna-shadow-sm: 0 2px 8px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04);
+    --syna-shadow-md: 0 10px 28px rgba(15, 23, 42, 0.1), 0 2px 6px rgba(15, 23, 42, 0.05);
+
+    /* Radii */
+    --syna-radius-sm: 6px;
+    --syna-radius-md: 8px;
+    --syna-radius-lg: 12px;
+
+    /* Motion */
+    --syna-ease: cubic-bezier(0.22, 1, 0.36, 1);
+    --syna-dur: 160ms;
+
+    /* Legacy variable bridges */
+    --brand: var(--syna-accent);
+    --ink: var(--syna-ink);
+    --line: var(--syna-border);
+    --quiet: var(--syna-ink-muted);
+    --tint: var(--syna-accent-soft);
+  }
+
+  [data-theme="dark"] {
+    color-scheme: dark;
+
+    /* Surfaces */
+    --syna-bg-canvas: #0f1117;
+    --syna-bg-sidebar: #141720;
+    --syna-bg-surface: #181c26;
+    --syna-bg-subtle: #1e2330;
+    --syna-bg-hover: #252b3b;
+    --syna-bg-active: rgba(59, 130, 246, 0.18);
+    --syna-bg-popover: #1c212e;
+    --syna-bg-code: #141822;
+
+    /* Borders */
+    --syna-border: #262d3d;
+    --syna-border-strong: #343d52;
+    --syna-border-control: #3a445b;
+    --syna-border-focus: #60a5fa;
+
+    /* Text (WCAG 2.2 AA >= 4.5:1 verified on #0f1117 / #181c26) */
+    --syna-ink: #f1f5f9;
+    --syna-ink-secondary: #cbd5e1;
+    --syna-ink-muted: #9fb0c7;
+    --syna-ink-subtle: #94a3b8;
+    --syna-ink-on-accent: #ffffff;
+
+    /* Brand Accent */
+    --syna-accent: #2563eb;
+    --syna-accent-hover: #3b82f6;
+    --syna-accent-soft: rgba(59, 130, 246, 0.18);
+    --syna-accent-ink: #bfdbfe;
+
+    /* Semantic Status */
+    --syna-danger: #fca5a5;
+    --syna-danger-bg: rgba(185, 28, 28, 0.22);
+    --syna-danger-border: rgba(248, 113, 113, 0.4);
+    --syna-warning: #fcd34d;
+    --syna-warning-bg: rgba(180, 83, 9, 0.22);
+    --syna-warning-border: rgba(251, 191, 36, 0.35);
+    --syna-success: #86efac;
+    --syna-success-bg: rgba(22, 101, 52, 0.24);
+    --syna-success-border: rgba(74, 222, 128, 0.35);
+
+    /* Elevation */
+    --syna-shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.25);
+    --syna-shadow-sm: 0 4px 12px rgba(0, 0, 0, 0.32);
+    --syna-shadow-md: 0 14px 36px rgba(0, 0, 0, 0.5);
+  }
+}

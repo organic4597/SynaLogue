@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { ArrowDown, ArrowUp, Calendar, CheckSquare, ChevronDown, ChevronRight, ExternalLink, Folder, FolderPlus, Pencil, Plus, RefreshCw, Square, Trash2, X } from 'lucide-react';
-import { api, type Me } from './api';
+import { api, type Me } from '../../lib/api';
 
 type ServerItem = { id: string; name: string; owner_id: string };
 type TeamTask = { id: string; title: string; assignee_id: string | null; status: string; due?: string | null };

@@ -6,9 +6,13 @@
     "test": "playwright test"
   },
   "dependencies": {
+    "@astryxdesign/cli": "0.7.30",
+    "@astryxdesign/core": "0.7.30",
+    "@astryxdesign/theme-neutral": "0.7.30",
     "@codemirror/lang-markdown": "^6.5.3",
     "@codemirror/state": "^6.7.6",
     "@codemirror/view": "^6.44.3",
+    "@stylexjs/stylex": "0.19.2",
     "codemirror": "^6.0.2",
     "lucide-react": "^1.94.0",
     "react": "^19.3.1",

@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import type { Me } from "./api";
+import type { Me } from "../../lib/api";
 
 export default function AccountDelete({
   me,

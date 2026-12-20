@@ -1,5 +1,5 @@
-import Teamfiles from "./teamfiles";
-import Threads from "./threads";
+import Teamfiles from "./Teamfiles";
+import Threads from "./Threads";
 import {
   useCallback,
   useEffect,
@@ -29,7 +29,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { api, type Me } from './api';
+import { api, type Me } from '../../lib/api';
 
 type Visibility = 'restricted' | 'server_all';
 type TaskStatus = 'todo' | 'doing' | 'done';

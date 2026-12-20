@@ -27,7 +27,7 @@ import {
   UserPlus,
   X,
 } from 'lucide-react';
-import { api, type Me } from './api';
+import { api, type Me } from '../../lib/api';
 
 type NoteContext = {
   id: string;
@@ -835,7 +835,7 @@ export default function Extras({ me, note, refresh }: ExtrasProps) {
                         style={{
                           width: `${quotaPercent}%`,
                           height: '100%',
-                          backgroundColor: quotaPercent >= 90 ? '#d9534f' : '#2f6fed',
+                          backgroundColor: quotaPercent >= 90 ? 'var(--syna-danger)' : 'var(--syna-accent)',
                           transition: 'width 150ms ease',
                         }}
                       />
@@ -876,7 +876,7 @@ export default function Extras({ me, note, refresh }: ExtrasProps) {
                   <div
                     role="alert"
                     className="row"
-                    style={{ alignItems: 'center', gap: '0.4rem', color: '#c62828', fontSize: '0.85rem' }}
+                    style={{ alignItems: 'center', gap: '0.4rem', color: 'var(--syna-danger)', fontSize: '0.85rem' }}
                   >
                     <AlertCircle size={15} aria-hidden="true" />
                     <span>{attError}</span>
@@ -1146,7 +1146,7 @@ export default function Extras({ me, note, refresh }: ExtrasProps) {
                   <div
                     role="alert"
                     className="row"
-                    style={{ alignItems: 'center', gap: '0.4rem', color: '#c62828', fontSize: '0.85rem' }}
+                    style={{ alignItems: 'center', gap: '0.4rem', color: 'var(--syna-danger)', fontSize: '0.85rem' }}
                   >
                     <AlertCircle size={15} aria-hidden="true" />
                     <span>{sharesError}</span>
@@ -1278,7 +1278,7 @@ export default function Extras({ me, note, refresh }: ExtrasProps) {
                   <div
                     role="alert"
                     className="row"
-                    style={{ alignItems: 'center', gap: '0.4rem', color: '#c62828', fontSize: '0.85rem' }}
+                    style={{ alignItems: 'center', gap: '0.4rem', color: 'var(--syna-danger)', fontSize: '0.85rem' }}
                   >
                     <AlertCircle size={15} aria-hidden="true" />
                     <span>{proposalsError}</span>

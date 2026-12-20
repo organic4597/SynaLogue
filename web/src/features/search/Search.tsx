@@ -11,7 +11,7 @@ import {
   Search as SearchIcon,
   X,
 } from 'lucide-react';
-import { api, type Me } from './api';
+import { api, type Me } from '../../lib/api';
 
 type ViewTab = 'search' | 'bookmarks';
 type KindFilter = 'all' | 'message' | 'task' | 'decision';

@@ -4,3 +4,24 @@
 /web/test-results/
 /web/playwright-report/
 .env*
+
+# AI / agent / local dev-only artifacts
+PRODUCT.md
+.impeccable/
+.claude/
+.codex/
+.gemini/
+.opencode/
+.agents/
+AGENTS.md
+CLAUDE.md
+GEMINI.md
+
+# OS / editor / temporary files
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*.bak
+*.tmp
+*.log

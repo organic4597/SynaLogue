@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { KeyRound, RefreshCw, ShieldCheck } from 'lucide-react';
-import { api, type Me } from './api';
+import { api, type Me } from '../../lib/api';
 export const stepupApi = <T=unknown,>(path:string)=>api<T>(path);
 
 type StepupStatus = {

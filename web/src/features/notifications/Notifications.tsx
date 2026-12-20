@@ -14,7 +14,7 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { api, type Me } from './api';
+import { api, type Me } from '../../lib/api';
 
 export type NotificationKind = 'mention' | 'reply' | 'task' | 'friend_request';
 type FilterKind = 'all' | NotificationKind;

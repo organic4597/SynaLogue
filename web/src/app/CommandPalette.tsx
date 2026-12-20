@@ -1,0 +1,177 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  Compass,
+  FileText,
+  Moon,
+  Search,
+  Sun,
+  X,
+} from "lucide-react";
+import { api } from "../lib/api";
+import { useColorMode } from "./ThemeContext";
+
+interface NoteSummary {
+  id: string;
+  title: string;
+  version: number;
+  trashed?: boolean;
+}
+
+export function CommandPalette({
+  open,
+  onClose,
+  pages,
+}: {
+  open: boolean;
+  onClose: () => void;
+  pages: string[];
+}) {
+  const [query, setQuery] = useState("");
+  const [notes, setNotes] = useState<NoteSummary[]>([]);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const { mode, toggleMode } = useColorMode();
+
+  useEffect(() => {
+    if (!open) return;
+    setQuery("");
+    const timer = window.setTimeout(() => inputRef.current?.focus(), 10);
+    api<NoteSummary[]>("/notes")
+      .then((list) => setNotes(list.filter((n) => !n.trashed)))
+      .catch(() => setNotes([]));
+    return () => window.clearTimeout(timer);
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, onClose]);
+
+  const q = query.trim().toLowerCase();
+  const filteredPages = useMemo(
+    () => (q ? pages.filter((p) => p.toLowerCase().includes(q)) : pages),
+    [pages, q],
+  );
+  const filteredNotes = useMemo(() => {
+    const base = q
+      ? notes.filter((n) => n.title.toLowerCase().includes(q))
+      : notes;
+    return base.slice(0, 8);
+  }, [notes, q]);
+
+  if (!open) return null;
+
+  return (
+    <div
+      className="cmd-backdrop"
+      role="presentation"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div
+        className="cmd-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-label="빠른 이동"
+      >
+        <div className="cmd-input-row">
+          <Search size={16} aria-hidden="true" className="muted" />
+          <input
+            ref={inputRef}
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="화면, 문서 제목 검색…"
+            aria-label="빠른 이동 검색"
+          />
+          <button
+            type="button"
+            className="ghost icon-btn"
+            onClick={onClose}
+            aria-label="빠른 이동 닫기"
+          >
+            <X size={16} aria-hidden="true" />
+          </button>
+        </div>
+
+        <div className="cmd-list">
+          {filteredPages.length > 0 && (
+            <>
+              <div className="cmd-group-title">화면 이동</div>
+              {filteredPages.map((p) => (
+                <button
+                  key={p}
+                  type="button"
+                  className="cmd-item"
+                  onClick={() => {
+                    location.hash = "#" + p;
+                    onClose();
+                  }}
+                >
+                  <span className="cmd-item-left">
+                    <Compass size={15} aria-hidden="true" className="muted" />
+                    {p}
+                  </span>
+                  <small>#{p}</small>
+                </button>
+              ))}
+            </>
+          )}
+
+          {filteredNotes.length > 0 && (
+            <>
+              <div className="cmd-group-title">문서</div>
+              {filteredNotes.map((n) => (
+                <button
+                  key={n.id}
+                  type="button"
+                  className="cmd-item"
+                  onClick={() => {
+                    location.hash = "#문서/" + n.id;
+                    onClose();
+                  }}
+                >
+                  <span className="cmd-item-left">
+                    <FileText size={15} aria-hidden="true" className="muted" />
+                    {n.title || "제목 없는 문서"}
+                  </span>
+                  <span className="version-badge">v{n.version}</span>
+                </button>
+              ))}
+            </>
+          )}
+
+          <div className="cmd-group-title">환경 설정</div>
+          <button
+            type="button"
+            className="cmd-item"
+            onClick={() => {
+              toggleMode();
+              onClose();
+            }}
+          >
+            <span className="cmd-item-left">
+              {mode === "dark" ? (
+                <Sun size={15} aria-hidden="true" className="muted" />
+              ) : (
+                <Moon size={15} aria-hidden="true" className="muted" />
+              )}
+              {mode === "dark" ? "라이트 모드로 전환" : "다크 모드로 전환"}
+            </span>
+            <small>{mode === "dark" ? "Light" : "Dark"}</small>
+          </button>
+
+          {filteredPages.length === 0 && filteredNotes.length === 0 && (
+            <p className="muted" style={{ padding: "12px 10px", fontSize: "0.875rem" }}>
+              일치하는 화면이나 문서가 없습니다.
+            </p>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

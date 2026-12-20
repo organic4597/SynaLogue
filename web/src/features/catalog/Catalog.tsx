@@ -15,7 +15,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { api, type Me } from './api';
+import { api, type Me } from '../../lib/api';
 
 type CatalogStatus = 'none' | 'todo' | 'in_progress' | 'done' | 'archived';
 type DueFilter = 'all' | 'overdue' | 'today' | 'upcoming' | 'has_due' | 'no_due';
