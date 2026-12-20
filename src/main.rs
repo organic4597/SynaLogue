@@ -1,19 +1,15 @@
 use sqlx::postgres::PgPoolOptions;
 use tokio::sync::broadcast;
 
-mod account_delete;
-mod accounts;
 mod catalog;
 mod extras;
 mod modules;
 mod notes;
 mod notifications;
-mod oauth;
 mod platform;
 mod routes;
 mod search;
 mod social;
-mod stepup;
 mod support;
 mod team;
 mod teamfiles;
@@ -27,7 +23,8 @@ async fn main() {
     let public_origin = std::env::var("SYNALOGUE_PUBLIC_ORIGIN").ok();
     if let Some(origin) = &public_origin {
         assert!(
-            origin.starts_with("https://") && oauth::validate_origin(origin).is_ok(),
+            origin.starts_with("https://")
+                && modules::identity::oauth::validate_origin(origin).is_ok(),
             "SYNALOGUE_PUBLIC_ORIGIN must be an https origin"
         );
     }

@@ -31,7 +31,7 @@ async fn probe_support(State(a): State<App>, h: HeaderMap) -> Result<Json<Value>
     Ok(Json(json!({})))
 }
 async fn probe_operator(State(a): State<App>, h: HeaderMap) -> Result<Json<Value>, Error> {
-    let (mut tx, uid) = crate::modules::identity::access::operator(&a, &h).await?;
+    let (mut tx, uid) = super::access::operator(&a, &h).await?;
     require(&mut tx, uid).await?;
     tx.commit().await?;
     Ok(Json(json!({})))

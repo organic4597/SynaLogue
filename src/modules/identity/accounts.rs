@@ -1,4 +1,4 @@
-use crate::platform::{App, Error, Tx, auth, bad, digest, forbidden, session_cookie, unauthorized};
+use crate::platform::{App, Error, auth, bad, digest, forbidden, session_cookie, unauthorized};
 use argon2::{
     Argon2, PasswordHasher, PasswordVerifier,
     password_hash::{PasswordHash, SaltString, rand_core::OsRng},
@@ -61,23 +61,6 @@ async fn password(p: String, encoded: Option<String>) -> Result<String, Error> {
     .await
     .map_err(|_| unauthorized())?
 }
-fn secret() -> String {
-    format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple())
-}
-pub(super) async fn session(mut tx: Tx, id: Uuid) -> Result<Response, Error> {
-    let token = secret();
-    sqlx::query("INSERT INTO app.auth_sessions(user_id,token_hash) VALUES($1,$2)")
-        .bind(id)
-        .bind(digest(&token))
-        .execute(&mut *tx)
-        .await?;
-    tx.commit().await?;
-    Ok((
-        [("set-cookie", session_cookie(&token, 604800))],
-        Json(json!({"id":id})),
-    )
-        .into_response())
-}
 async fn signup(State(a): State<App>, Json(x): Json<Signup>) -> Result<Response, Error> {
     let email = x.credentials.email.trim().to_lowercase();
     let username = x.username.trim().to_lowercase();
@@ -129,7 +112,7 @@ async fn signup(State(a): State<App>, Json(x): Json<Signup>) -> Result<Response,
     ] {
         sqlx::query(q).bind(id).execute(&mut *tx).await?;
     }
-    session(tx, id).await
+    super::session::create(tx, id).await
 }
 async fn login(State(a): State<App>, Json(x): Json<Credentials>) -> Result<Response, Error> {
     if x.password.len() > 256 {
@@ -141,7 +124,7 @@ async fn login(State(a): State<App>, Json(x): Json<Credentials>) -> Result<Respo
         return Err(unauthorized());
     };
     password(x.password, Some(hash)).await?;
-    session(a.pool.begin().await?, id).await
+    super::session::create(a.pool.begin().await?, id).await
 }
 async fn logout(State(a): State<App>, h: HeaderMap) -> Result<Response, Error> {
     let (mut tx, _) = auth(&a, &h).await?;
@@ -158,7 +141,7 @@ async fn me(State(a): State<App>, h: HeaderMap) -> Result<Json<Value>, Error> {
     Ok(Json(v))
 }
 async fn admin(State(a): State<App>, h: HeaderMap) -> Result<Json<Value>, Error> {
-    let (mut tx, _) = crate::modules::identity::access::operator(&a, &h).await?;
+    let (mut tx, _) = super::access::operator(&a, &h).await?;
     let users=sqlx::query_scalar::<_,Value>("SELECT jsonb_build_object('id',p.user_id,'username',username,'state',state,'quota',quota_bytes,'used',used_bytes) FROM app.user_profiles p JOIN app.users u ON p.user_id=u.id JOIN app.user_storage_quotas q ON q.user_id=u.id").fetch_all(&mut *tx).await?;
     let invites=sqlx::query_scalar::<_,Value>("SELECT to_jsonb(i)-'code_hash' FROM app.signup_invites i WHERE revoked_at IS NULL AND expires_at>now() AND used_count<max_uses").fetch_all(&mut *tx).await?;
     let audit = sqlx::query_scalar::<_, Value>(
@@ -178,11 +161,11 @@ async fn invite(
     h: HeaderMap,
     Json(x): Json<Invite>,
 ) -> Result<Json<Value>, Error> {
-    let (mut tx, id) = crate::modules::identity::access::operator(&a, &h).await?;
+    let (mut tx, id) = super::access::operator(&a, &h).await?;
     if !(1..=100).contains(&x.uses) {
         return Err(bad("1~100명을 지정하세요."));
     }
-    let code = secret();
+    let code = super::session::new_token();
     sqlx::query("WITH i AS (INSERT INTO app.signup_invites(code_hash,max_uses,expires_at,created_by) VALUES($1,$2,now()+interval '7 days',$3) RETURNING id) INSERT INTO app.audit_logs(actor_id,action,target_id) SELECT $3,'invite',id FROM i").bind(digest(&code)).bind(x.uses).bind(id).execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(Json(json!({"code":code})))
@@ -192,7 +175,7 @@ async fn revoke(
     h: HeaderMap,
     Path(target): Path<Uuid>,
 ) -> Result<Json<Value>, Error> {
-    let (mut tx, id) = crate::modules::identity::access::operator(&a, &h).await?;
+    let (mut tx, id) = super::access::operator(&a, &h).await?;
     sqlx::query("WITH i AS (UPDATE app.signup_invites SET revoked_at=now() WHERE id=$1 AND revoked_at IS NULL RETURNING id) INSERT INTO app.audit_logs(actor_id,action,target_id) SELECT $2,'revoke',id FROM i").bind(target).bind(id).execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(Json(json!({})))
@@ -208,7 +191,7 @@ async fn manage(
     Path(target): Path<Uuid>,
     Json(x): Json<Manage>,
 ) -> Result<Json<Value>, Error> {
-    let (mut tx, id) = crate::modules::identity::access::operator(&a, &h).await?;
+    let (mut tx, id) = super::access::operator(&a, &h).await?;
     if let Some(state) = x.state {
         if target == id || !matches!(state.as_str(), "active" | "suspended") {
             return Err(forbidden());

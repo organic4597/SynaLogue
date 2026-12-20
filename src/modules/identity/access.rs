@@ -12,6 +12,6 @@ pub(crate) async fn operator(a: &App, h: &HeaderMap) -> Result<(Tx, Uuid), Error
     {
         return Err(forbidden());
     }
-    crate::stepup::require(&mut tx, id).await?;
+    super::stepup::require(&mut tx, id).await?;
     Ok((tx, id))
 }
