@@ -1,9 +1,11 @@
 import { createPortal } from 'react-dom';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { basicSetup } from 'codemirror';
+import { minimalSetup } from 'codemirror';
 import { EditorView, keymap, placeholder, type ViewUpdate } from '@codemirror/view';
-import { Compartment, EditorSelection, EditorState } from '@codemirror/state';
-import { markdown } from '@codemirror/lang-markdown';
+import { Compartment, EditorSelection, EditorState, Prec, Transaction } from '@codemirror/state';
+import { FormatButtons, formats, formatSelection, writingStyle, WritingPopup } from './WritingTools';
+import { liveBlocks } from './liveBlocks';
+import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
@@ -157,7 +159,13 @@ const SLASH_ITEMS: SlashItem[] = [
     label: '체크리스트',
     keywords: 'todo task check 할일 체크리스트',
     description: '할 일 목록 삽입',
-    snippet: '- [ ] 첫 번째 작업\n- [ ] 두 번째 작업\n',
+    snippet: '- [ ] ',
+  },
+  {
+    id: 'list', label: '글머리 목록', keywords: 'list bullet 목록', description: '기호로 시작하는 목록', snippet: '- ',
+  },
+  {
+    id: 'number', label: '번호 목록', keywords: 'number ordered list 순서', description: '숫자로 시작하는 목록', snippet: '1. ',
   },
   {
     id: 'table',
@@ -1092,7 +1100,7 @@ export default function Editor({ me }: { me: Me }) {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const [viewMode, setViewMode] = useState<ViewMode>('split');
+  const [viewMode, setViewMode] = useState<ViewMode>('edit');
   const [lease, setLease] = useState<EditLease | null>(null);
   const [leaseStatus, setLeaseStatus] = useState<LeaseStatus>('none');
   const [saveStatus, setSaveStatus] = useState<SaveStatus>('saved');
@@ -1128,6 +1136,13 @@ export default function Editor({ me }: { me: Me }) {
   const [byteMetaMap, setByteMetaMap] = useState<Record<string, ByteMeta>>({});
 
   // Refs for stable closures, CodeMirror integration, and leak-free lease management
+  const titleInput = useRef<HTMLInputElement>(null);
+  const newNoteId = useRef<string | null>(null);
+  const [selectionPos, setSelectionPos] = useState<number | null>(null);
+  const closePopup = useCallback(() => {
+    setSelectionPos(null);
+    setSlashMenu(prev => prev.open ? { ...prev, open: false } : prev);
+  }, []);
   const editorHostRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
   const readOnlyCompRef = useRef<Compartment>(new Compartment());
@@ -1332,6 +1347,7 @@ export default function Editor({ me }: { me: Me }) {
     try {
       view.dispatch({
         changes: { from: 0, to: current.length, insert: nextText },
+        annotations: Transaction.addToHistory.of(false),
       });
     } finally {
       externalSyncRef.current = false;
@@ -1814,7 +1830,7 @@ export default function Editor({ me }: { me: Me }) {
 
   const applySlashItem = useCallback((item: SlashItem, customRange?: { from: number; to: number }) => {
     const view = viewRef.current;
-    if (!view || view.state.readOnly) return;
+    if (!view || view.state.readOnly || view.composing) return;
     const sel = view.state.selection.main;
     const from = customRange ? customRange.from : sel.from;
     const to = customRange ? customRange.to : sel.to;
@@ -1832,6 +1848,11 @@ export default function Editor({ me }: { me: Me }) {
   }, []);
 
   onSlashKeyRef.current = (key: string) => {
+    if (!editorEditable || viewRef.current?.composing) return false;
+    if (key === 'Escape' && selectionPos !== null) {
+      closePopup();
+      return true;
+    }
     if (!slashMenu.open) return false;
     if (key === 'Escape') {
       setSlashMenu((prev) => ({ ...prev, open: false }));
@@ -1873,7 +1894,7 @@ export default function Editor({ me }: { me: Me }) {
     const line = view.state.doc.lineAt(head);
     const beforeCursor = line.text.slice(0, head - line.from);
     const slashMatch = beforeCursor.match(/(?:^|\s)(\/[^\s/]*)$/);
-    if (slashMatch) {
+    if (slashMatch && view.state.selection.main.empty) {
       const token = slashMatch[1];
       setSlashMenu({
         open: true,
@@ -1898,6 +1919,13 @@ export default function Editor({ me }: { me: Me }) {
     if (viewRef.current) return;
 
     const updateListener = EditorView.updateListener.of((update: ViewUpdate) => {
+      if (update.selectionSet || update.docChanged) {
+        const range = update.state.selection.main;
+        setSelectionPos(!range.empty && !update.state.readOnly && !update.view.composing ? range.from : null);
+        if (!update.docChanged || externalSyncRef.current) {
+          setSlashMenu(prev => prev.open ? { ...prev, open: false } : prev);
+        }
+      }
       if (update.selectionSet) {
         onUserActivityRef.current();
       }
@@ -1907,6 +1935,9 @@ export default function Editor({ me }: { me: Me }) {
     });
 
     const customKeymap = keymap.of([
+      ...formats.map(({ key, marker }) => ({
+        key: `Mod-${key}`, run: (view: EditorView) => formatSelection(view, marker),
+      })),
       {
         key: 'Mod-s',
         preventDefault: true,
@@ -1964,31 +1995,17 @@ export default function Editor({ me }: { me: Me }) {
     const state = EditorState.create({
       doc: bodyRef.current,
       extensions: [
-        customKeymap,
-        basicSetup,
+        Prec.highest(customKeymap),
+        minimalSetup,
+        liveBlocks,
+        writingStyle,
         EditorView.contentAttributes.of({"aria-label":"마크다운 본문"}),
-        markdown(),
+        markdown({ base: markdownLanguage }),
         EditorView.lineWrapping,
-        placeholder('마크다운으로 문서를 작성하세요. "/"를 입력하면 블록을 빠르게 삽입할 수 있습니다.'),
+        placeholder('내용을 입력하거나 / 로 블록을 추가하세요.'),
         readOnlyCompRef.current.of(EditorState.readOnly.of(!editorEditable)),
         editableCompRef.current.of(EditorView.editable.of(editorEditable)),
         updateListener,
-        EditorView.theme({
-          '&': {
-            height: '100%',
-            minHeight: '380px',
-            fontSize: '0.95rem',
-            border: '1px solid var(--syna-border)',
-            borderRadius: '6px',
-          },
-          '.cm-scroller': {
-            fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
-            lineHeight: '1.6',
-          },
-          '.cm-content': {
-            padding: '0.75rem 0',
-          },
-        }),
       ],
     });
 
@@ -1996,10 +2013,11 @@ export default function Editor({ me }: { me: Me }) {
     viewRef.current = view;
 
     return () => {
+      closePopup();
       view.destroy();
       viewRef.current = null;
     };
-  }, [viewMode === 'preview' ? 'hidden' : 'shown', selectedNote ? 'has' : 'none']); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [viewMode === 'preview' ? 'hidden' : 'shown', selectedNote?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Reconfigure readOnly state dynamically
   useEffect(() => {
@@ -2019,6 +2037,13 @@ export default function Editor({ me }: { me: Me }) {
       syncEditorContent(body);
     }
   }, [viewMode, body, syncEditorContent]);
+
+  useEffect(() => {
+    if (selectedNote && newNoteId.current === selectedNote.id && title === selectedNote.title && editorEditable) {
+      titleInput.current?.select();
+      newNoteId.current = null;
+    }
+  }, [selectedNote, title, editorEditable]);
 
   const handleTitleChange = (nextTitle: string) => {
     setTitle(nextTitle);
@@ -2048,6 +2073,10 @@ export default function Editor({ me }: { me: Me }) {
         setAllNotes((prev) => [created, ...prev]);
         setNotes((prev) => [created, ...prev]);
         setSidebarTab('active');
+        if (!initialBody && !importedMeta && initialTitle === '새 문서') {
+          newNoteId.current = created.id;
+          setViewMode('edit');
+        }
         setSelectedId(created.id);
         setNotice(`새 문서 "${created.title}"을(를) 만들었습니다.`);
         return created;
@@ -2590,44 +2619,27 @@ export default function Editor({ me }: { me: Me }) {
       {/* Main Workspace */}
       <section className="stack" style={{ flex: 1, minWidth: 0, gap: '0.75rem' }}>
         {/* Notifications */}
-        {error && (
-          <div
-            role="alert"
-            className="panel row"
-            style={{
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              borderColor: 'var(--syna-danger-border)', background: 'var(--syna-danger-bg)',
-              padding: '0.55rem 0.75rem',
-            }}
-          >
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
-              <AlertTriangle size={16} style={{ color: "var(--syna-danger)" }} aria-hidden="true" />
-              {error}
-            </span>
-            <button type="button" onClick={() => setError(null)} aria-label="오류 닫기">
-              <X size={14} aria-hidden="true" />
-            </button>
-          </div>
-        )}
-
-        {notice && (
-          <div
-            role="status"
-            aria-live="polite"
-            className="panel row"
-            style={{
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              borderColor: 'var(--syna-border-strong)', background: 'var(--syna-accent-soft)',
-              padding: '0.45rem 0.75rem',
-              fontSize: '0.88rem',
-            }}
-          >
-            <span>{notice}</span>
-            <button type="button" onClick={() => setNotice(null)} aria-label="알림 닫기">
-              <X size={14} aria-hidden="true" />
-            </button>
+        {(error || notice) && (
+          <div className="workspace-toast-stack">
+            {error && (
+              <div role="alert" className="workspace-toast is-error">
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
+                  <AlertTriangle size={16} style={{ color: "var(--syna-danger)" }} aria-hidden="true" />
+                  {error}
+                </span>
+                <button type="button" onClick={() => setError(null)} aria-label="오류 닫기">
+                  <X size={14} aria-hidden="true" />
+                </button>
+              </div>
+            )}
+            {notice && (
+              <div role="status" aria-live="polite" className="workspace-toast">
+                <span>{notice}</span>
+                <button type="button" onClick={() => setNotice(null)} aria-label="알림 닫기">
+                  <X size={14} aria-hidden="true" />
+                </button>
+              </div>
+            )}
           </div>
         )}
 
@@ -2832,70 +2844,7 @@ export default function Editor({ me }: { me: Me }) {
               </div>
             )}
 
-            {/* Document Header: Editable Title + Primary Actions */}
-            <div className="panel stack document-heading" style={{ gap: '0.6rem' }}>
-              <div className="row" style={{ alignItems: 'center', gap: '0.5rem' }}>
-                <input
-                  type="text"
-                  value={title}
-                  onChange={(e) => handleTitleChange(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      viewRef.current?.focus();
-                    }
-                  }}
-                  readOnly={!editorEditable}
-                  aria-label="문서 제목"
-                  placeholder="문서 제목을 입력하세요"
-                  style={{
-                    flex: 1,
-                    minWidth: '180px',
-                  }}
-                />
-
-                {canModifyCurrent && selectedNote.approval_required ? (
-                  <button
-                    type="button"
-                    className="primary"
-                    disabled={proposalSubmitting}
-                    onClick={() => void performSave({ manual: true })}
-                    style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
-                  >
-                    <Send size={14} aria-hidden="true" />
-                    {proposalSubmitting ? '제출 중...' : '변경 제안 제출'}
-                  </button>
-                ) : (
-                  canModifyCurrent && (
-                    <button
-                      type="button"
-                      className="primary"
-                      disabled={saveStatus === 'saving'}
-                      onClick={() => void performSave({ manual: true })}
-                      style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
-                    >
-                      <Save size={14} aria-hidden="true" />
-                      저장
-                    </button>
-                  )
-                )}
-
-                {canModifyCurrent &&
-                  !selectedNote.approval_required &&
-                  (leaseStatus === 'error' || leaseStatus === 'idle_released') && (
-                    <button
-                      type="button"
-                      onClick={() => void acquireLease(selectedNote)}
-                      style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}
-                    >
-                      <Lock size={14} aria-hidden="true" />
-                      잠금 재획득
-                    </button>
-                  )}
-
-
-              </div>
-
+            <div className="stack document-heading" style={{ gap: '0.6rem' }}>
               {/* Status & View Mode Bar */}
               <div
                 className="row"
@@ -2907,6 +2856,44 @@ export default function Editor({ me }: { me: Me }) {
                 }}
               >
                 <div className="row" style={{ gap: '0.6rem', alignItems: 'center' }}>
+                  {canModifyCurrent && selectedNote.approval_required ? (
+                    <button
+                      type="button"
+                      className="primary"
+                      disabled={proposalSubmitting}
+                      onClick={() => void performSave({ manual: true })}
+                      style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
+                    >
+                      <Send size={14} aria-hidden="true" />
+                      {proposalSubmitting ? '제출 중...' : '변경 제안 제출'}
+                    </button>
+                  ) : (
+                    canModifyCurrent && (
+                      <button
+                        type="button"
+                        className="primary"
+                        disabled={saveStatus === 'saving'}
+                        onClick={() => void performSave({ manual: true })}
+                        style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
+                      >
+                        <Save size={14} aria-hidden="true" />
+                        저장
+                      </button>
+                    )
+                  )}
+
+                  {canModifyCurrent &&
+                    !selectedNote.approval_required &&
+                    (leaseStatus === 'error' || leaseStatus === 'idle_released') && (
+                      <button
+                        type="button"
+                        onClick={() => void acquireLease(selectedNote)}
+                        style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}
+                      >
+                        <Lock size={14} aria-hidden="true" />
+                        잠금 재획득
+                      </button>
+                    )}
                   <span>v{selectedNote.version}</span>
                   <span
                     className="muted"
@@ -3064,12 +3051,16 @@ export default function Editor({ me }: { me: Me }) {
                     fontSize: '0.78rem',
                   }}
                 >
+                  <FormatButtons viewRef={viewRef} />
                   <button
                     type="button"
                     onClick={() => {
                       const view = viewRef.current;
-                      if (!view) return;
+                      if (!view || view.state.readOnly) return;
+                      view.focus();
+                      setSelectionPos(null);
                       const sel = view.state.selection.main;
+                      view.dispatch({ effects: EditorView.scrollIntoView(sel.to, { y: 'center' }) });
                       setSlashMenu((prev) => ({
                         open: !prev.open,
                         query: '',
@@ -3253,63 +3244,37 @@ export default function Editor({ me }: { me: Me }) {
               )}
             </div>
 
-            {/* Slash Insert Menu */}
-            {slashMenu.open && editorEditable && (
-              <div
-                className="panel stack"
-                role="listbox"
-                aria-label="슬래시 블록 삽입 메뉴"
-                style={{ padding: '0.5rem', gap: '0.3rem', maxHeight: '240px', overflowY: 'auto' }}
-              >
-                <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span className="muted" style={{ fontSize: '0.78rem' }}>
-                    슬래시 삽입 {slashMenu.query ? `("/${slashMenu.query}")` : '(↑/↓ 이동, Enter 삽입)'}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setSlashMenu((prev) => ({ ...prev, open: false }))}
-                    aria-label="슬래시 메뉴 닫기"
-                  >
-                    <X size={13} aria-hidden="true" />
-                  </button>
-                </div>
-                {filteredSlashItems.length === 0 ? (
-                  <span className="muted" style={{ fontSize: '0.82rem' }}>
-                    일치하는 블록이 없습니다.
-                  </span>
-                ) : (
-                  <div
-                    style={{
-                      display: 'grid',
-                      gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 185px), 1fr))',
-                      gap: '0.3rem',
-                    }}
-                  >
-                    {filteredSlashItems.map((item, idx) => (
-                      <button
-                        key={item.id}
-                        type="button"
-                        role="option"
-                        aria-selected={idx === slashMenu.activeIndex}
-                        className={idx === slashMenu.activeIndex ? 'selected' : ''}
-                        onClick={() =>
-                          applySlashItem(item, { from: slashMenu.from, to: slashMenu.to })
-                        }
-                        style={{ textAlign: 'left', padding: '0.4rem 0.55rem' }}
-                      >
-                        <div style={{ fontWeight: 600, fontSize: '0.84rem' }}>{item.label}</div>
-                        <div className="muted" style={{ fontSize: '0.74rem' }}>
-                          {item.description}
-                        </div>
-                      </button>
-                    ))}
+            {editorEditable && viewRef.current && viewMode !== 'preview' && (
+              slashMenu.open ? (
+                <WritingPopup view={viewRef.current} pos={slashMenu.to} close={closePopup}
+                  active={filteredSlashItems.length ? slashMenu.activeIndex : undefined}>
+                  <div className="row">
+                    <span className="muted">↑ ↓ 선택 · Enter 삽입</span>
+                    <button type="button" aria-label="슬래시 메뉴 닫기" onClick={closePopup}>
+                      <X size={16} aria-hidden="true" />
+                    </button>
                   </div>
-                )}
-              </div>
+                  {filteredSlashItems.length === 0 ? <p role="status">일치하는 블록이 없습니다.</p> : (
+                    <div id="writing-options" role="listbox" aria-label="슬래시 블록 삽입 메뉴">
+                      {filteredSlashItems.map((item, idx) => (
+                        <button key={item.id} type="button" role="option" id={`writing-option-${idx}`}
+                          tabIndex={-1} aria-selected={idx === slashMenu.activeIndex}
+                          onClick={() => applySlashItem(item, { from: slashMenu.from, to: slashMenu.to })}>
+                          <strong>{item.label}</strong>
+                          <span className="muted">{item.description}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </WritingPopup>
+              ) : selectionPos !== null && (
+                <WritingPopup view={viewRef.current} pos={selectionPos} above close={closePopup}>
+                  <div role="group" aria-label="선택 서식"><FormatButtons viewRef={viewRef} /></div>
+                </WritingPopup>
+              )
             )}
 
-            {/* Editor + Preview Area */}
-            <div
+            <div className={`writing-page writing-${viewMode}`}
               style={{
                 display: 'grid',
                 gridTemplateColumns:
@@ -3320,17 +3285,33 @@ export default function Editor({ me }: { me: Me }) {
             >
               {viewMode !== 'preview' && (
                 <div className="stack" style={{ minWidth: 0, gap: '0.35rem' }}>
+                  <input
+                    type="text"
+                    ref={titleInput}
+                    className="writing-title"
+                    value={title}
+                    onChange={event => handleTitleChange(event.target.value)}
+                    onKeyDown={event => {
+                      if (event.key === 'Enter' && !event.nativeEvent.isComposing && event.keyCode !== 229) {
+                        event.preventDefault();
+                        viewRef.current?.focus();
+                      }
+                    }}
+                    readOnly={!editorEditable}
+                    aria-label="문서 제목"
+                    placeholder="제목 없음"
+                  />
                   <div
                     ref={editorHostRef}
                     aria-label="마크다운 편집기"
-                    style={{ minHeight: '400px', height: '100%' }}
+                    className="writing-body"
                   />
                   <div className="row muted" style={{ fontSize: '0.76rem', justifyContent: 'space-between' }}>
                     <span>
                       {docStats.lines}줄 · {docStats.words}단어 · {docStats.chars}자
                     </span>
                     <span>
-                      단축키: Ctrl/Cmd+S 저장 · Ctrl/Cmd+F 찾기 · Alt+↑/↓ 줄 이동 · Shift+Alt+↑/↓ 블록 이동
+                      Ctrl/Cmd+B 굵게 · Ctrl/Cmd+I 기울임 · Ctrl/Cmd+S 저장 · Ctrl/Cmd+F 찾기 · Alt+↑/↓ 줄 이동 · Shift+Alt+↑/↓ 블록 이동
                     </span>
                   </div>
                 </div>
