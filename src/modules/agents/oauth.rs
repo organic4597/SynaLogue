@@ -161,9 +161,9 @@ pub(super) async fn oauth_authorize_redirect(Query(q): Query<AuthorizeQuery>) ->
         }
     }
     let target = if pairs.is_empty() {
-        "/#에이전트인증".to_string()
+        "/#agent-oauth".to_string()
     } else {
-        format!("/#에이전트인증?{}", pairs.join("&"))
+        format!("/#agent-oauth?{}", pairs.join("&"))
     };
     Redirect::temporary(&target)
 }
