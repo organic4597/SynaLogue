@@ -1,4 +1,8 @@
 import ServerSettings, { preferredChannel } from './ServerSettings';
+import { Badge } from '@astryxdesign/core/Badge';
+import { Bot } from 'lucide-react';
+import type { ServerAgent } from '../agents/ServerAgentsPanel';
+import { TaskHandoffBox, type HandoffItem } from '../agents/TaskHandoffBox';
 import Teamfiles from "./Teamfiles";
 import Threads from "./Threads";
 import {
@@ -86,9 +90,19 @@ export interface ServerDetail {
   tasks: Task[];
 }
 
+interface MessageAgent {
+  id: string;
+  name: string;
+  slug: string;
+  role: string;
+  origin_label: string;
+}
+
 interface Message {
   id: string;
   author_id: string;
+  agent_session_id?: string | null;
+  agent?: MessageAgent | null;
   body: string;
   reply_to: string | null;
   created_at: string;
@@ -169,6 +183,8 @@ export default function Team({ me }: { me: Me }) {
   const [detail, setDetail] = useState<ServerDetail | null>(null);
   const [selectedChannelId, setSelectedChannelId] = useState<string | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
+  const [serverAgents, setServerAgents] = useState<ServerAgent[]>([]);
+  const [handoffs, setHandoffs] = useState<HandoffItem[]>([]);
   const [activeTab, setActiveTab] = useState<ViewTab>('chat');
   useEffect(() => closeInspector, [selectedServerId, selectedChannelId, activeTab, closeInspector]);
 
@@ -303,13 +319,20 @@ export default function Team({ me }: { me: Me }) {
   const mentionCandidates = useMemo(() => {
     if (!mentionToken) return [];
     const q = mentionToken.query;
-    return activeEligibleMembers
+    const memberHits = activeEligibleMembers
       .filter(
         (m) =>
           m.username.toLowerCase().includes(q) || m.display_name.toLowerCase().includes(q)
-      )
-      .slice(0, 6);
-  }, [mentionToken, activeEligibleMembers]);
+      );
+    const agentHits: Member[] = serverAgents
+      .filter((a) => a.slug.toLowerCase().includes(q) || a.name.toLowerCase().includes(q))
+      .map((a) => ({
+        id: `agent:${a.id}`,
+        username: a.slug,
+        display_name: `${a.name} · 에이전트`,
+      }));
+    return [...agentHits, ...memberHits].slice(0, 6);
+  }, [mentionToken, activeEligibleMembers, serverAgents]);
 
   useEffect(() => {
     setMentionIdx(0);
@@ -362,6 +385,8 @@ export default function Team({ me }: { me: Me }) {
       const data = await api<ServerDetail>(`/servers/${sid}`);
       if (reqId !== detailReqRef.current) return;
       setDetail(data);
+      api<ServerAgent[]>(`/servers/${sid}/agents`).then(setServerAgents).catch(() => setServerAgents([]));
+      api<HandoffItem[]>(`/servers/${sid}/handoffs`).then(setHandoffs).catch(() => setHandoffs([]));
       const preferred = preferredChannel(me.id, sid, data);
       const requestedChan = decodeURIComponent(location.hash.slice(1)).split('/')[2];
       setSelectedChannelId((prev) => {
@@ -1293,13 +1318,26 @@ export default function Team({ me }: { me: Me }) {
                               className={isHighlighted ? 'panel selected stack' : 'panel stack'}
                             >
                               <span className="message-avatar" aria-hidden="true">
-                                {Array.from(author?.display_name || '멤버')[0]}
+                                {msg.agent ? <Bot size={15} /> : Array.from(author?.display_name || '멤버')[0]}
                               </span>
                               <div className="row">
                                 <strong>
-                                  {author ? author.display_name : '멤버'}
+                                  {msg.agent ? msg.agent.name : (author ? author.display_name : '멤버')}
                                 </strong>
-                                {author && <small className="muted">@{author.username}</small>}
+                                {msg.agent ? (
+                                  <>
+                                    <Badge
+                                      variant="info"
+                                      icon={<Bot size={11} aria-hidden="true" />}
+                                      label={`에이전트 · @${msg.agent.slug} · ${msg.agent.role}`}
+                                    />
+                                    {msg.agent.origin_label && (
+                                      <small className="muted">{msg.agent.origin_label}</small>
+                                    )}
+                                  </>
+                                ) : (
+                                  author && <small className="muted">@{author.username}</small>
+                                )}
                                 <small className="muted">
                                   <time dateTime={msg.created_at}>{formatTime(msg.created_at)}</time>
                                 </small>
@@ -1596,6 +1634,22 @@ export default function Team({ me }: { me: Me }) {
                               원본 메시지
                             </button>
                           </div>
+                          {selectedServer && (
+                            <TaskHandoffBox
+                              serverId={selectedServer.id}
+                              taskId={t.id}
+                              channelId={t.channel_id}
+                              disabled={archived}
+                              agents={serverAgents}
+                              handoffs={handoffs.filter((h) => h.task_id === t.id)}
+                              onChanged={() => {
+                                api<HandoffItem[]>(`/servers/${selectedServer.id}/handoffs`)
+                                  .then(setHandoffs)
+                                  .catch(() => {});
+                                window.dispatchEvent(new Event('sync'));
+                              }}
+                            />
+                          )}
                         </article>
                       );
                     })

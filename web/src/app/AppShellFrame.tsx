@@ -33,6 +33,7 @@ import { Brand } from "./LoginView";
 import { CommandPalette } from "./CommandPalette";
 import { useColorMode } from "./ThemeContext";
 import { useWorkspaceShell } from "./InspectorContext";
+import { MyAgentsSection } from "../features/agents/MyAgentsSection";
 
 const AccountDelete = lazy(() => import("../features/security/AccountDelete"));
 
@@ -266,6 +267,8 @@ export function AppShellFrame({
           <div className="quota-fill" style={{ width: `${quotaPct}%` }} />
         </div>
       </div>
+
+      <MyAgentsSection onNavigate={() => { setProfileOpen(false); setMobileDrawerOpen(false); }} />
 
       <div className="row" style={{ justifyContent: "space-between" }}>
         <span className="muted" style={{ fontSize: "0.84rem" }}>

@@ -28,9 +28,10 @@ const Notifications = lazy(
 const Search = lazy(() => import("./features/search/Search"));
 const Support = lazy(() => import("./features/support/Support"));
 const Stepup = lazy(() => import("./features/security/Stepup"));
+const AgentOAuthConsent = lazy(() => import("./features/agents/AgentOAuthConsent"));
 
 function route() {
-  return decodeURIComponent(location.hash.slice(1).split("/")[0]) || "홈";
+  return decodeURIComponent(location.hash.slice(1).split(/[/?]/)[0]) || "홈";
 }
 
 function App() {
@@ -124,8 +125,9 @@ function App() {
       : {}),
   };
 
-  const activePage = Object.hasOwn(pages, page) ? page : "홈";
-  const Page = pages[activePage];
+  const isAgentConsent = page === "agent-oauth" || page === "에이전트인증";
+  const activePage = isAgentConsent ? "홈" : (Object.hasOwn(pages, page) ? page : "홈");
+  const Page = isAgentConsent ? AgentOAuthConsent : pages[activePage];
 
   return (
     <AppShellFrame
