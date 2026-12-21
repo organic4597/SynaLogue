@@ -28,6 +28,10 @@ pub(crate) fn unauthorized() -> Error {
     Error(StatusCode::UNAUTHORIZED, "로그인이 필요합니다.")
 }
 
+pub(crate) fn too_many(msg: &'static str) -> Error {
+    Error(StatusCode::TOO_MANY_REQUESTS, msg)
+}
+
 impl IntoResponse for Error {
     fn into_response(self) -> Response {
         (self.0, Json(json!({"error": self.1}))).into_response()

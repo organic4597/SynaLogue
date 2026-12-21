@@ -21,7 +21,7 @@
 .server-settings .scroll { overflow: visible; max-height: none; }
 .server-settings label.row { display: flex; justify-content: start; }
 .server-settings :is(input:not([type="checkbox"]), select) { width: 100%; }
-.server-settings [role="tablist"] { display: grid; grid-template-columns: repeat(3, 1fr); }
+.server-settings [role="tablist"] { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .server-settings [role="tab"] { padding-inline: 2px; white-space: normal; }
 .server-settings button:disabled { cursor: not-allowed; }
 .server-settings select { cursor: pointer; }

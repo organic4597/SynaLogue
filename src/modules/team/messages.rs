@@ -5,7 +5,11 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::platform::{App, Error, auth, bad, conflict, missing};
+use crate::modules::agents::{
+    enforce_agent_channel_scope, enforce_agent_rate_limit, enforce_agent_turn_limit,
+    enqueue_message_events,
+};
+use crate::platform::{App, Error, auth_actor, bad, conflict, missing};
 
 use super::context::{escape_like, parse_opt_uuid, parse_uuid};
 
@@ -42,7 +46,9 @@ pub(super) async fn list_messages(
             .filter(|s| !s.is_empty())
             .map(escape_like);
 
-    let (mut tx, _uid) = auth(&a, &h).await?;
+    let (mut tx, actor) = auth_actor(&a, &h).await?;
+    enforce_agent_channel_scope(&mut tx, &actor, sid, cid, "chat:read").await?;
+
     let exists: Option<Uuid> =
         sqlx::query_scalar("SELECT id FROM app.team_channels WHERE id = $1 AND server_id = $2")
             .bind(cid)
@@ -59,6 +65,14 @@ pub(super) async fn list_messages(
              jsonb_build_object(
                'id', m.id,
                'author_id', m.author_id,
+               'agent_session_id', m.agent_session_id,
+               'agent', CASE WHEN ag.id IS NOT NULL THEN jsonb_build_object(
+                 'id', ag.id,
+                 'name', ag.name,
+                 'slug', ag.slug,
+                 'role', ag.role,
+                 'origin_label', ag.origin_label
+               ) ELSE NULL END,
                'body', m.body,
                'reply_to', m.reply_to,
                'created_at', m.created_at,
@@ -69,14 +83,15 @@ pub(super) async fn list_messages(
            '[]'::jsonb
          )
          FROM (
-           SELECT id, author_id, body, reply_to, created_at, seq
+           SELECT id, author_id, agent_session_id, body, reply_to, created_at, seq
            FROM app.team_messages
            WHERE server_id = $1
              AND channel_id = $2
-             AND ($3::text IS NULL OR body ILIKE $3::text ESCAPE '\\')
+             AND ($3::text IS NULL OR body ILIKE $3::text ESCAPE '\')
            ORDER BY seq DESC
            LIMIT 200
-         ) m",
+         ) m
+         LEFT JOIN app.agent_sessions ag ON ag.id = m.agent_session_id",
     )
     .bind(sid)
     .bind(cid)
@@ -105,7 +120,12 @@ pub(super) async fn create_message(
         return Err(bad("메시지는 10000자 이하이어야 합니다."));
     }
 
-    let (mut tx, uid) = auth(&a, &h).await?;
+    let (mut tx, actor) = auth_actor(&a, &h).await?;
+    let uid = actor.user_id;
+    let agent_id = actor.agent_id();
+    enforce_agent_channel_scope(&mut tx, &actor, sid, cid, "chat:write").await?;
+    enforce_agent_rate_limit(&mut tx, &actor).await?;
+    enforce_agent_turn_limit(&mut tx, &actor, sid, cid, reply_to).await?;
 
     let archived: Option<bool> = sqlx::query_scalar(
         "SELECT COALESCE(p.archived, false)
@@ -127,6 +147,7 @@ pub(super) async fn create_message(
         "SELECT jsonb_build_object(
            'id', id,
            'author_id', author_id,
+           'agent_session_id', agent_session_id,
            'body', body,
            'reply_to', reply_to,
            'created_at', created_at,
@@ -173,12 +194,13 @@ pub(super) async fn create_message(
 
     let inserted = sqlx::query_scalar::<_, Value>(
         "INSERT INTO app.team_messages
-           (server_id, channel_id, author_id, body, reply_to, client_id, seq)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)
+           (server_id, channel_id, author_id, agent_session_id, body, reply_to, client_id, seq)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
          ON CONFLICT (channel_id, author_id, client_id) DO NOTHING
          RETURNING jsonb_build_object(
            'id', id,
            'author_id', author_id,
+           'agent_session_id', agent_session_id,
            'body', body,
            'reply_to', reply_to,
            'created_at', created_at,
@@ -188,6 +210,7 @@ pub(super) async fn create_message(
     .bind(sid)
     .bind(cid)
     .bind(uid)
+    .bind(agent_id)
     .bind(&x.body)
     .bind(reply_to)
     .bind(client_id)
@@ -195,13 +218,27 @@ pub(super) async fn create_message(
     .fetch_optional(&mut *tx)
     .await?;
 
-    let msg = match inserted {
-        Some(v) => v,
+    let mut notified_agents = Vec::new();
+    let mut msg = match inserted {
+        Some(v) => {
+            if let Some(mid) = v
+                .get("id")
+                .and_then(Value::as_str)
+                .and_then(|s| Uuid::parse_str(s).ok())
+            {
+                notified_agents = enqueue_message_events(
+                    &mut tx, sid, cid, mid, reply_to, uid, agent_id, &x.body,
+                )
+                .await?;
+            }
+            v
+        }
         None => {
             sqlx::query_scalar::<_, Value>(
                 "SELECT jsonb_build_object(
                'id', id,
                'author_id', author_id,
+               'agent_session_id', agent_session_id,
                'body', body,
                'reply_to', reply_to,
                'created_at', created_at,
@@ -218,8 +255,24 @@ pub(super) async fn create_message(
         }
     };
 
+    if let Some(obj) = msg.as_object_mut() {
+        let agent_val = actor.agent.as_ref().map(|ag| {
+            serde_json::json!({
+                "id": ag.session_id,
+                "name": ag.name,
+                "slug": ag.slug,
+                "role": ag.role,
+                "origin_label": ag.origin_label,
+            })
+        });
+        obj.insert("agent".to_string(), agent_val.unwrap_or(Value::Null));
+    }
+
     tx.commit().await?;
     let _ = a.updates.send(cid);
+    for aid in notified_agents {
+        let _ = a.updates.send(aid);
+    }
     Ok(Json(msg))
 }
 
@@ -235,7 +288,10 @@ pub(super) async fn mark_read(
         return Err(bad("읽음 순번은 0 이상이어야 합니다."));
     }
 
-    let (mut tx, uid) = auth(&a, &h).await?;
+    let (mut tx, actor) = auth_actor(&a, &h).await?;
+    let uid = actor.user_id;
+    enforce_agent_channel_scope(&mut tx, &actor, sid, cid, "chat:read").await?;
+
     let exists: Option<Uuid> =
         sqlx::query_scalar("SELECT id FROM app.team_channels WHERE id = $1 AND server_id = $2")
             .bind(cid)

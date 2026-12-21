@@ -6,7 +6,11 @@ use serde_json::{Value, json};
 use sqlx::Row;
 use uuid::Uuid;
 
-use crate::platform::{App, Error, auth, bad, conflict, forbidden, missing};
+use crate::modules::agents::{
+    enforce_agent_note_scope, enforce_agent_rate_limit, enqueue_proposal_decision,
+    is_protected_note_body,
+};
+use crate::platform::{App, Error, auth, auth_actor, bad, conflict, forbidden, missing};
 
 use super::notes::{
     check_idempotency, compute_request_hash, has_active_write_grant, insert_audit, lock_note,
@@ -50,7 +54,8 @@ pub(super) async fn list_proposals(
                      'title', p.title, \
                      'body', p.body, \
                      'version', p.base_version, \
-                     'mine', (p.author_id = $2) \
+                     'mine', (p.author_id = $2), \
+                     'agent_session_id', p.agent_session_id \
                  ) \
                  ORDER BY p.created_at DESC, p.id DESC \
              ), \
@@ -81,7 +86,11 @@ pub(super) async fn create_proposal(
     }
     let idem_key = parse_optional_idempotency_key(&h)?;
 
-    let (mut tx, uid) = auth(&a, &h).await?;
+    let (mut tx, actor) = auth_actor(&a, &h).await?;
+    let uid = actor.user_id;
+    let agent_id = actor.agent_id();
+    enforce_agent_note_scope(&mut tx, &actor, note_id, true).await?;
+    enforce_agent_rate_limit(&mut tx, &actor).await?;
 
     let note = lock_note(&mut tx, note_id).await?;
     if !has_active_write_grant(&mut tx, note_id, note.owner_id, uid).await? {
@@ -92,7 +101,8 @@ pub(super) async fn create_proposal(
             "휴지통에 있는 노트에는 수정 제안을 제출할 수 없습니다.",
         ));
     }
-    if !note.approval_required {
+    let protected = is_protected_note_body(&note.body) || is_protected_note_body(&x.body);
+    if !note.approval_required && !(agent_id.is_some() && protected) {
         return Err(bad(
             "승인이 필요한 노트에만 수정 제안을 제출할 수 있습니다.",
         ));
@@ -124,13 +134,14 @@ pub(super) async fn create_proposal(
 
     let proposal_id: Uuid = sqlx::query_scalar(
         "INSERT INTO app.note_proposals \
-             (note_id, note_owner_id, author_id, base_version, title, body, status) \
-         VALUES ($1, $2, $3, $4, $5, $6, 'pending') \
+             (note_id, note_owner_id, author_id, agent_session_id, base_version, title, body, status) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending') \
          RETURNING id",
     )
     .bind(note_id)
     .bind(note.owner_id)
     .bind(uid)
+    .bind(agent_id)
     .bind(x.version)
     .bind(&title)
     .bind(&x.body)
@@ -183,9 +194,7 @@ pub(super) async fn review_proposal(
             "휴지통에 있는 노트의 수정 제안은 처리할 수 없습니다.",
         ));
     }
-    if !note.approval_required {
-        return Err(bad("승인이 필요한 노트가 아닙니다."));
-    }
+    let _ = note.approval_required;
 
     let op_name = format!("review_proposal:{proposal_id}");
     let req_hash = if let Some(ref key) = idem_key {
@@ -202,7 +211,7 @@ pub(super) async fn review_proposal(
     };
 
     let proposal = sqlx::query(
-        "SELECT author_id, base_version, title, body, status \
+        "SELECT author_id, agent_session_id, base_version, title, body, status \
          FROM app.note_proposals \
          WHERE id = $1 AND note_id = $2 \
          FOR UPDATE",
@@ -214,12 +223,16 @@ pub(super) async fn review_proposal(
     .ok_or_else(missing)?;
 
     let author_id: Uuid = proposal.try_get("author_id")?;
+    let prop_agent_id: Option<Uuid> = proposal.try_get("agent_session_id")?;
     let base_version: i32 = proposal.try_get("base_version")?;
     let prop_title: String = proposal.try_get("title")?;
     let prop_body: String = proposal.try_get("body")?;
     let status: String = proposal.try_get("status")?;
 
-    if author_id == uid {
+    if !note.approval_required && prop_agent_id.is_none() {
+        return Err(bad("승인이 필요한 노트가 아닙니다."));
+    }
+    if author_id == uid && prop_agent_id.is_none() {
         return Err(forbidden());
     }
     if status != "pending" {
@@ -246,8 +259,8 @@ pub(super) async fn review_proposal(
         .await?;
 
         sqlx::query(
-            "INSERT INTO app.note_versions (note_id, note_owner_id, version, title, body, author_id) \
-             VALUES ($1, $2, $3, $4, $5, $6)",
+            "INSERT INTO app.note_versions (note_id, note_owner_id, version, title, body, author_id, agent_session_id) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7)",
         )
         .bind(note_id)
         .bind(note.owner_id)
@@ -255,6 +268,7 @@ pub(super) async fn review_proposal(
         .bind(&prop_title)
         .bind(&prop_body)
         .bind(author_id)
+        .bind(prop_agent_id)
         .execute(&mut *tx)
         .await?;
 
@@ -319,6 +333,13 @@ pub(super) async fn review_proposal(
         .await?;
     }
 
+    if let Some(aid) = prop_agent_id {
+        enqueue_proposal_decision(&mut tx, aid, note_id, proposal_id, x.approve, uid).await?;
+    }
+
     tx.commit().await?;
+    if let Some(aid) = prop_agent_id {
+        let _ = a.updates.send(aid);
+    }
     Ok(Json(response))
 }

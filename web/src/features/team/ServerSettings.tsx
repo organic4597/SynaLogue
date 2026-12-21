@@ -2,9 +2,10 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'rea
 import { X } from 'lucide-react';
 import { api } from '../../lib/api';
 import type { Server, ServerDetail } from './Team';
+import { ServerAgentsPanel } from '../agents/ServerAgentsPanel';
 import './ServerSettings.css';
 
-const tabs = ['서버 정보', '멤버·초대', '프로젝트'];
+const tabs = ['서버 정보', '멤버·초대', '프로젝트', '에이전트'];
 const preferenceKey = (uid: string, sid: string) => `synalogue:default-channel:${uid}:${sid}`;
 
 export function preferredChannel(uid: string, sid: string, detail: ServerDetail) {
@@ -129,7 +130,7 @@ export default function ServerSettings({ server, uid, detail, members, projects,
           <p className="muted" id="channel-help">이 브라우저에서 내 계정으로 서버를 열 때 적용됩니다. 채널 링크는 해당 채널로 바로 연결됩니다.</p>
           {error && <p role="alert">{error}</p>}
           <p role="status">{status}</p>
-        </div> : <>{feedback}{tab === 1 ? members : projects}</>}
+        </div> : tab === 3 ? <ServerAgentsPanel serverId={server.id} uid={uid} isOwner={owner} projects={detail.projects} /> : <>{feedback}{tab === 1 ? members : projects}</>}
       </div>
     </dialog>
   );
