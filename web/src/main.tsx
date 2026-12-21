@@ -141,7 +141,7 @@ function App() {
         }
       }}
     >
-      <Suspense fallback={<div className="panel muted">화면을 여는 중…</div>}>
+      <Suspense fallback={<div className="route-loading muted" role="status">화면을 여는 중…</div>}>
         <Page key={me.id} me={me} />
       </Suspense>
     </AppShellFrame>

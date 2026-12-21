@@ -10,7 +10,7 @@ use crate::platform::{App, Error, auth, bad, conflict, missing};
 use super::context::{audit, parse_uuid, require_owner};
 
 #[derive(Deserialize)]
-pub(super) struct CreateServerIn {
+pub(super) struct ServerNameIn {
     name: String,
 }
 
@@ -37,18 +37,48 @@ pub(super) async fn list_servers(State(a): State<App>, h: HeaderMap) -> Result<J
     Ok(Json(rows))
 }
 
-pub(super) async fn create_server(
-    State(a): State<App>,
-    h: HeaderMap,
-    Json(x): Json<CreateServerIn>,
-) -> Result<Json<Value>, Error> {
-    let name = x.name.trim();
+fn server_name(raw: &str) -> Result<&str, Error> {
+    let name = raw.trim();
     if name.is_empty() {
         return Err(bad("서버 이름을 입력해 주세요."));
     }
     if name.chars().count() > 100 {
         return Err(bad("서버 이름은 100자 이하이어야 합니다."));
     }
+    Ok(name)
+}
+
+pub(super) async fn rename_server(
+    State(a): State<App>,
+    h: HeaderMap,
+    Path(sid_raw): Path<String>,
+    Json(x): Json<ServerNameIn>,
+) -> Result<Json<Value>, Error> {
+    let sid = parse_uuid(&sid_raw, "서버 ID 형식이 올바르지 않습니다.")?;
+    let (mut tx, uid) = auth(&a, &h).await?;
+    require_owner(&mut tx, sid, uid).await?;
+    let name = server_name(&x.name)?;
+    let server = sqlx::query_scalar::<_, Value>(
+        "UPDATE app.team_servers SET name = $1 WHERE id = $2 AND owner_id = $3
+         RETURNING jsonb_build_object('id', id, 'name', name, 'owner_id', owner_id)",
+    )
+    .bind(name)
+    .bind(sid)
+    .bind(uid)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(missing)?;
+    audit(&mut tx, uid, "team.server.rename", sid).await?;
+    tx.commit().await?;
+    Ok(Json(server))
+}
+
+pub(super) async fn create_server(
+    State(a): State<App>,
+    h: HeaderMap,
+    Json(x): Json<ServerNameIn>,
+) -> Result<Json<Value>, Error> {
+    let name = server_name(&x.name)?;
     let (mut tx, uid) = auth(&a, &h).await?;
 
     let sid: Uuid = sqlx::query_scalar(
