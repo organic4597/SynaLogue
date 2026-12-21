@@ -72,6 +72,7 @@ export default function ServerSettings({ server, uid, detail, members, projects,
       if (id) localStorage.setItem(key, id);
       else localStorage.removeItem(key);
       setChannel(id);
+      api('/me/preferences', 'PATCH', { default_channels: { [server.id]: id || null } }).catch(() => {});
       setStatus('기본 채널을 저장했습니다.');
     } catch {
       setError('기본 채널을 저장하지 못했습니다. 브라우저의 사이트 데이터 설정을 확인하세요.');

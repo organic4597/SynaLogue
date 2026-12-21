@@ -1,0 +1,50 @@
+.user-settings-page {
+  width: 100%;
+  margin: 0 auto;
+  gap: 16px;
+}
+
+.user-settings-tabs {
+  gap: 6px;
+  border-bottom: 1px solid var(--syna-border, var(--border));
+  padding-bottom: 10px;
+}
+
+.user-settings-card {
+  gap: 14px;
+  max-width: 780px;
+}
+
+.settings-avatar-preview {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  font-weight: 700;
+  font-size: 1.15rem;
+  flex-shrink: 0;
+}
+
+.avatar-swatch-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  font-size: 0.82rem;
+}
+
+.avatar-swatch-btn.is-active {
+  border-color: var(--syna-accent, var(--accent));
+  font-weight: 600;
+}
+
+.avatar-swatch-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  display: inline-block;
+}

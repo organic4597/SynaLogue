@@ -1,0 +1,18 @@
+[package]
+name = "synalogue-client-core"
+version = "0.7.0-beta.1"
+edition = "2024"
+description = "Core offline-first sync, multi-server client, local Markdown vault LiveSync, and local agent runner for SynaLogue Desktop"
+
+[dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["json", "cookies", "rustls-tls"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "process", "sync"] }
+uuid = { version = "1", features = ["v4", "v7", "serde"] }
+
+[dev-dependencies]
+tempfile = "3"

@@ -9,6 +9,7 @@ import {
 } from "react";
 import {
   Bell,
+  Bot,
   FileText,
   FolderKanban,
   Hash,
@@ -23,6 +24,7 @@ import {
   PanelLeftOpen,
   Plus,
   Search,
+  Settings,
   Shield,
   Sun,
   X,
@@ -54,8 +56,8 @@ interface NavGroupDef {
 }
 
 const NAV_GROUPS: NavGroupDef[] = [
-  { label: "작업 공간", items: ["문서", "정리", "서버", "검색"] },
-  { label: "도움말 및 관리", items: ["지원", "운영"] },
+  { label: "작업 공간", items: ["문서", "정리", "서버", "에이전트", "검색"] },
+  { label: "도움말 및 관리", items: ["설정", "지원", "운영"] },
 ];
 
 const NAV_ICONS: Record<string, typeof Home> = {
@@ -65,7 +67,9 @@ const NAV_ICONS: Record<string, typeof Home> = {
   문서: FileText,
   정리: FolderKanban,
   서버: Hash,
+  에이전트: Bot,
   대화: MessageSquare,
+  설정: Settings,
   지원: LifeBuoy,
   운영: Shield,
 };
@@ -270,11 +274,26 @@ export function AppShellFrame({
 
       <MyAgentsSection onNavigate={() => { setProfileOpen(false); setMobileDrawerOpen(false); }} />
 
+      <a
+        href="#설정"
+        className="nav-link"
+        onClick={() => { setProfileOpen(false); setMobileDrawerOpen(false); }}
+      >
+        <span className="nav-link-main">
+          <Settings size={15} aria-hidden="true" />
+          <span>사용자 설정 (프로필 · 화면 · 세션)</span>
+        </span>
+      </a>
+
       <div className="row" style={{ justifyContent: "space-between" }}>
         <span className="muted" style={{ fontSize: "0.84rem" }}>
           화면 테마
         </span>
-        <button type="button" onClick={toggleMode}>
+        <button type="button" onClick={() => {
+          const next = mode === "dark" ? "light" : "dark";
+          toggleMode();
+          api("/me/preferences", "PATCH", { theme: next }).catch(() => {});
+        }}>
           {mode === "dark" ? (
             <>
               <Sun size={14} aria-hidden="true" /> 라이트 모드
