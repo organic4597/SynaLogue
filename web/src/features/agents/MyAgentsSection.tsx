@@ -52,7 +52,12 @@ export function MyAgentsSection({ onNavigate }: { onNavigate?: () => void }) {
           <Bot size={13} aria-hidden="true" />
           <strong>내 연결 에이전트</strong>
         </span>
-        <span>{loading ? '…' : `${list.length}개`}</span>
+        <span className="row" style={{ gap: 8 }}>
+          <span>{loading ? '…' : `${list.length}개`}</span>
+          <a href="#에이전트" onClick={onNavigate} style={{ fontSize: '0.78rem' }}>
+            등록 · 관리
+          </a>
+        </span>
       </div>
       {!loading && list.length === 0 ? (
         <small className="muted">

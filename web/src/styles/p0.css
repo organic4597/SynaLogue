@@ -522,7 +522,7 @@
   }
 
   .home {
-    max-width: 940px;
+    max-width: clamp(940px, 72vw, 1520px);
     margin: 0 auto;
     padding-top: 4px;
     gap: 0;
@@ -731,7 +731,7 @@
      P0 Chat, Team Header & Composer Polish (plus flat Tasks/Projects/Members)
      ========================================================================== */
   .team-layout {
-    max-width: 980px;
+    max-width: clamp(980px, 78vw, 1760px);
     margin: 0 auto;
   }
 
@@ -841,7 +841,7 @@
      P0 Document / Editor Polish
      ========================================================================== */
   .document-workspace {
-    max-width: 980px;
+    max-width: clamp(980px, 76vw, 1680px);
     margin: 0 auto;
   }
 
@@ -869,7 +869,7 @@
   .canvas > section:not(.home):not(.admin-grid),
   .canvas > .stack,
   .admin-grid {
-    max-width: 960px;
+    max-width: clamp(960px, 76vw, 1680px);
     margin-inline: auto;
   }
 
@@ -999,6 +999,19 @@
     .team-layout header button[role="tab"] {
       font-size: 0.9rem;
       min-height: 44px;
+    }
+  }
+
+  /* QHD (2560px+) proportional balance so FHD and QHD maintain consistent density */
+  @media (min-width: 2048px) {
+    :root {
+      --syna-sidebar-w: 272px;
+    }
+    .canvas {
+      padding: 28px clamp(28px, 3vw, 56px) 56px;
+    }
+    .split {
+      grid-template-columns: minmax(260px, 310px) minmax(0, 1fr);
     }
   }
 }

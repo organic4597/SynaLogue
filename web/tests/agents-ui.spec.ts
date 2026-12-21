@@ -124,3 +124,95 @@ test('에이전트 설정 탭, 내 에이전트 목록, 채팅 배지, 1:1 인�
     await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
   ).toBe(true);
 });
+
+test('서버 소유자가 아닌 일반 멤버도 사이드바 에이전트 화면과 서버 에이전트 탭에서 본인 에이전트를 등록·관리할 수 있다', async ({
+  page,
+  request,
+}) => {
+  // Owner creates server, sets quota=2, registers owner agent, creates invite
+  const ownerCtx = await page.context().browser()!.newContext();
+  try {
+    await signup(ownerCtx.request);
+    const srv = (await post(ownerCtx.request, 'servers', { name: '일반멤버 협업 서버' })) as { id: string };
+    const patchRes = await ownerCtx.request.patch(`${API}/servers/${srv.id}/agent-settings`, {
+      headers: HEADERS,
+      data: { max_agents_per_user: 2 },
+    });
+    expect(patchRes.ok(), await patchRes.text()).toBe(true);
+    const ownerAgent = (await post(ownerCtx.request, `servers/${srv.id}/agents`, {
+      name: '오너 봇',
+      slug: 'owner_bot',
+      role: 'lead',
+    })) as { agent: { id: string } };
+    const inv = (await post(ownerCtx.request, `servers/${srv.id}/invites`, {})) as { code: string };
+
+    // Regular member signs up and joins server
+    await signup(page.request);
+    await post(page.request, 'servers/join', { code: inv.code });
+    const detail = (await (
+      await page.request.get(`${API}/servers/${srv.id}`, { headers: HEADERS })
+    ).json()) as { channels: Array<{ id: string }> };
+    const generalCh = detail.channels[0];
+
+    // 1. Member opens dedicated #에이전트 page from sidebar and registers their own agent!
+    await page.goto(`${BASE}/#에이전트`);
+    await expect(page.getByRole('heading', { name: '내 에이전트' })).toBeVisible();
+    await page.getByLabel('에이전트 이름').fill('멤버 코더');
+    await page.getByLabel('멘션 슬러그 (@)').fill('member_coder');
+    await page.getByLabel('실행 호스트 라벨').fill('member-laptop');
+    await page.getByRole('button', { name: '에이전트 등록 및 코드 발급' }).click();
+
+    const secretBox = page.getByRole('region', { name: '일회용 에이전트 등록 코드' });
+    await expect(secretBox).toBeVisible();
+    const memberEnrollCode = (await secretBox.locator('code').innerText()).trim();
+    expect(memberEnrollCode.startsWith('syna_enr_')).toBe(true);
+
+    // Verify 3-tab quick connect guide (MCP JSON / ChatGPT OAuth / curl)
+    await expect(secretBox.getByRole('button', { name: 'MCP 설정 JSON 복사' })).toBeVisible();
+    await secretBox.getByRole('button', { name: 'ChatGPT 원격 MCP (OAuth)' }).click();
+    await expect(secretBox.getByRole('button', { name: 'MCP 주소 복사' })).toBeVisible();
+
+    // Verify QHD (2560x1440) uses balanced fluid width (>= 1400px, no tiny 920px island)
+    await page.setViewportSize({ width: 2560, height: 1440 });
+    const qhdBox = await page.locator('.my-agents-page').boundingBox();
+    expect(qhdBox!.width).toBeGreaterThanOrEqual(1400);
+    await page.setViewportSize({ width: 1280, height: 800 });
+
+    // Verify inline edit on member's own agent
+    await page.getByRole('button', { name: '편집' }).click();
+    await page.getByLabel('호스트 라벨', { exact: true }).fill('member-qhd-host');
+    await page.getByRole('button', { name: '저장' }).click();
+    await expect(page.getByText('member-qhd-host')).toBeVisible();
+
+    // 2. Member opens server -> clicks main "에이전트" tab directly (without opening Server Settings!)
+    await page.goto(`${BASE}/#서버/${srv.id}`);
+    await page.getByRole('tab', { name: /에이전트/ }).click();
+    await expect(page.getByText('@member_coder')).toBeVisible();
+    await expect(page.getByText('@owner_bot')).toBeVisible();
+
+    // Member can exchange their agent token and post a message in the server channel
+    const exchRes = await request.post(`${API}/agent-sessions/exchange`, {
+      data: { enrollment_code: memberEnrollCode, origin_label: 'member-laptop' },
+    });
+    expect(exchRes.ok(), await exchRes.text()).toBe(true);
+    const tok = (await exchRes.json()) as { access_token: string };
+
+    const msgRes = await request.post(
+      `${API}/servers/${srv.id}/channels/${generalCh.id}/messages`,
+      {
+        headers: { Authorization: `Bearer ${tok.access_token}` },
+        data: { body: '일반 멤버가 등록한 에이전트 인사드립니다!', client_id: randomUUID() },
+      },
+    );
+    expect(msgRes.ok(), await msgRes.text()).toBe(true);
+
+    // Member CANNOT revoke owner's agent (403)
+    const delOwnerAgent = await page.request.delete(
+      `${API}/servers/${srv.id}/agents/${ownerAgent.agent.id}`,
+      { headers: HEADERS },
+    );
+    expect(delOwnerAgent.status()).toBe(403);
+  } finally {
+    await ownerCtx.close();
+  }
+});

@@ -1,7 +1,7 @@
 import ServerSettings, { preferredChannel } from './ServerSettings';
 import { Badge } from '@astryxdesign/core/Badge';
 import { Bot } from 'lucide-react';
-import type { ServerAgent } from '../agents/ServerAgentsPanel';
+import { ServerAgentsPanel, type ServerAgent } from '../agents/ServerAgentsPanel';
 import { TaskHandoffBox, type HandoffItem } from '../agents/TaskHandoffBox';
 import Teamfiles from "./Teamfiles";
 import Threads from "./Threads";
@@ -43,7 +43,7 @@ import { useWorkspaceShell } from '../../app/InspectorContext';
 
 type Visibility = 'restricted' | 'server_all';
 type TaskStatus = 'todo' | 'doing' | 'done';
-type ViewTab = 'chat' | 'tasks' | 'projects' | 'members';
+type ViewTab = 'chat' | 'tasks' | 'agents' | 'projects' | 'members';
 
 export interface Server {
   id: string;
@@ -1201,6 +1201,15 @@ export default function Team({ me }: { me: Me }) {
                 <button
                   type="button"
                   role="tab"
+                  aria-selected={activeTab === 'agents'}
+                  className={activeTab === 'agents' ? 'selected' : undefined}
+                  onClick={() => setActiveTab('agents')}
+                >
+                  <Bot size={14} /> 에이전트 ({serverAgents.length})
+                </button>
+                <button
+                  type="button"
+                  role="tab"
                   aria-selected={activeTab === 'projects'}
                   className={activeTab === 'projects' ? 'selected' : undefined}
                   onClick={() => setActiveTab('projects')}
@@ -1658,6 +1667,17 @@ export default function Team({ me }: { me: Me }) {
               </div>
             )}
 
+            {activeTab === 'agents' && selectedServer && detail && (
+              <div className="panel scroll">
+                <ServerAgentsPanel
+                  serverId={selectedServer.id}
+                  uid={me.id}
+                  isOwner={isOwner}
+                  projects={detail.projects}
+                  mode="member"
+                />
+              </div>
+            )}
             {activeTab === 'projects' && projectsPanel()}
             {activeTab === 'members' && membersPanel()}
           </>

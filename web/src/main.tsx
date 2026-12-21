@@ -29,6 +29,7 @@ const Search = lazy(() => import("./features/search/Search"));
 const Support = lazy(() => import("./features/support/Support"));
 const Stepup = lazy(() => import("./features/security/Stepup"));
 const AgentOAuthConsent = lazy(() => import("./features/agents/AgentOAuthConsent"));
+const MyAgentsPage = lazy(() => import("./features/agents/MyAgentsPage"));
 
 function route() {
   return decodeURIComponent(location.hash.slice(1).split(/[/?]/)[0]) || "홈";
@@ -108,6 +109,7 @@ function App() {
     지원: Support,
     문서: Editor,
     서버: Team,
+    에이전트: MyAgentsPage,
     대화: Social,
     ...(me.operator
       ? {
