@@ -1,0 +1,75 @@
+name: Desktop Beta (Windows GPUI)
+
+on:
+  push:
+    branches: [main, develop]
+    paths:
+      - 'desktop/**'
+      - '.github/workflows/desktop-windows.yml'
+  pull_request:
+    branches: [main, develop]
+    paths:
+      - 'desktop/**'
+      - '.github/workflows/desktop-windows.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  core-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out triggering commit (SHA-256 Git compatible)
+        run: |
+          git clone --no-tags "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$GITHUB_WORKSPACE"
+          cd "$GITHUB_WORKSPACE"
+          git fetch --no-tags origin "$GITHUB_REF"
+          git checkout --detach "$GITHUB_SHA"
+      - uses: dtolnay/rust-toolchain@1.100.1
+        with:
+          components: rustfmt, clippy
+      - name: Test synalogue-client-core
+        working-directory: desktop
+        run: |
+          cargo fmt --check
+          cargo clippy -p synalogue-client-core -- -D warnings
+          cargo test -p synalogue-client-core
+
+  windows-gpui-beta:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out triggering commit (SHA-256 Git compatible)
+        shell: bash
+        run: |
+          git clone --no-tags "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$GITHUB_WORKSPACE"
+          cd "$GITHUB_WORKSPACE"
+          git fetch --no-tags origin "$GITHUB_REF"
+          git checkout --detach "$GITHUB_SHA"
+      - uses: dtolnay/rust-toolchain@1.100.1
+      - name: Build Windows GPUI Desktop Beta
+        working-directory: desktop
+        shell: pwsh
+        run: |
+          cargo test -p synalogue-client-core
+          cargo build --release -p synalogue-desktop
+      - name: Package Windows Beta portable zip
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist-win | Out-Null
+          Copy-Item desktop/target/release/synalogue-desktop.exe dist-win/
+          Copy-Item desktop/README.md dist-win/README.md
+          Compress-Archive -Path dist-win/* -DestinationPath synalogue-desktop-beta-windows-x86_64.zip -Force
+          (Get-FileHash synalogue-desktop-beta-windows-x86_64.zip -Algorithm SHA256).Hash | Out-File -Encoding ascii SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: synalogue-desktop-beta-windows-x86_64
+          path: |
+            synalogue-desktop-beta-windows-x86_64.zip
+            SHA256SUMS.txt

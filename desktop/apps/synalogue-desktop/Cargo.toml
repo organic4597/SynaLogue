@@ -1,0 +1,12 @@
+[package]
+name = "synalogue-desktop"
+version = "0.7.0-beta.1"
+edition = "2024"
+description = "SynaLogue Native Desktop Beta (Pure Rust + GPUI, Discord Phoenix architecture)"
+
+[dependencies]
+gpui = "0.3"
+gpui_platform = "0.3"
+serde_json = "1"
+synalogue-client-core = { path = "../../crates/synalogue-client-core" }
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
