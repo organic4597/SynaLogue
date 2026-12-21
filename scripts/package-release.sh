@@ -30,6 +30,9 @@ cp -a migrations "$pkg/migrations"
 cp -a scripts/backup.py scripts/retention.sql scripts/package-release.sh "$pkg/scripts/"
 cp -a deploy/. "$pkg/deploy/"
 cp -a README.md LICENSE docs "$pkg/"
+if [[ -d tools ]]; then
+    cp -a tools "$pkg/tools"
+fi
 cat > "$pkg/BUILD-PROVENANCE.txt" <<EOF
 Source repository: https://github.com/organic4597/SynaLogue.git
 Source commit: $commit
@@ -83,6 +86,8 @@ for required in \
     synalogue/README.md \
     synalogue/LICENSE \
     synalogue/docs/architecture.md \
+    synalogue/tools/synalogue-mcp/index.mjs \
+    synalogue/tools/synalogue-mcp/README.md \
     synalogue/BUILD-PROVENANCE.txt \
     synalogue/SHA256SUMS
 do
