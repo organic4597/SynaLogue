@@ -8,6 +8,7 @@ use crate::{
 
 pub(crate) fn router(a: App) -> Router {
     let api = identity::accounts::routes()
+        .merge(identity::settings::routes())
         .merge(identity::account_delete::routes())
         .merge(search::routes())
         .merge(team::files::routes())

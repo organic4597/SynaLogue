@@ -1,10 +1,23 @@
+export type UserPreferences = {
+  theme: "light" | "dark" | "system";
+  density: "compact" | "comfortable";
+  sidebar_collapsed: boolean;
+  default_channels: Record<string, string>;
+  notify_mentions: boolean;
+  notify_handoffs: boolean;
+};
+
 export type Me = {
   id: string;
+  email?: string;
   username: string;
   display_name: string;
+  bio?: string;
+  avatar_color?: string;
   operator: boolean;
   used: number;
   quota: number;
+  preferences?: UserPreferences;
 };
 export async function api<T = any>(
   path: string,
