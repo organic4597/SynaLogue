@@ -1,13 +1,24 @@
 import { useEffect, useState } from "react";
 import { Moon, Sun } from "lucide-react";
 import { api } from "../lib/api";
-import logo from "../../../docs/assets/synalogue-logo.png";
 import { useColorMode } from "./ThemeContext";
 
 export function Brand({ compact = false }: { compact?: boolean }) {
   return (
     <div className="brand">
-      <img width="28" height="28" alt="" src={logo} />
+      <svg
+        width="26"
+        height="26"
+        viewBox="0 0 32 32"
+        aria-hidden="true"
+        className="brand-logo"
+      >
+        <path
+          fill="currentColor"
+          stroke="none"
+          d="M15 1h16l-6.4 7H15l-3.5 4h10L15 19H6l-5-5.4L10 3.5Q12 1 15 1ZM17 31H1l6.4-7H17l3.5-4h-10l6.5-7h9l5 5.4-9 10.1Q20 31 17 31Z"
+        />
+      </svg>
       {!compact && <span>SynaLogue</span>}
     </div>
   );
@@ -40,10 +51,18 @@ export function LoginView({
         <Brand />
 
         <div className="login-aside-body">
-          <p className="login-aside-headline">대화에서 시작해<br />한 페이지에 담다.</p>
-          <p className="login-aside-copy">채널에서 나눈 이야기를 작업으로 옮기고,<br />팀과 함께 문서를 다듬으세요.</p>
+          <p className="login-aside-headline">
+            대화에서 시작해
+            <br />
+            한 페이지에 담다.
+          </p>
+          <p className="login-aside-copy">
+            채널에서 나눈 이야기를 작업으로 옮기고,
+            <br />
+            팀과 함께 문서를 검토하고 다듬으세요.
+          </p>
         </div>
-        <div className="paper-flight" aria-hidden="true" />
+
         <small className="muted">SynaLogue · 초대제 팀 워크스페이스</small>
       </aside>
 

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { KeyRound, RefreshCw, ShieldAlert, Trash2, Users } from "lucide-react";
+import { Badge } from "@astryxdesign/core/Badge";
 import { api, type Me } from "../lib/api";
 
 interface AdminUser {
@@ -140,9 +141,7 @@ export function AdminView({ me }: { me: Me }) {
             {data.invites.map((inv) => (
               <div key={inv.id} className="admin-row">
                 <div className="row" style={{ gap: 8 }}>
-                  <span className="version-badge">
-                    {inv.used_count} / {inv.max_uses}
-                  </span>
+                  <Badge variant="neutral" label={`${inv.used_count} / ${inv.max_uses}`} />
                   <small className="muted">
                     만료: {new Date(inv.expires_at).toLocaleString("ko-KR")}
                   </small>
@@ -175,7 +174,7 @@ export function AdminView({ me }: { me: Me }) {
               <div key={u.id} className="admin-row">
                 <div className="row" style={{ gap: 8 }}>
                   <strong>@{u.username}</strong>
-                  <span className="version-badge">{u.state}</span>
+                  <Badge variant={u.state === "active" ? "success" : "warning"} label={u.state} />
                   <small className="muted">
                     사용 {Math.ceil(u.used / 1e6)} MB
                   </small>

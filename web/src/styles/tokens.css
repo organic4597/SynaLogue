@@ -2,75 +2,89 @@
   :root,
   [data-theme="light"] {
     color-scheme: light;
-    --syna-font-sans: "Pretendard Variable", "Pretendard", var(--font-family-body, system-ui),
+    --syna-font-sans: "Pretendard Variable", "Pretendard", Inter, var(--font-family-body, system-ui),
       "Apple SD Gothic Neo", "Malgun Gothic", -apple-system, BlinkMacSystemFont, sans-serif;
-    --syna-font-mono: "JetBrains Mono", var(--font-family-code, ui-monospace),
+    --syna-font-mono: "JetBrains Mono Variable", "JetBrains Mono", var(--font-family-code, ui-monospace),
       SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
-    /* Layered Surfaces (Calm Light Workspace) */
-    --syna-bg-rail: #eceff5;
-    --syna-bg-sidebar: #f6f7fa;
+    /* SynaLogue-P0 Cobalt Light Palette */
+    --syna-bg-rail: #0f172a;
+    --syna-bg-sidebar: #f8fafc;
     --syna-bg-canvas: #ffffff;
     --syna-bg-surface: #ffffff;
-    --syna-bg-subtle: #f1f4f8;
-    --syna-bg-hover: #e7ecf4;
-    --syna-bg-active: #e2ebff;
+    --syna-bg-subtle: #f8fafc;
+    --syna-bg-muted: #f1f5f9;
+    --syna-bg-hover: #f1f5f9;
+    --syna-bg-active: color-mix(in srgb, #eff6ff 85%, #cbd5e1);
     --syna-bg-popover: #ffffff;
-    --syna-bg-code: #f4f6fa;
-    --syna-bg-backdrop: rgba(15, 23, 42, 0.42);
+    --syna-bg-code: #f1f5f9;
+    --syna-bg-backdrop: rgb(2 6 23 / 0.43);
 
-    /* Hairline Borders */
-    --syna-border: #e3e8ef;
-    --syna-border-strong: #cdd5e0;
+    /* Crisp Hairline & Control Borders (P0) */
+    --syna-border: color-mix(in srgb, #cbd5e1 62%, #ffffff);
+    --syna-border-strong: #cbd5e1;
     --syna-border-control: #cbd5e1;
-    --syna-border-focus: #1d4ed8;
+    --syna-border-input: #64748b;
+    --syna-border-focus: #2563eb;
 
-    /* Ink (WCAG 2.2 AA >= 4.5:1 verified on #ffffff / #f6f7fa) */
-    --syna-ink: #111827;
+    /* Ink (WCAG 2.2 AA >= 4.5:1 verified on #ffffff / #f8fafc) */
+    --syna-ink: #0f172a;
     --syna-ink-secondary: #334155;
-    --syna-ink-muted: #4b5563;
-    --syna-ink-subtle: #556275;
+    --syna-ink-muted: #475569;
+    --syna-ink-subtle: #64748b;
     --syna-ink-on-accent: #ffffff;
 
-    /* Brand Accent: Cobalt Blue (selection, primary actions, active state only) */
-    --syna-accent: #1d4ed8;
-    --syna-accent-hover: #1e40af;
-    --syna-accent-soft: #e6efff;
-    --syna-accent-ink: #103285;
+    /* Brand Accent: Cobalt Blue (P0) */
+    --syna-accent: #2563eb;
+    --syna-accent-hover: #1d4ed8;
+    --syna-accent-soft: #eff6ff;
+    --syna-accent-ink: #1d4ed8;
 
-    /* Semantic Status */
+    /* Semantic Status (P0) */
     --syna-danger: #b91c1c;
     --syna-danger-bg: #fef2f2;
     --syna-danger-border: #fecaca;
-    --syna-warning: #9a3412;
-    --syna-warning-bg: #fff7ed;
-    --syna-warning-border: #fed7aa;
-    --syna-success: #166534;
+    --syna-warning: #92400e;
+    --syna-warning-bg: #fffbeb;
+    --syna-warning-border: #fde68a;
+    --syna-success: #15803d;
     --syna-success-bg: #f0fdf4;
     --syna-success-border: #bbf7d0;
-    --syna-diff-add-bg: #ecfdf5;
+    --syna-diff-add-bg: #f0fdf4;
     --syna-diff-del-bg: #fef2f2;
+    --syna-amber-bar: #d97706;
 
-    /* Elevation (offset + soft blur) */
-    --syna-shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.04);
-    --syna-shadow-sm: 0 3px 10px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04);
-    --syna-shadow-md: 0 14px 36px rgba(15, 23, 42, 0.14), 0 2px 8px rgba(15, 23, 42, 0.06);
+    /* Elevation (clean P0) */
+    --syna-shadow-xs: 0 1px 2px rgb(2 6 23 / 0.04);
+    --syna-shadow-sm: 0 3px 10px rgb(2 6 23 / 0.06), 0 1px 2px rgb(2 6 23 / 0.04);
+    --syna-shadow-md: 0 16px 48px rgb(2 6 23 / 0.14);
 
-    /* Layout Metrics */
+    /* Layout Metrics (Two-column left sidebar + P0 64px header & 360px inspector) */
     --syna-rail-w: 60px;
-    --syna-sidebar-w: 236px;
-    --syna-inspector-w: 340px;
-    --syna-topbar-h: 52px;
+    --syna-sidebar-w: 240px;
+    --syna-inspector-w: 360px;
+    --syna-topbar-h: 64px;
     --syna-radius-sm: 6px;
-    --syna-radius-md: 8px;
+    --syna-radius-md: 6px;
     --syna-radius-lg: 12px;
+    --syna-panel-radius: 8px;
     --syna-ease: cubic-bezier(0.22, 1, 0.36, 1);
-    --syna-dur: 170ms;
+    --syna-dur: 150ms;
 
-    /* Legacy compatibility */
+    /* P0 Token Aliases */
+    --bg: var(--syna-bg-canvas);
+    --bg-subtle: var(--syna-bg-subtle);
+    --bg-muted: var(--syna-bg-muted);
+    --text: var(--syna-ink);
+    --text-muted: var(--syna-ink-muted);
+    --border: var(--syna-border-strong);
+    --border-control: var(--syna-border-input);
     --brand: var(--syna-accent);
-    --ink: var(--syna-ink);
+    --brand-button: var(--syna-accent);
+    --brand-hover: var(--syna-accent-hover);
+    --brand-soft: var(--syna-accent-soft);
     --line: var(--syna-border);
+    --ink: var(--syna-ink);
     --quiet: var(--syna-ink-muted);
     --tint: var(--syna-accent-soft);
   }
@@ -78,53 +92,58 @@
   [data-theme="dark"] {
     color-scheme: dark;
 
-    /* Layered Surfaces (Calm Slate Dark) */
-    --syna-bg-rail: #0b0d12;
-    --syna-bg-sidebar: #11141c;
-    --syna-bg-canvas: #151923;
-    --syna-bg-surface: #1a1f2c;
-    --syna-bg-subtle: #202636;
-    --syna-bg-hover: #283044;
-    --syna-bg-active: rgba(59, 130, 246, 0.2);
-    --syna-bg-popover: #1d2331;
-    --syna-bg-code: #121620;
-    --syna-bg-backdrop: rgba(0, 0, 0, 0.62);
+    /* SynaLogue-P0 Deep Navy Dark Palette */
+    --syna-bg-rail: #070b14;
+    --syna-bg-sidebar: #111827;
+    --syna-bg-canvas: #0b1120;
+    --syna-bg-surface: #111827;
+    --syna-bg-subtle: #111827;
+    --syna-bg-muted: #1e293b;
+    --syna-bg-hover: #1e293b;
+    --syna-bg-active: #172554;
+    --syna-bg-popover: #111827;
+    --syna-bg-code: #1e293b;
+    --syna-bg-backdrop: rgb(2 6 23 / 0.65);
 
-    /* Hairline Borders */
-    --syna-border: #272f40;
-    --syna-border-strong: #374157;
-    --syna-border-control: #3d4861;
-    --syna-border-focus: #60a5fa;
+    /* Crisp Hairline & Control Borders (P0 Dark) */
+    --syna-border: color-mix(in srgb, #475569 62%, #0b1120);
+    --syna-border-strong: #475569;
+    --syna-border-control: #475569;
+    --syna-border-input: #94a3b8;
+    --syna-border-focus: #93c5fd;
 
-    /* Ink (WCAG 2.2 AA >= 4.5:1 verified on #151923 / #1a1f2c) */
-    --syna-ink: #f1f5f9;
-    --syna-ink-secondary: #cbd5e1;
-    --syna-ink-muted: #a3b3c9;
+    /* Ink (WCAG 2.2 AA >= 4.5:1 verified on #0b1120 / #111827) */
+    --syna-ink: #f8fafc;
+    --syna-ink-secondary: #e2e8f0;
+    --syna-ink-muted: #cbd5e1;
     --syna-ink-subtle: #94a3b8;
     --syna-ink-on-accent: #ffffff;
 
-    /* Brand Accent */
+    /* Brand Accent (P0 Dark) */
     --syna-accent: #2563eb;
-    --syna-accent-hover: #3b82f6;
-    --syna-accent-soft: rgba(59, 130, 246, 0.18);
-    --syna-accent-ink: #bfdbfe;
+    --syna-accent-hover: #1d4ed8;
+    --syna-accent-soft: #172554;
+    --syna-accent-ink: #93c5fd;
 
-    /* Semantic Status */
+    /* Semantic Status (P0 Dark) */
     --syna-danger: #fca5a5;
-    --syna-danger-bg: rgba(185, 28, 28, 0.22);
-    --syna-danger-border: rgba(248, 113, 113, 0.42);
+    --syna-danger-bg: #3a1824;
+    --syna-danger-border: rgb(252 165 165 / 0.35);
     --syna-warning: #fcd34d;
-    --syna-warning-bg: rgba(180, 83, 9, 0.24);
-    --syna-warning-border: rgba(251, 191, 36, 0.36);
+    --syna-warning-bg: #38280f;
+    --syna-warning-border: rgb(252 211 77 / 0.35);
     --syna-success: #86efac;
-    --syna-success-bg: rgba(22, 101, 52, 0.24);
-    --syna-success-border: rgba(74, 222, 128, 0.36);
-    --syna-diff-add-bg: rgba(16, 185, 129, 0.16);
-    --syna-diff-del-bg: rgba(239, 68, 68, 0.16);
+    --syna-success-bg: #102d25;
+    --syna-success-border: rgb(134 239 172 / 0.35);
+    --syna-diff-add-bg: #102d25;
+    --syna-diff-del-bg: #3a1824;
+    --syna-amber-bar: #fbbf24;
 
     /* Elevation */
-    --syna-shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.28);
-    --syna-shadow-sm: 0 4px 12px rgba(0, 0, 0, 0.36);
-    --syna-shadow-md: 0 16px 40px rgba(0, 0, 0, 0.56);
+    --syna-shadow-xs: 0 1px 2px rgb(0 0 0 / 0.28);
+    --syna-shadow-sm: 0 4px 12px rgb(0 0 0 / 0.36);
+    --syna-shadow-md: 0 16px 48px rgb(0 0 0 / 0.56);
+
+    --brand: #93c5fd;
   }
 }

@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import {
+  Bell,
   FileText,
   FolderKanban,
   Hash,
@@ -26,6 +27,7 @@ import {
   Sun,
   X,
 } from "lucide-react";
+import { StatusDot } from "@astryxdesign/core/StatusDot";
 import { api, type Me } from "../lib/api";
 import { Brand } from "./LoginView";
 import { CommandPalette } from "./CommandPalette";
@@ -537,30 +539,47 @@ export function AppShellFrame({
             <h1>{page}</h1>
           </div>
 
-          <div className="topbar-right">
+          <div className="topbar-center">
             <button
               type="button"
               className="cmd-trigger"
               onClick={() => setCmdOpen(true)}
               aria-label="빠른 이동 열기"
             >
-              <Search size={14} aria-hidden="true" />
-              <span className="cmd-trigger-label">빠른 이동</span>
-              <kbd>{/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘K' : 'Ctrl K'}</kbd>
+              <Search size={16} aria-hidden="true" />
+              <span className="cmd-trigger-label">검색 또는 빠른 이동</span>
+              <kbd>{/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ K' : 'Ctrl K'}</kbd>
             </button>
+          </div>
 
+          <div className="topbar-right">
             <span
-              className="sync-pill"
+              className={`sync-pill${wsConnected ? "" : " is-offline-text"}`}
               title={wsConnected ? "실시간 동기화 연결됨" : "재연결 대기 중"}
             >
-              <span
-                className={`sync-dot${wsConnected ? "" : " is-offline"}`}
-                aria-hidden="true"
+              <StatusDot
+                variant={wsConnected ? "success" : "warning"}
+                label={wsConnected ? "실시간 동기화 연결됨" : "재연결 대기 중"}
               />
               <span className="sync-pill-text">
-                {wsConnected ? "실시간 연결" : "재연결 중"}
+                {wsConnected ? "온라인" : "재연결 중"}
               </span>
             </span>
+
+            <button
+              type="button"
+              className="ghost icon-btn topbar-bell"
+              onClick={() => {
+                location.hash = "#받은함";
+              }}
+              aria-label="알림함 열기"
+              title="받은함"
+            >
+              <Bell size={18} aria-hidden="true" />
+              {unreadCount > 0 && (
+                <span className="topbar-bell-dot" aria-hidden="true" />
+              )}
+            </button>
           </div>
         </div>
 
