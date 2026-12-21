@@ -11,7 +11,7 @@ import "./styles/p0.css";
 import { lazy, Suspense, useEffect, useState, type ComponentType } from "react";
 import { createRoot } from "react-dom/client";
 import { api, type Me } from "./lib/api";
-import { ThemeProvider } from "./app/ThemeContext";
+import { ThemeProvider, useColorMode } from "./app/ThemeContext";
 import { InspectorProvider } from "./app/InspectorContext";
 import { AppShellFrame } from "./app/AppShellFrame";
 import { LoginView } from "./app/LoginView";
@@ -30,21 +30,38 @@ const Support = lazy(() => import("./features/support/Support"));
 const Stepup = lazy(() => import("./features/security/Stepup"));
 const AgentOAuthConsent = lazy(() => import("./features/agents/AgentOAuthConsent"));
 const MyAgentsPage = lazy(() => import("./features/agents/MyAgentsPage"));
+const UserSettings = lazy(() => import("./features/settings/UserSettings"));
 
 function route() {
   return decodeURIComponent(location.hash.slice(1).split(/[/?]/)[0]) || "홈";
 }
 
 function App() {
+  const { setPreference } = useColorMode();
   const [me, set] = useState<Me | null | undefined>(undefined);
   const [page, nav] = useState(route);
   const [error, fail] = useState("");
   const [wsConnected, setWsConnected] = useState(false);
 
+  function applyUserPrefs(u: Me) {
+    if (u.preferences) {
+      setPreference(u.preferences.theme);
+      document.documentElement.dataset.density = u.preferences.density;
+      try {
+        for (const [sid, cid] of Object.entries(u.preferences.default_channels ?? {})) {
+          if (cid) localStorage.setItem(`synalogue:default-channel:${u.id}:${sid}`, cid);
+        }
+      } catch {
+        // ignore storage errors
+      }
+    }
+    set(u);
+  }
+
   function load() {
     fail("");
     api<Me>("/me")
-      .then(set)
+      .then(applyUserPrefs)
       .catch((e) => {
         if ((e as Error).message !== "로그인이 필요합니다.") {
           fail((e as Error).message);
@@ -57,11 +74,14 @@ function App() {
     const hash = () => nav(route());
     const expired = () => set(null);
     window.addEventListener("hashchange", hash);
+    const onProfile = () => load();
     window.addEventListener("expired", expired);
+    window.addEventListener("profile-updated", onProfile);
     load();
     return () => {
       window.removeEventListener("hashchange", hash);
       window.removeEventListener("expired", expired);
+      window.removeEventListener("profile-updated", onProfile);
     };
   }, []);
 
@@ -107,6 +127,7 @@ function App() {
     받은함: Notifications,
     검색: Search,
     지원: Support,
+    설정: UserSettings,
     문서: Editor,
     서버: Team,
     에이전트: MyAgentsPage,

@@ -61,7 +61,11 @@ async fn password(p: String, encoded: Option<String>) -> Result<String, Error> {
     .await
     .map_err(|_| unauthorized())?
 }
-async fn signup(State(a): State<App>, Json(x): Json<Signup>) -> Result<Response, Error> {
+async fn signup(
+    State(a): State<App>,
+    h: HeaderMap,
+    Json(x): Json<Signup>,
+) -> Result<Response, Error> {
     let email = x.credentials.email.trim().to_lowercase();
     let username = x.username.trim().to_lowercase();
     let p = x.credentials.password;
@@ -112,9 +116,17 @@ async fn signup(State(a): State<App>, Json(x): Json<Signup>) -> Result<Response,
     ] {
         sqlx::query(q).bind(id).execute(&mut *tx).await?;
     }
-    super::session::create(tx, id).await
+    let lbl = h
+        .get("x-synalogue-client")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("Web");
+    super::session::create_with_label(tx, id, lbl).await
 }
-async fn login(State(a): State<App>, Json(x): Json<Credentials>) -> Result<Response, Error> {
+async fn login(
+    State(a): State<App>,
+    h: HeaderMap,
+    Json(x): Json<Credentials>,
+) -> Result<Response, Error> {
     if x.password.len() > 256 {
         return Err(unauthorized());
     }
@@ -124,7 +136,11 @@ async fn login(State(a): State<App>, Json(x): Json<Credentials>) -> Result<Respo
         return Err(unauthorized());
     };
     password(x.password, Some(hash)).await?;
-    super::session::create(a.pool.begin().await?, id).await
+    let lbl = h
+        .get("x-synalogue-client")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("Web");
+    super::session::create_with_label(a.pool.begin().await?, id, lbl).await
 }
 async fn logout(State(a): State<App>, h: HeaderMap) -> Result<Response, Error> {
     let (mut tx, _) = auth(&a, &h).await?;
@@ -136,7 +152,18 @@ async fn logout(State(a): State<App>, h: HeaderMap) -> Result<Response, Error> {
 }
 async fn me(State(a): State<App>, h: HeaderMap) -> Result<Json<Value>, Error> {
     let (mut tx, id) = auth(&a, &h).await?;
-    let v=sqlx::query_scalar("SELECT to_jsonb(p)||jsonb_build_object('id',p.user_id,'used',q.used_bytes,'quota',q.quota_bytes) FROM app.user_profiles p JOIN app.user_storage_quotas q USING(user_id) WHERE p.user_id=$1").bind(id).fetch_one(&mut *tx).await?;
+    let prefs = super::settings::load_preferences_json(&mut tx, id).await?;
+    let v: Value = sqlx::query_scalar(
+        "SELECT to_jsonb(p)||jsonb_build_object('id',p.user_id,'email',u.email,'used',q.used_bytes,'quota',q.quota_bytes,'preferences',$2::jsonb)
+         FROM app.user_profiles p
+         JOIN app.users u ON u.id=p.user_id
+         JOIN app.user_storage_quotas q ON q.user_id=p.user_id
+         WHERE p.user_id=$1",
+    )
+    .bind(id)
+    .bind(prefs)
+    .fetch_one(&mut *tx)
+    .await?;
     tx.commit().await?;
     Ok(Json(v))
 }

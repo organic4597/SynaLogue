@@ -1014,4 +1014,16 @@
       grid-template-columns: minmax(260px, 310px) minmax(0, 1fr);
     }
   }
+
+  html[data-density="compact"] .canvas {
+    padding-top: 18px;
+    padding-bottom: 36px;
+  }
+  html[data-density="compact"] .message-log article.panel {
+    padding-top: 9px;
+    padding-bottom: 9px;
+  }
+  html[data-density="compact"] .panel {
+    padding: 10px 0;
+  }
 }
