@@ -1,3 +1,4 @@
+import ServerSettings, { preferredChannel } from './ServerSettings';
 import Teamfiles from "./Teamfiles";
 import Threads from "./Threads";
 import {
@@ -27,6 +28,7 @@ import {
   RotateCcw,
   Search,
   Send,
+  Settings,
   UserPlus,
   Users,
   X,
@@ -39,7 +41,7 @@ type Visibility = 'restricted' | 'server_all';
 type TaskStatus = 'todo' | 'doing' | 'done';
 type ViewTab = 'chat' | 'tasks' | 'projects' | 'members';
 
-interface Server {
+export interface Server {
   id: string;
   name: string;
   owner_id: string;
@@ -77,7 +79,7 @@ interface Task {
   decision: boolean;
 }
 
-interface ServerDetail {
+export interface ServerDetail {
   members: Member[];
   projects: Project[];
   channels: Channel[];
@@ -160,7 +162,7 @@ function renderMessageBody(body: string, myUsername: string, search: string) {
 
 export default function Team({ me }: { me: Me }) {
   const { traySlot, closeMobileDrawer, openInspector, closeInspector } = useWorkspaceShell();
-  const pendingHashChannelRef = useRef<string | null>(null);
+  const [settingsId, setSettingsId] = useState<string | null>(null);
   const [showServerForms, setShowServerForms] = useState(location.hash.endsWith('/new'));
   const [servers, setServers] = useState<Server[]>([]);
   const [selectedServerId, setSelectedServerId] = useState<string | null>(null);
@@ -360,12 +362,12 @@ export default function Team({ me }: { me: Me }) {
       const data = await api<ServerDetail>(`/servers/${sid}`);
       if (reqId !== detailReqRef.current) return;
       setDetail(data);
-      const requestedChan = pendingHashChannelRef.current ?? decodeURIComponent(location.hash.slice(1)).split('/')[2];
-      pendingHashChannelRef.current = null;
+      const preferred = preferredChannel(me.id, sid, data);
+      const requestedChan = decodeURIComponent(location.hash.slice(1)).split('/')[2];
       setSelectedChannelId((prev) => {
         if (requestedChan && data.channels.some((c) => c.id === requestedChan)) return requestedChan;
         if (prev && data.channels.some((c) => c.id === prev)) return prev;
-        return data.channels[0]?.id ?? null;
+        return preferred ?? data.channels[0]?.id ?? null;
       });
       return data;
     } catch (e) {
@@ -374,7 +376,7 @@ export default function Team({ me }: { me: Me }) {
     } finally {
       if (reqId === detailReqRef.current && !silent) setLoadingDetail(false);
     }
-  }, []);
+  }, [me.id]);
 
   const loadMessages = useCallback(
     async (sid: string, cid: string, q: string, silent = false) => {
@@ -409,16 +411,18 @@ export default function Team({ me }: { me: Me }) {
       setShowServerForms(false);
       setActiveTab('chat');
       if (sid === selectedServerId) {
-        setSelectedChannelId(current => current === cid && cid ? current :
-          detail?.channels.find(c => c.id === cid)?.id ?? detail?.channels[0]?.id ?? null);
+        if (!detail) return;
+        const fallback = preferredChannel(me.id, sid, detail) ?? detail.channels[0]?.id ?? null;
+        // A newly created channel can be selected before this listener sees the updated list.
+        setSelectedChannelId(current => cid && current === cid ? current :
+          detail.channels.find(c => c.id === cid)?.id ?? fallback);
       } else {
-        pendingHashChannelRef.current = cid;
         setSelectedServerId(sid);
       }
     };
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
-  }, [selectedServerId, detail]);
+  }, [selectedServerId, detail, me.id]);
 
   function chooseChannel(id: string) {
     location.hash = `서버/${selectedServerId}/${id}`;
@@ -436,6 +440,7 @@ export default function Team({ me }: { me: Me }) {
   useEffect(() => {
     setDetail(null);
     setSelectedChannelId(null);
+    setSettingsId(null);
     setInviteCode(null);
     setEditingProjectId(null);
     setCreation(null);
@@ -644,6 +649,7 @@ export default function Team({ me }: { me: Me }) {
       const updated = await loadDetail(selectedServerId, true);
       if (!updated) return;
       setCreation(null);
+      setSettingsId(null);
       setNotice(`${proj.name} 프로젝트와 기본 채널을 만들었습니다.`);
       const first = updated.channels.find(c => c.project_id === proj.id);
       if (first) chooseChannel(first.id);
@@ -974,12 +980,38 @@ export default function Team({ me }: { me: Me }) {
     );
   }
 
+  const feedback = (error || notice) && (
+    <div className="workspace-toast-stack">
+      {error && (
+        <div className="workspace-toast is-error" role="alert">
+          <span className="danger">{error}</span>
+          <button type="button" onClick={() => setError(null)} aria-label="오류 닫기">
+            <X size={14} aria-hidden="true" />
+          </button>
+        </div>
+      )}
+      {notice && (
+        <div className="workspace-toast" role="status" aria-live="polite">
+          <span>{notice}</span>
+          <button type="button" onClick={() => setNotice(null)} aria-label="알림 닫기">
+            <X size={14} aria-hidden="true" />
+          </button>
+        </div>
+      )}
+    </div>
+  );
+
   const trayContent = (
     <div className="stack" style={{ gap: 10 }}>
       <div className="tray-server-head">
-        <span className="tray-server-title" title={selectedServer?.name || '팀 서버'}>
-          {selectedServer?.name || '팀 서버'}
-        </span>
+        {selectedServer ? (
+          <button type="button" className="ghost server-settings-trigger" aria-haspopup="dialog"
+            aria-label="서버 설정" title={`${selectedServer.name} 서버 설정`} disabled={!detail}
+            onClick={() => setSettingsId(selectedServer.id)}>
+            <span className="tray-server-title">{selectedServer.name}</span>
+            <Settings size={16} aria-hidden="true" />
+          </button>
+        ) : <span className="tray-server-title">팀 서버</span>}
         <div className="row" style={{ gap: 2, flexWrap: 'nowrap' }}>
           <button
             type="button"
@@ -1058,6 +1090,16 @@ export default function Team({ me }: { me: Me }) {
   return (
     <div className="team-layout">
       {traySlot ? createPortal(trayContent, traySlot) : null}
+      {selectedServer && detail && settingsId === selectedServer.id && createPortal(
+        <ServerSettings server={selectedServer} uid={me.id} detail={detail}
+          members={membersPanel()} projects={projectsPanel()} feedback={feedback}
+          onClose={() => setSettingsId(null)}
+          onRename={updated => {
+            setServers(prev => prev.map(s => s.id === updated.id ? updated : s));
+            window.dispatchEvent(new Event('sync'));
+          }} />,
+        document.body
+      )}
       {creation && isOwner && detail && createPortal(
         <dialog className="creation-dialog" ref={creationDialog} aria-labelledby="creation-title"
           onCancel={e => { if (busyKey) e.preventDefault(); else setCreation(null); }}>
@@ -1095,21 +1137,13 @@ export default function Team({ me }: { me: Me }) {
       )}
 
       <section className="stack" aria-label="팀 작업 영역">
-        {error && (
-          <div className="panel row" role="alert">
-            <span className="danger">{error}</span>
-            <button type="button" onClick={() => setError(null)} aria-label="오류 닫기">
-              <X size={14} />
-            </button>
-          </div>
-        )}
-        {notice && (
-          <div className="panel" role="status" aria-live="polite">
-            <span>{notice}</span>
-          </div>
-        )}
+        {!settingsId && feedback}
 
-        {!selectedServer ? (
+        {(!selectedServer && loadingServers) || (selectedServer && loadingDetail && !detail) ? (
+          <div className="panel" role="status">
+            <p className="muted">서버 데이터를 불러오는 중...</p>
+          </div>
+        ) : !selectedServer ? (
           <div className="panel stack" style={{ maxWidth: 520, gap: 14 }}>
             <h2>팀 협업 공간</h2>
             <p className="muted">
@@ -1117,37 +1151,9 @@ export default function Team({ me }: { me: Me }) {
             </p>
             {serverFormsNode}
           </div>
-        ) : loadingDetail && !detail ? (
-          <div className="panel">
-            <p className="muted">서버 데이터를 불러오는 중...</p>
-          </div>
         ) : (
           <>
             <header className="panel stack">
-              <div className="row">
-                <h2>{selectedServer.name}</h2>
-                {selectedChannel && activeTab === 'chat' && (
-                  <span className="muted channel-path">
-                    <ChevronRight size={14} aria-hidden="true" />
-                    {selectedProject?.name ?? '공통'}
-                    <ChevronRight size={14} aria-hidden="true" />
-                    <strong><Hash size={14} aria-hidden="true" /> {selectedChannel.name}</strong>
-                  </span>
-                )}
-                {isSelectedArchived && activeTab === 'chat' && (
-                  <span className="danger">보관됨 (읽기 전용)</span>
-                )}
-                {isSelectedArchived && isOwner && selectedProject && activeTab === 'chat' && (
-                  <button
-                    type="button"
-                    onClick={() => void handleToggleArchive(selectedProject)}
-                    disabled={busyKey === `archive-${selectedProject.id}`}
-                  >
-                    <RotateCcw size={14} /> 프로젝트 복원
-                  </button>
-                )}
-              </div>
-
               <div className="row" role="tablist" aria-label="보기 전환">
                 <button
                   type="button"
@@ -1185,6 +1191,30 @@ export default function Team({ me }: { me: Me }) {
                 >
                   <Users size={14} /> 멤버 · 초대 ({detail?.members.length ?? 0})
                 </button>
+              </div>
+
+              <div className="row">
+                <h2>{selectedServer.name}</h2>
+                {selectedChannel && activeTab === 'chat' && (
+                  <span className="muted channel-path">
+                    <ChevronRight size={14} aria-hidden="true" />
+                    {selectedProject?.name ?? '공통'}
+                    <ChevronRight size={14} aria-hidden="true" />
+                    <strong><Hash size={14} aria-hidden="true" /> {selectedChannel.name}</strong>
+                  </span>
+                )}
+                {isSelectedArchived && activeTab === 'chat' && (
+                  <span className="danger">보관됨 (읽기 전용)</span>
+                )}
+                {isSelectedArchived && isOwner && selectedProject && activeTab === 'chat' && (
+                  <button
+                    type="button"
+                    onClick={() => void handleToggleArchive(selectedProject)}
+                    disabled={busyKey === `archive-${selectedProject.id}`}
+                  >
+                    <RotateCcw size={14} /> 프로젝트 복원
+                  </button>
+                )}
               </div>
             </header>
 
@@ -1574,154 +1604,161 @@ export default function Team({ me }: { me: Me }) {
               </div>
             )}
 
-            {activeTab === 'projects' && detail && (
-              <div className="stack">
-                {isOwner && (
-                  <button type="button" className="primary" onClick={() => startCreation('project')}>
-                    <Plus size={16} /> 프로젝트 만들기
-                  </button>
-                )}
-
-                <div className="panel scroll stack" aria-label="프로젝트 목록">
-                  {detail.projects.length === 0 ? (
-                    <p className="muted">등록된 프로젝트가 없습니다.</p>
-                  ) : (
-                    detail.projects.map((p) => {
-                      const isEditing = editingProjectId === p.id;
-                      return (
-                        <article key={p.id} className="panel stack">
-                          <div className="row">
-                            {p.visibility === 'restricted' ? (
-                              <Lock size={14} />
-                            ) : (
-                              <Globe size={14} />
-                            )}
-                            <strong>{p.name}</strong>
-                            <small className="muted">
-                              {p.visibility === 'restricted' ? '제한됨' : '서버 전체'} · 할당량{' '}
-                              {p.quota / 1000000} MB · 멤버 {p.member_ids.length}명
-                            </small>
-                            {p.archived && <small className="danger">보관됨</small>}
-                          </div>
-
-                          {isOwner && (
-                            <div className="row">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  isEditing
-                                    ? setEditingProjectId(null)
-                                    : startManageMembers(p)
-                                }
-                              >
-                                <Users size={14} /> 멤버 관리
-                              </button>
-                              <button
-                                type="button"
-                                className={p.archived ? undefined : 'danger'}
-                                disabled={busyKey === `archive-${p.id}`}
-                                onClick={() => void handleToggleArchive(p)}
-                              >
-                                {p.archived ? (
-                                  <>
-                                    <RotateCcw size={14} /> 복원
-                                  </>
-                                ) : (
-                                  <>
-                                    <Archive size={14} /> 보관
-                                  </>
-                                )}
-                              </button>
-                            </div>
-                          )}
-
-                          {isOwner && isEditing && (
-                            <div className="panel stack">
-                              <strong>접근 가능 멤버 선택</strong>
-                              <div className="stack">
-                                {detail.members.map((m) => (
-                                  <label key={m.id} className="row">
-                                    <input
-                                      type="checkbox"
-                                      checked={draftMemberIds.includes(m.id)}
-                                      onChange={() => toggleDraftMember(m.id)}
-                                    />
-                                    <span>
-                                      {m.display_name} (@{m.username})
-                                      {m.id === selectedServer.owner_id ? ' · 소유자' : ''}
-                                    </span>
-                                  </label>
-                                ))}
-                              </div>
-                              <div className="row">
-                                <button
-                                  type="button"
-                                  className="primary"
-                                  disabled={busyKey === `members-${p.id}`}
-                                  onClick={() => void handleSaveProjectMembers(p)}
-                                >
-                                  저장
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setEditingProjectId(null)}
-                                >
-                                  취소
-                                </button>
-                              </div>
-                            </div>
-                          )}
-                        </article>
-                      );
-                    })
-                  )}
-                </div>
-              </div>
-            )}
-
-            {activeTab === 'members' && detail && (
-              <div className="stack">
-                {isOwner && (
-                  <div className="panel stack">
-                    <strong>1회용 초대 코드</strong>
-                    <div className="row">
-                      <button
-                        type="button"
-                        className="primary"
-                        disabled={busyKey === 'create-invite'}
-                        onClick={() => void handleCreateInvite()}
-                      >
-                        <UserPlus size={14} /> 초대 코드 생성
-                      </button>
-                      {inviteCode && (
-                        <>
-                          <code>{inviteCode}</code>
-                          <button type="button" onClick={() => void handleCopyInvite()}>
-                            {copiedCode ? <Check size={14} /> : <Copy size={14} />}
-                            {copiedCode ? '복사됨' : '복사'}
-                          </button>
-                        </>
-                      )}
-                    </div>
-                  </div>
-                )}
-
-                <div className="panel scroll stack" aria-label="서버 멤버 목록">
-                  <strong>서버 멤버 ({detail.members.length}명)</strong>
-                  {detail.members.map((m) => (
-                    <div key={m.id} className="row">
-                      <strong>{m.display_name}</strong>
-                      <span className="muted">@{m.username}</span>
-                      {m.id === selectedServer.owner_id && <small>소유자</small>}
-                      {m.id === me.id && <small className="muted">(나)</small>}
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
+            {activeTab === 'projects' && projectsPanel()}
+            {activeTab === 'members' && membersPanel()}
           </>
         )}
       </section>
     </div>
   );
+
+  function projectsPanel() {
+    return selectedServer && detail && (
+      <div className="stack">
+        {isOwner && (
+          <button type="button" className="primary" onClick={() => startCreation('project')}>
+            <Plus size={16} /> 프로젝트 만들기
+          </button>
+        )}
+
+        <div className="panel scroll stack" aria-label="프로젝트 목록">
+          {detail.projects.length === 0 ? (
+            <p className="muted">등록된 프로젝트가 없습니다.</p>
+          ) : (
+            detail.projects.map((p) => {
+              const isEditing = editingProjectId === p.id;
+              return (
+                <article key={p.id} className="panel stack">
+                  <div className="row">
+                    {p.visibility === 'restricted' ? (
+                      <Lock size={14} />
+                    ) : (
+                      <Globe size={14} />
+                    )}
+                    <strong>{p.name}</strong>
+                    <small className="muted">
+                      {p.visibility === 'restricted' ? '제한됨' : '서버 전체'} · 할당량{' '}
+                      {p.quota / 1000000} MB · 멤버 {p.member_ids.length}명
+                    </small>
+                    {p.archived && <small className="danger">보관됨</small>}
+                  </div>
+
+                  {isOwner && (
+                    <div className="row">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          isEditing
+                            ? setEditingProjectId(null)
+                            : startManageMembers(p)
+                        }
+                      >
+                        <Users size={14} /> 멤버 관리
+                      </button>
+                      <button
+                        type="button"
+                        className={p.archived ? undefined : 'danger'}
+                        disabled={busyKey === `archive-${p.id}`}
+                        onClick={() => void handleToggleArchive(p)}
+                      >
+                        {p.archived ? (
+                          <>
+                            <RotateCcw size={14} /> 복원
+                          </>
+                        ) : (
+                          <>
+                            <Archive size={14} /> 보관
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  )}
+
+                  {isOwner && isEditing && (
+                    <div className="panel stack">
+                      <strong>접근 가능 멤버 선택</strong>
+                      <div className="stack">
+                        {detail.members.map((m) => (
+                          <label key={m.id} className="row">
+                            <input
+                              type="checkbox"
+                              checked={draftMemberIds.includes(m.id)}
+                              onChange={() => toggleDraftMember(m.id)}
+                            />
+                            <span>
+                              {m.display_name} (@{m.username})
+                              {m.id === selectedServer.owner_id ? ' · 소유자' : ''}
+                            </span>
+                          </label>
+                        ))}
+                      </div>
+                      <div className="row">
+                        <button
+                          type="button"
+                          className="primary"
+                          disabled={busyKey === `members-${p.id}`}
+                          onClick={() => void handleSaveProjectMembers(p)}
+                        >
+                          저장
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditingProjectId(null)}
+                        >
+                          취소
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </article>
+              );
+            })
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  function membersPanel() {
+    return selectedServer && detail && (
+      <div className="stack">
+        {isOwner && (
+          <div className="panel stack">
+            <strong>1회용 초대 코드</strong>
+            <div className="row">
+              <button
+                type="button"
+                className="primary"
+                disabled={busyKey === 'create-invite'}
+                onClick={() => void handleCreateInvite()}
+              >
+                <UserPlus size={14} /> 초대 코드 생성
+              </button>
+              {inviteCode && (
+                <>
+                  <code>{inviteCode}</code>
+                  <button type="button" onClick={() => void handleCopyInvite()}>
+                    {copiedCode ? <Check size={14} /> : <Copy size={14} />}
+                    {copiedCode ? '복사됨' : '복사'}
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        )}
+
+        <div className="panel scroll stack" aria-label="서버 멤버 목록">
+          <strong>서버 멤버 ({detail.members.length}명)</strong>
+          {detail.members.map((m) => (
+            <div key={m.id} className="row">
+              <strong>{m.display_name}</strong>
+              <span className="muted">@{m.username}</span>
+              {m.id === selectedServer.owner_id && <small>소유자</small>}
+              {m.id === me.id && <small className="muted">(나)</small>}
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
 }

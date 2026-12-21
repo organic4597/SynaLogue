@@ -1,0 +1,39 @@
+.server-settings[open] {
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  width: min(560px, calc(100% - 24px));
+  height: min(560px, 90dvh);
+  padding: clamp(12px, 4vw, 24px);
+  gap: 12px;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.server-settings header, .server-settings .row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.server-settings [role="tabpanel"] {
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 5px;
+}
+.server-settings .scroll { overflow: visible; max-height: none; }
+.server-settings label.row { display: flex; justify-content: start; }
+.server-settings :is(input:not([type="checkbox"]), select) { width: 100%; }
+.server-settings [role="tablist"] { display: grid; grid-template-columns: repeat(3, 1fr); }
+.server-settings [role="tab"] { padding-inline: 2px; white-space: normal; }
+.server-settings button:disabled { cursor: not-allowed; }
+.server-settings select { cursor: pointer; }
+.tray-server-head > .row { flex-shrink: 0; }
+.tray-server-head .server-settings-trigger {
+  flex: 1;
+  min-width: 0;
+  padding-inline: 0 6px;
+  justify-content: space-between;
+}
+.server-settings-trigger svg { flex: none; }
+@media (max-width: 740px) {
+  .server-settings :is(button, input:not([type="checkbox"]), select, label.row),
+  .tray-server-head .icon-btn { min-height: 44px; min-width: 44px; }
+}

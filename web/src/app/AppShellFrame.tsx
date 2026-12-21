@@ -411,16 +411,8 @@ export function AppShellFrame({
         </div>
 
         <div className="sidebar-scroll">
-          {page !== "홈" && (
-            <div
-              className="sidebar-context-slot"
-              ref={isMobileViewport ? null : setTraySlot}
-            />
-          )}
-          <nav className="stack" aria-label="작업 공간" style={{ gap: 12 }}>
-            {(page === '서버' ? [
-              { label: '작업 공간', items: ['문서', '정리', '검색', '지원', '운영'] },
-            ] : NAV_GROUPS).map((group) => {
+          <nav className="workspace-nav" aria-label="작업 공간">
+            {NAV_GROUPS.map((group) => {
               const visible = group.items.filter((k) => pageKeys.includes(k));
               if (visible.length === 0) return null;
               return (
@@ -446,6 +438,12 @@ export function AppShellFrame({
               );
             })}
           </nav>
+          {page !== "홈" && (
+            <div
+              className="sidebar-context-slot"
+              ref={isMobileViewport ? null : setTraySlot}
+            />
+          )}
 
           {!['홈', '문서', '서버'].includes(page) && recentNotes.length > 0 && (
             <div className="nav-group">
@@ -639,13 +637,6 @@ export function AppShellFrame({
               </div>
             )}
 
-            {page !== "홈" && (
-              <div
-                className="mobile-drawer-context-slot"
-                ref={isMobileViewport ? setTraySlot : null}
-              />
-            )}
-
             <div className="stack" style={{ gap: 4 }}>
               <div className="nav-group-label">추가 메뉴</div>
               {pageKeys
@@ -667,6 +658,13 @@ export function AppShellFrame({
                   );
                 })}
             </div>
+
+            {page !== "홈" && (
+              <div
+                className="mobile-drawer-context-slot"
+                ref={isMobileViewport ? setTraySlot : null}
+              />
+            )}
 
             <div className="stack" style={{ marginTop: "auto", gap: 10 }}>
               <button type="button" aria-expanded={profileOpen}

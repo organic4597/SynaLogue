@@ -137,6 +137,7 @@ flowchart TD
 | 계약 | 필수 동작 |
 |---|---|
 | `POST /servers`, `POST /servers/{id}/invites` | 서버 생성과 초대. 생성자가 최초 소유자이며 서버별 역할·기능·용량을 초기화 |
+| `PATCH /servers/{id}` | 소유자만 `name` 변경 가능. 앞뒤 공백을 제거한 1~100자 이름을 저장하고 같은 트랜잭션에서 `team.server.rename` 감사 기록을 남긴다. 일반 멤버는 403, 외부 사용자는 404로 응답한다. |
 | `POST /servers/{id}/ownership-transfers`, `POST /servers/{id}/close`, `POST /servers/{id}/restore` | 재인증·수락이 필요한 소유권 이전, 30일 복구 가능한 폐쇄와 복구 |
 | `POST /projects` | 이름·목적·명시적 공개 범위·양수 용량 상한을 받아 프로젝트·기본방·초기 멤버를 한 트랜잭션에 생성 |
 | `GET/PUT /me/workspaces`, `PUT/DELETE /me/workspaces/{wid}/servers/{sid}` | 계정별 서버 분류. 권한 판정과 무관하며 분류 삭제가 서버에 영향 없음 |

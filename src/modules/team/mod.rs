@@ -26,7 +26,10 @@ pub(crate) fn routes() -> Router<App> {
             get(servers::list_servers).post(servers::create_server),
         )
         .route("/servers/join", post(servers::join_server))
-        .route("/servers/{sid}", get(servers::get_server))
+        .route(
+            "/servers/{sid}",
+            get(servers::get_server).patch(servers::rename_server),
+        )
         .route("/servers/{sid}/invites", post(servers::create_invite))
         .route("/servers/{sid}/projects", post(projects::create_project))
         .route(
