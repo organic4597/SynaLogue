@@ -46,4 +46,19 @@ WHERE occurred_at <= now() - interval '1 year';
 DELETE FROM app.auth_sessions
 WHERE expires_at <= now();
 
+
+DELETE FROM app.agent_auth_codes
+WHERE expires_at <= now()
+   OR consumed_at IS NOT NULL AND consumed_at <= now() - interval '1 day';
+
+DELETE FROM app.agent_tokens
+WHERE refresh_expires_at <= now()
+   OR (revoked_at IS NOT NULL AND revoked_at <= now() - interval '7 days');
+
+DELETE FROM app.agent_inbox_events
+WHERE expires_at <= now();
+
+DELETE FROM app.agent_rate_events
+WHERE created_at <= now() - interval '1 day';
+
 COMMIT;
