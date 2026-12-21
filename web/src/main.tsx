@@ -2,8 +2,11 @@ import "./styles/layers.css";
 import "@astryxdesign/core/reset.css";
 import "@astryxdesign/core/astryx.css";
 import "./astryx-themes";
+import "pretendard/dist/web/variable/pretendardvariable.css";
+import "@fontsource-variable/jetbrains-mono";
 import "./styles/tokens.css";
 import "./styles/app.css";
+import "./styles/p0.css";
 
 import { lazy, Suspense, useEffect, useState, type ComponentType } from "react";
 import { createRoot } from "react-dom/client";

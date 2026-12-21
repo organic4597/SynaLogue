@@ -1,0 +1,1004 @@
+@layer app {
+  /* ==========================================================================
+     SynaLogue-P0 + Impeccable / Unslop CJK / Astryx Visual Layer
+     (Preserving the two-column left sidebar: server-rail + context-sidebar)
+     ========================================================================== */
+  html {
+    font-family: var(--syna-font-sans);
+    font-size: 14px;
+    line-height: 1.55;
+    letter-spacing: 0;
+    background: var(--syna-bg-canvas);
+    color: var(--syna-ink);
+    word-break: keep-all;
+  }
+
+  body {
+    font: 400 1rem/1.55 var(--syna-font-sans);
+    letter-spacing: 0;
+    background: var(--syna-bg-canvas);
+    color: var(--syna-ink);
+    word-break: keep-all;
+    overflow-wrap: anywhere;
+  }
+
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+
+  h1 {
+    font-size: 1.5rem;
+    font-weight: 700;
+    letter-spacing: -0.025em;
+    line-height: 1.3;
+  }
+
+  h2 {
+    font-size: 1.15rem;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    line-height: 1.38;
+  }
+
+  h3 {
+    font-size: 0.96rem;
+    font-weight: 660;
+    letter-spacing: -0.01em;
+  }
+
+  strong,
+  b {
+    font-weight: 620;
+  }
+
+  code,
+  kbd {
+    font: 400 0.875rem/1.6 var(--syna-font-mono);
+  }
+
+  kbd {
+    border: 1px solid var(--syna-border-strong);
+    border-radius: 4px;
+    line-height: 20px;
+    min-width: 22px;
+    text-align: center;
+    font-size: 0.78rem;
+    padding: 0 5px;
+    color: var(--syna-ink-muted);
+    background: var(--syna-bg-canvas);
+  }
+
+  /* P0 Flat Crisp Controls & Buttons */
+  button,
+  input,
+  textarea,
+  select {
+    font-family: var(--syna-font-sans);
+    font-size: 0.95rem;
+    letter-spacing: 0;
+    border-radius: var(--syna-radius-md);
+  }
+
+  input:not([type="checkbox"], [type="radio"], [type="range"]),
+  select,
+  textarea {
+    border-color: var(--syna-border-input);
+    background: var(--syna-bg-canvas);
+  }
+
+  input:not([type="checkbox"], [type="radio"], [type="range"]),
+  select {
+    min-height: 38px;
+    padding: 6px 12px;
+  }
+
+  button {
+    min-height: 36px;
+    padding: 7px 13px;
+    font-weight: 580;
+    box-shadow: none;
+    border: 1px solid var(--syna-border-strong);
+    background: var(--syna-bg-canvas);
+    color: var(--syna-ink);
+    transition:
+      background-color 140ms ease,
+      border-color 140ms ease,
+      color 140ms ease,
+      transform 140ms ease;
+  }
+
+  button:hover:enabled {
+    background: var(--syna-bg-muted);
+    border-color: var(--syna-border-input);
+  }
+
+  button:active:enabled {
+    transform: scale(0.975);
+  }
+
+  button.primary:enabled {
+    background: var(--syna-accent);
+    border-color: var(--syna-accent);
+    color: #ffffff;
+    box-shadow: none;
+    padding-inline: 14px;
+  }
+
+  button.primary:enabled:hover {
+    background: var(--syna-accent-hover);
+    border-color: var(--syna-accent-hover);
+    color: #ffffff;
+  }
+
+  button.danger:enabled {
+    color: var(--syna-danger);
+    background: var(--syna-danger-bg);
+    border-color: var(--syna-danger-border);
+  }
+
+  button.danger:enabled:hover {
+    background: var(--syna-danger);
+    border-color: var(--syna-danger);
+    color: #ffffff;
+  }
+
+  [data-theme="dark"] button.danger:enabled:hover {
+    color: #0b1120;
+  }
+
+  button.ghost {
+    background: transparent;
+    border-color: transparent;
+    color: var(--syna-ink-muted);
+    box-shadow: none;
+  }
+
+  button.ghost:hover:enabled {
+    background: var(--syna-bg-muted);
+    border-color: transparent;
+    color: var(--syna-ink);
+  }
+
+  button.icon-btn {
+    width: 34px;
+    height: 34px;
+    min-width: 34px;
+    min-height: 34px;
+    padding: 0;
+    border-radius: 6px;
+  }
+
+  /* P0 Underline Tablists (Left-aligned inline on desktop like SynaLogue-P0) */
+  [role="tablist"] {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 24px;
+    border-bottom: 1px solid var(--syna-border);
+    padding-bottom: 0;
+  }
+
+  [role="tablist"] button[role="tab"] {
+    font-size: 0.96rem;
+    font-weight: 550;
+    color: var(--syna-ink-muted);
+    min-height: 44px;
+    padding: 0 2px 9px;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    border-radius: 0;
+    margin-bottom: -1px;
+    background: transparent;
+    gap: 7px;
+  }
+
+  [role="tablist"] button[role="tab"]:hover:enabled {
+    background: transparent;
+    color: var(--syna-accent-ink);
+  }
+
+  [role="tablist"] button[role="tab"][aria-selected="true"],
+  [role="tablist"] button[role="tab"].selected,
+  [role="tablist"] button[role="tab"].primary {
+    background: transparent;
+    color: var(--syna-accent-ink);
+    border-bottom-color: var(--syna-accent);
+    font-weight: 680;
+  }
+
+  /* Override old 4-column stretched grid on Team header tabs -> crisp P0 left-aligned tabs */
+  .team-layout header [role="tablist"] {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 24px;
+  }
+
+  .team-layout header button[role="tab"] {
+    flex: none;
+    padding: 0 2px 9px;
+    min-height: 44px;
+  }
+
+  /* Sidebar compact tabs stay neatly distributed */
+  .sidebar-context-slot [role="tablist"],
+  .document-tray [role="tablist"] {
+    gap: 4px;
+    flex-wrap: nowrap;
+  }
+
+  .sidebar-context-slot [role="tab"],
+  .document-tray [role="tab"] {
+    flex: 1 1 0;
+    min-height: 36px;
+    padding: 0 4px 7px;
+    font-size: 0.82rem;
+    white-space: nowrap;
+  }
+
+  /* Brand Wordmark (P0 Geometric SVG) */
+  .brand {
+    font-size: 1.2rem;
+    font-weight: 760;
+    letter-spacing: -0.035em;
+    gap: 9px;
+    color: var(--syna-ink);
+  }
+
+  .brand-logo {
+    width: 26px;
+    height: 26px;
+    color: var(--syna-ink);
+    flex: none;
+  }
+
+  .login-aside .brand-logo {
+    color: #f8fafc;
+  }
+
+  /* ==========================================================================
+     Left Two-Column Sidebar (Preserved & Styled in P0 Cobalt System)
+     ========================================================================== */
+  .server-rail {
+    background: var(--syna-bg-rail);
+    border-right: 1px solid rgb(255 255 255 / 0.08);
+    padding: 12px 0;
+    gap: 8px;
+  }
+
+  .rail-item {
+    width: 40px;
+    height: 40px;
+    border-radius: 10px;
+    color: #cbd5e1;
+  }
+
+  .rail-item:hover {
+    background: #1e293b;
+    color: #f8fafc;
+  }
+
+  .rail-item.is-active,
+  .rail-item[aria-current="page"] {
+    background: var(--syna-accent);
+    color: #ffffff;
+  }
+
+  .rail-item.is-active::before,
+  .rail-item[aria-current="page"]::before {
+    background: #93c5fd;
+  }
+
+  .rail-server {
+    background: #1e293b;
+    color: #e2e8f0;
+  }
+
+  .rail-server:hover {
+    background: #334155;
+    border-color: #64748b;
+  }
+
+  .rail-divider {
+    background: rgb(255 255 255 / 0.14);
+  }
+
+  .context-sidebar {
+    background: var(--syna-bg-sidebar);
+    border-right: 1px solid var(--syna-border);
+  }
+
+  .sidebar-header {
+    height: var(--syna-topbar-h);
+    padding: 0 12px 0 16px;
+    border-bottom: 1px solid var(--syna-border);
+  }
+
+  .sidebar-scroll {
+    padding: 16px 12px;
+    gap: 16px;
+  }
+
+  .nav-group-label {
+    font-size: 0.82rem;
+    font-weight: 600;
+    color: var(--syna-ink-muted);
+    padding: 4px 10px 4px;
+    letter-spacing: 0;
+  }
+
+  .nav-link {
+    border-radius: 6px;
+    padding: 7px 10px;
+    min-height: 36px;
+    font-size: 0.94rem;
+    font-weight: 520;
+    color: var(--syna-ink);
+  }
+
+  .nav-link svg {
+    color: var(--syna-ink-muted);
+  }
+
+  .nav-link:hover {
+    background: color-mix(in srgb, var(--syna-border-strong) 36%, var(--syna-bg-sidebar));
+    color: var(--syna-ink);
+  }
+
+  .nav-link[aria-current="page"] {
+    background: var(--syna-bg-active);
+    color: var(--syna-accent-ink);
+    font-weight: 660;
+  }
+
+  .nav-link[aria-current="page"] svg {
+    color: var(--syna-accent-ink);
+  }
+
+  /* Pure cobalt tint for active channels — no one-sided left stripe (craft-floor) */
+  .tray-channel-btn {
+    border-radius: 6px;
+    padding: 6px 10px;
+    min-height: 34px;
+    font-size: 0.92rem;
+    font-weight: 510;
+    color: var(--syna-ink-muted);
+    border: 1px solid transparent;
+  }
+
+  .tray-channel-btn:hover {
+    background: color-mix(in srgb, var(--syna-border-strong) 36%, var(--syna-bg-sidebar));
+    border-color: transparent;
+    color: var(--syna-ink);
+  }
+
+  .channel-tree .tray-channel-btn.selected,
+  .channel-tree .tray-channel-btn[aria-current="page"],
+  .tray-channel-btn.selected,
+  .tray-channel-btn[aria-current="page"] {
+    background: var(--syna-bg-active);
+    color: var(--syna-accent-ink);
+    font-weight: 660;
+    border-color: transparent;
+    box-shadow: none;
+  }
+
+  .project-children {
+    margin: 2px 0 6px 16px;
+    padding-left: 8px;
+    border-left: 1px solid var(--syna-border);
+  }
+
+  .sidebar-footer {
+    padding: 10px 12px;
+    border-top: 1px solid var(--syna-border);
+    background: var(--syna-bg-sidebar);
+  }
+
+  .user-avatar {
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    background: #dbeafe;
+    color: #1d4ed8;
+    font-weight: 680;
+    font-size: 0.9rem;
+  }
+
+  [data-theme="dark"] .user-avatar {
+    background: #172554;
+    color: #93c5fd;
+  }
+
+  .nav-count {
+    font-size: 0.78rem;
+    min-width: 21px;
+    line-height: 20px;
+    text-align: center;
+    padding: 0 6px;
+    border-radius: 6px;
+    background: var(--syna-accent);
+    color: #ffffff;
+    font-weight: 650;
+  }
+
+  /* ==========================================================================
+     P0 64px Top Header (Centered Search + Quiet Presence + Bell)
+     ========================================================================== */
+  .topbar {
+    height: var(--syna-topbar-h);
+    padding: 0 24px;
+    background: var(--syna-bg-canvas);
+    border-bottom: 1px solid var(--syna-border);
+    position: sticky;
+    top: 0;
+    z-index: 15;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+  }
+
+  .topbar-left h1 {
+    font-size: 1.15rem;
+    font-weight: 700;
+    letter-spacing: -0.025em;
+    white-space: nowrap;
+  }
+
+  .topbar-center {
+    flex: 1;
+    display: flex;
+    justify-content: center;
+    min-width: 0;
+  }
+
+  .cmd-trigger {
+    width: min(100%, 420px);
+    height: 38px;
+    min-height: 38px;
+    padding: 0 10px 0 13px;
+    border-radius: 8px;
+    border: 1px solid var(--syna-border-strong);
+    background: var(--syna-bg-subtle);
+    color: var(--syna-ink-muted);
+    font-size: 0.9rem;
+    font-weight: 460;
+    justify-content: flex-start;
+    gap: 10px;
+    box-shadow: none;
+  }
+
+  .cmd-trigger:hover:enabled {
+    background: var(--syna-bg-muted);
+    border-color: var(--syna-border-input);
+    color: var(--syna-ink);
+  }
+
+  .cmd-trigger kbd {
+    margin-left: auto;
+    font-size: 0.75rem;
+  }
+
+  .topbar-right {
+    gap: 10px;
+  }
+
+  .sync-pill {
+    background: transparent;
+    border: 0;
+    padding: 4px 4px;
+    font-size: 0.85rem;
+    font-weight: 500;
+    color: var(--syna-ink-muted);
+    gap: 7px;
+  }
+
+  .sync-pill.is-offline-text {
+    color: var(--syna-warning);
+  }
+
+  .topbar-bell {
+    position: relative;
+  }
+
+  .topbar-bell-dot {
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--syna-accent);
+    border: 1.5px solid var(--syna-bg-canvas);
+  }
+
+  /* ==========================================================================
+     Generous P0 Canvas & Home View
+     ========================================================================== */
+  .canvas {
+    padding: 28px clamp(20px, 4.5vw, 48px) 56px;
+  }
+
+  .home {
+    max-width: 940px;
+    margin: 0 auto;
+    padding-top: 4px;
+    gap: 0;
+  }
+
+  .home-launch {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 16px;
+    padding: 22px 24px;
+    background: var(--syna-accent-soft);
+    border-radius: var(--syna-panel-radius);
+    margin-bottom: 12px;
+  }
+
+  .home-launch-body {
+    flex: 1 1 240px;
+    min-width: 0;
+  }
+
+  .home-launch h2 {
+    margin: 0 0 12px;
+    font-size: 1.4rem;
+    font-weight: 700;
+    letter-spacing: -0.025em;
+    line-height: 1.35;
+    color: var(--syna-ink);
+  }
+
+  .home-launch-meta {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 0.88rem;
+    color: var(--syna-ink-muted);
+  }
+
+  .home-launch-avatar {
+    display: inline-grid;
+    place-items: center;
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    background: #dbeafe;
+    color: #1d4ed8;
+    border: 2px solid var(--syna-bg-canvas);
+    font-size: 0.78rem;
+    font-weight: 700;
+    flex: none;
+  }
+
+  [data-theme="dark"] .home-launch-avatar {
+    background: #1e3a8a;
+    color: #bfdbfe;
+  }
+
+  .home-launch-cta {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 38px;
+    padding: 8px 16px;
+    border-radius: var(--syna-radius-md);
+    background: var(--syna-accent);
+    color: #ffffff;
+    font-size: 0.92rem;
+    font-weight: 600;
+    text-decoration: none;
+    transition: background-color 140ms ease, transform 140ms ease;
+  }
+
+  .home-launch-cta:hover {
+    background: var(--syna-accent-hover);
+    color: #ffffff;
+    text-decoration: none;
+  }
+
+  .home-launch-cta:active {
+    transform: scale(0.975);
+  }
+
+  .home-launch-cta .trail {
+    transition: transform 150ms ease;
+  }
+
+  .home-launch-cta:hover .trail {
+    transform: translateX(2px);
+  }
+
+  .home-block {
+    padding: 24px 0;
+    border-bottom: 1px solid var(--syna-border);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .home-block:last-child {
+    border-bottom: 0;
+  }
+
+  .home-section-head {
+    border-bottom: 0;
+    padding-bottom: 4px;
+  }
+
+  .home-section-head h3 {
+    font-size: 1.02rem;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    color: var(--syna-ink);
+  }
+
+  .home-section-link {
+    font-size: 0.85rem;
+    font-weight: 540;
+    color: var(--syna-ink-muted);
+    gap: 3px;
+  }
+
+  .home-section-link:hover {
+    color: var(--syna-accent-ink);
+  }
+
+  .home-entry {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 8px;
+    min-height: 48px;
+    border-radius: var(--syna-radius-md);
+    text-decoration: none;
+    color: var(--syna-ink);
+    transition: background-color 140ms ease;
+  }
+
+  .home-entry:hover {
+    background: var(--syna-bg-muted);
+    text-decoration: none;
+  }
+
+  .home-entry-icon {
+    color: var(--syna-ink-muted);
+    flex: none;
+  }
+
+  .home-entry-body {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .home-entry-title {
+    font-size: 0.96rem;
+    font-weight: 580;
+    color: var(--syna-ink);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .home-entry-sub {
+    font-size: 0.84rem;
+    color: var(--syna-ink-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .home-entry-chevron {
+    color: var(--syna-border-input);
+    flex: none;
+    transition: transform 140ms ease, color 140ms ease;
+  }
+
+  .home-entry:hover .home-entry-chevron {
+    transform: translateX(2px);
+    color: var(--syna-accent-ink);
+  }
+
+  .home-empty {
+    padding: 10px 4px;
+    font-size: 0.92rem;
+    color: var(--syna-ink-muted);
+  }
+
+  .home-secondary-details {
+    border-top: 0;
+    padding: 20px 0 8px;
+  }
+
+  .home-secondary-details > summary {
+    font-size: 1rem;
+    font-weight: 680;
+    letter-spacing: -0.02em;
+    color: var(--syna-ink);
+  }
+
+  /* ==========================================================================
+     P0 Chat, Team Header & Composer Polish (plus flat Tasks/Projects/Members)
+     ========================================================================== */
+  .team-layout {
+    max-width: 980px;
+    margin: 0 auto;
+  }
+
+  .team-layout > section > header.panel {
+    padding: 0 0 12px;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    gap: 14px;
+  }
+
+  .team-layout > section > header.panel h2 {
+    font-size: 1.45rem;
+    font-weight: 700;
+    letter-spacing: -0.025em;
+  }
+
+  .channel-tools {
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--syna-border);
+  }
+
+  @media (min-width: 741px) {
+    .channel-conversation {
+      min-height: calc(100dvh - 256px);
+    }
+  }
+
+  .message-log article.panel {
+    padding: 14px 8px 14px 50px;
+    border: 0;
+    border-bottom: 1px solid var(--syna-border);
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+
+  .message-log article.panel:last-child {
+    border-bottom: 0;
+  }
+
+  .message-log article.panel:hover,
+  .message-log article.panel:focus-within {
+    background: var(--syna-bg-subtle);
+    border-radius: var(--syna-radius-md);
+  }
+
+  .message-avatar {
+    top: 14px;
+    left: 6px;
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    background: #dbeafe;
+    color: #1d4ed8;
+    font-size: 0.92rem;
+    font-weight: 680;
+  }
+
+  [data-theme="dark"] .message-avatar {
+    background: #172554;
+    color: #93c5fd;
+  }
+
+  .message-log article p {
+    font-size: 0.98rem;
+    line-height: 1.65;
+  }
+
+  .message-composer {
+    background: var(--syna-bg-canvas);
+    border: 1px solid var(--syna-border-input);
+    border-radius: var(--syna-panel-radius);
+    padding: 10px 12px;
+    box-shadow: none;
+  }
+
+  .message-composer:focus-within {
+    outline: 2px solid var(--syna-border-focus);
+    outline-offset: 2px;
+    border-color: var(--syna-border-input);
+  }
+
+  .message-composer textarea {
+    border: 0;
+    padding: 2px 4px;
+    background: transparent;
+    outline: none !important;
+  }
+
+  /* Eliminate nested card-in-card borders across Tasks / Projects / Members / Notifications / Search */
+  .panel .panel {
+    box-shadow: none;
+    border: 0;
+    border-bottom: 1px solid var(--syna-border);
+    border-radius: 0;
+    background: transparent;
+    padding-inline: 4px;
+  }
+
+  .panel .panel:last-child {
+    border-bottom: 0;
+  }
+
+  /* ==========================================================================
+     P0 Document / Editor Polish
+     ========================================================================== */
+  .document-workspace {
+    max-width: 980px;
+    margin: 0 auto;
+  }
+
+  .document-workspace > section > .row:first-of-type {
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--syna-border);
+  }
+
+  .writing-page input.writing-title {
+    font-size: 1.85rem;
+    font-weight: 700;
+    letter-spacing: -0.03em;
+    line-height: 1.3;
+  }
+
+  .md-preview {
+    font-size: 1rem;
+    line-height: 1.7;
+    max-width: 72ch;
+  }
+
+  /* ==========================================================================
+     Secondary Pages Rhythm (Notifications, Search, Catalog, Social, Support, Admin)
+     ========================================================================== */
+  .canvas > section:not(.home):not(.admin-grid),
+  .canvas > .stack,
+  .admin-grid {
+    max-width: 960px;
+    margin-inline: auto;
+  }
+
+  .panel {
+    border-color: var(--syna-border);
+    box-shadow: none;
+    border-radius: var(--syna-panel-radius);
+  }
+
+  /* ==========================================================================
+     P0 Right Inspector Panel & Dialogs
+     ========================================================================== */
+  .inspector-panel {
+    background: var(--syna-bg-canvas);
+    border-left: 1px solid var(--syna-border);
+  }
+
+  .inspector-head {
+    height: var(--syna-topbar-h);
+    padding: 0 16px 0 24px;
+    border-bottom: 1px solid var(--syna-border);
+  }
+
+  .inspector-head h3 {
+    font-size: 1.0625rem;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+  }
+
+  .inspector-body {
+    padding: 20px 24px 28px;
+  }
+
+  .cmd-dialog,
+  .creation-dialog {
+    border-radius: 12px;
+    box-shadow: var(--syna-shadow-md);
+    border: 1px solid var(--syna-border);
+  }
+
+  /* ==========================================================================
+     P0 Login Screen Refinement
+     ========================================================================== */
+  .login-aside {
+    background: #0f172a;
+    border-right: 1px solid #1e293b;
+  }
+
+  .login-aside-headline {
+    font-size: clamp(2rem, 3.2vw, 3.2rem);
+    font-weight: 740;
+    letter-spacing: -0.035em;
+    line-height: 1.25;
+  }
+
+  .login-card h1 {
+    font-size: 1.75rem;
+    font-weight: 700;
+    letter-spacing: -0.03em;
+  }
+
+  .login-card input {
+    height: 40px;
+    min-height: 40px;
+    border-radius: 6px;
+    border-color: var(--syna-border-input);
+  }
+
+  /* ==========================================================================
+     Responsive Adjustments
+     ========================================================================== */
+  @media (max-width: 1050px) {
+    .sync-pill-text {
+      display: none;
+    }
+  }
+
+  @media (max-width: 960px) {
+    .team-layout header [role="tablist"] {
+      gap: 16px;
+    }
+  }
+
+  @media (max-width: 740px) {
+    .topbar {
+      height: 56px;
+      padding: 0 10px;
+      gap: 8px;
+    }
+
+    .topbar-center {
+      flex: 0 0 auto;
+      margin-left: auto;
+    }
+
+    .cmd-trigger {
+      width: auto;
+      min-width: 44px;
+      min-height: 44px;
+      height: 44px;
+      padding: 0 10px;
+      justify-content: center;
+    }
+
+    .topbar-bell {
+      display: none;
+    }
+
+    .canvas {
+      padding: 18px 14px calc(76px + env(safe-area-inset-bottom, 0px));
+    }
+
+    .home-launch {
+      padding: 16px;
+    }
+
+    .home-launch h2 {
+      font-size: 1.2rem;
+    }
+
+    [role="tablist"],
+    .team-layout header [role="tablist"] {
+      gap: 12px;
+    }
+
+    [role="tablist"] button[role="tab"],
+    .team-layout header button[role="tab"] {
+      font-size: 0.9rem;
+      min-height: 44px;
+    }
+  }
+}
