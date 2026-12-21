@@ -391,10 +391,11 @@ pub(super) async fn create_agent(
         None => ALLOWED_SCOPES.iter().map(|s| (*s).to_string()).collect(),
     };
 
-    // Lock server row to serialize per-user agent quota checks
-    let _: Uuid = sqlx::query_scalar("SELECT id FROM app.team_servers WHERE id = $1 FOR SHARE")
+    // Serialize per-(server, user) agent quota checks without requiring owner-only UPDATE RLS on team_servers
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text || ':' || $2::text, 0))")
         .bind(sid)
-        .fetch_one(&mut *tx)
+        .bind(uid)
+        .execute(&mut *tx)
         .await?;
     let (max_agents_per_user, _, _, _, _) = load_server_settings(&mut tx, sid).await?;
     let active_count: i64 = sqlx::query_scalar(
