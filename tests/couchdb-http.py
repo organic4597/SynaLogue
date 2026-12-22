@@ -243,6 +243,7 @@ def main():
     assert st == 200 and len(bget["results"]) == 2
     assert bget["results"][0]["docs"][0]["ok"]["data"] == "side A"
     assert bget["results"][0]["docs"][0]["ok"]["_revisions"]["start"] == 2
+    assert bget["results"][0]["docs"][0]["ok"]["_revisions"]["ids"][0] == h2a
     assert bget["results"][1]["docs"][0]["error"]["error"] == "not_found"
 
     # 8. _local/* checkpoint durable CRUD & strict exclusion from _all_docs and _changes
@@ -273,7 +274,7 @@ def main():
     # LiveSync Fast Fetch reads a continuous NDJSON feed and requires revision ancestry.
     st_raw, _, raw_feed = couch_raw(
         "GET",
-        f"/{db_a}/_changes?feed=continuous&include_docs=true&style=all_docs&revs=true&since=0&limit=2",
+        f"/{db_a}/_changes?feed=continuous&include_docs=true&style=all_docs&revs=true&since=0&limit=2&heartbeat=1000",
         auth_hdr=auth_basic_a,
     )
     assert st_raw == 200, st_raw
@@ -286,6 +287,15 @@ def main():
         row["doc"]["_revisions"]["ids"][0] == row["doc"]["_rev"].split("-", 1)[1]
         for row in feed_rows
     ), feed_rows
+
+    # Normal changes responses keep their existing shape even if revs=true.
+    st_normal, _, normal = couch_req(
+        "GET",
+        f"/{db_a}/_changes?since=0&include_docs=true&revs=true",
+        auth_hdr=auth_basic_a,
+    )
+    assert st_normal == 200
+    assert all("_revisions" not in row["doc"] for row in normal["results"]), normal
 
     # 9. DELETE doc creates tombstone -> GET without rev returns 404 deleted
     st, _, del_res = couch_req("DELETE", f"/{db_a}/{doc_path}?rev={urllib.parse.quote(p1['rev'])}", auth_hdr=auth_basic_a)
