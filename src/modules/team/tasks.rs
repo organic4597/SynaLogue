@@ -129,22 +129,23 @@ pub(super) async fn create_task(
 
     let (mut tx, uid) = auth(&a, &h).await?;
 
-    let (project_id, visibility, archived, owner_id) = if let (Some(cid_val), Some(mid_val)) = (cid, mid) {
-        let meta = sqlx::query(
-            "SELECT c.project_id, p.visibility, COALESCE(p.archived, false), s.owner_id
+    let (project_id, visibility, archived, owner_id) =
+        if let (Some(cid_val), Some(mid_val)) = (cid, mid) {
+            let meta = sqlx::query(
+                "SELECT c.project_id, p.visibility, COALESCE(p.archived, false), s.owner_id
              FROM app.team_channels c
              JOIN app.team_servers s ON s.id = c.server_id
              LEFT JOIN app.team_projects p ON p.id = c.project_id
              WHERE c.id = $1 AND c.server_id = $2",
-        )
-        .bind(cid_val)
-        .bind(sid)
-        .fetch_optional(&mut *tx)
-        .await?;
-        let Some(meta) = meta else {
-            return Err(missing());
-        };
-        let msg_ok: Option<Uuid> = sqlx::query_scalar(
+            )
+            .bind(cid_val)
+            .bind(sid)
+            .fetch_optional(&mut *tx)
+            .await?;
+            let Some(meta) = meta else {
+                return Err(missing());
+            };
+            let msg_ok: Option<Uuid> = sqlx::query_scalar(
             "SELECT id FROM app.team_messages WHERE id = $1 AND channel_id = $2 AND server_id = $3",
         )
         .bind(mid_val)
@@ -152,46 +153,46 @@ pub(super) async fn create_task(
         .bind(sid)
         .fetch_optional(&mut *tx)
         .await?;
-        if msg_ok.is_none() {
-            return Err(bad("연결할 메시지를 찾을 수 없습니다."));
-        }
-        (
-            meta.try_get::<Option<Uuid>, _>(0)?,
-            meta.try_get::<Option<String>, _>(1)?,
-            meta.try_get::<bool, _>(2)?,
-            meta.try_get::<Uuid, _>(3)?,
-        )
-    } else if let Some(pid_val) = explicit_pid {
-        let meta = sqlx::query(
-            "SELECT p.visibility, p.archived, s.owner_id
+            if msg_ok.is_none() {
+                return Err(bad("연결할 메시지를 찾을 수 없습니다."));
+            }
+            (
+                meta.try_get::<Option<Uuid>, _>(0)?,
+                meta.try_get::<Option<String>, _>(1)?,
+                meta.try_get::<bool, _>(2)?,
+                meta.try_get::<Uuid, _>(3)?,
+            )
+        } else if let Some(pid_val) = explicit_pid {
+            let meta = sqlx::query(
+                "SELECT p.visibility, p.archived, s.owner_id
              FROM app.team_projects p
              JOIN app.team_servers s ON s.id = p.server_id
              WHERE p.id = $1 AND p.server_id = $2",
-        )
-        .bind(pid_val)
-        .bind(sid)
-        .fetch_optional(&mut *tx)
-        .await?;
-        let Some(meta) = meta else {
-            return Err(missing());
+            )
+            .bind(pid_val)
+            .bind(sid)
+            .fetch_optional(&mut *tx)
+            .await?;
+            let Some(meta) = meta else {
+                return Err(missing());
+            };
+            (
+                Some(pid_val),
+                Some(meta.try_get::<String, _>(0)?),
+                meta.try_get::<bool, _>(1)?,
+                meta.try_get::<Uuid, _>(2)?,
+            )
+        } else {
+            let owner_id: Option<Uuid> =
+                sqlx::query_scalar("SELECT owner_id FROM app.team_servers WHERE id = $1")
+                    .bind(sid)
+                    .fetch_optional(&mut *tx)
+                    .await?;
+            let Some(owner_id) = owner_id else {
+                return Err(missing());
+            };
+            (None, None, false, owner_id)
         };
-        (
-            Some(pid_val),
-            Some(meta.try_get::<String, _>(0)?),
-            meta.try_get::<bool, _>(1)?,
-            meta.try_get::<Uuid, _>(2)?,
-        )
-    } else {
-        let owner_id: Option<Uuid> =
-            sqlx::query_scalar("SELECT owner_id FROM app.team_servers WHERE id = $1")
-                .bind(sid)
-                .fetch_optional(&mut *tx)
-                .await?;
-        let Some(owner_id) = owner_id else {
-            return Err(missing());
-        };
-        (None, None, false, owner_id)
-    };
 
     if archived {
         return Err(conflict("보관된 프로젝트는 읽기 전용입니다."));
@@ -423,9 +424,8 @@ pub(super) async fn update_task(
         .await?;
     }
 
-    let select_sql = format!(
-        "SELECT {TASK_JSON_SQL} FROM app.team_tasks WHERE id = $1 AND server_id = $2"
-    );
+    let select_sql =
+        format!("SELECT {TASK_JSON_SQL} FROM app.team_tasks WHERE id = $1 AND server_id = $2");
     let task = sqlx::query_scalar::<_, Value>(&select_sql)
         .bind(tid)
         .bind(sid)

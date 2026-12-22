@@ -332,7 +332,6 @@ pub(super) async fn get_server(
     Ok(Json(payload))
 }
 
-
 #[derive(Deserialize)]
 pub(super) struct UpdateMemberProfileIn {
     #[serde(default)]
@@ -378,7 +377,11 @@ pub(super) async fn update_member_profile(
 
     let role_title = x.role_title.map(|s| {
         let t = s.trim();
-        if t.is_empty() { "멤버".to_string() } else { t.to_string() }
+        if t.is_empty() {
+            "멤버".to_string()
+        } else {
+            t.to_string()
+        }
     });
 
     let res = sqlx::query_scalar::<_, Value>(

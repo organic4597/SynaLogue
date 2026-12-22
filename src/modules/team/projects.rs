@@ -83,12 +83,11 @@ pub(super) async fn create_project(
     let (mut tx, uid) = auth(&a, &h).await?;
     require_owner(&mut tx, sid, uid).await?;
 
-    let existing_cnt: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM app.team_projects WHERE server_id = $1",
-    )
-    .bind(sid)
-    .fetch_one(&mut *tx)
-    .await?;
+    let existing_cnt: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM app.team_projects WHERE server_id = $1")
+            .bind(sid)
+            .fetch_one(&mut *tx)
+            .await?;
     let default_color = PROJECT_PALETTE[(existing_cnt as usize) % PROJECT_PALETTE.len()];
     let color = parse_hex_color(x.color, default_color)?;
     let lead_id = lead_id_opt.unwrap_or(uid);
