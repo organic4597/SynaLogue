@@ -200,6 +200,100 @@ pub(crate) async fn publish_native_note_if_synced(
     Ok(())
 }
 
+/// Publish a native note's move to the trash as a CouchDB tombstone so LiveSync
+/// clients remove the corresponding vault file. Restore reuses the normal
+/// publish path and creates a fresh non-deleted revision on top of the tombstone.
+pub(crate) async fn publish_native_note_tombstone_if_synced(
+    tx: &mut Tx,
+    owner_id: Uuid,
+    note_id: Uuid,
+) -> Result<(), Error> {
+    let has_couch_tables: bool = sqlx::query_scalar(
+        "SELECT to_regclass('app.couch_databases') IS NOT NULL
+            AND to_regclass('app.couch_note_links') IS NOT NULL",
+    )
+    .fetch_one(&mut **tx)
+    .await?;
+    if !has_couch_tables {
+        return Ok(());
+    }
+
+    let vault_id: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM app.vaults WHERE owner_user_id = $1 ORDER BY created_at ASC LIMIT 1",
+    )
+    .bind(owner_id)
+    .fetch_optional(&mut **tx)
+    .await?;
+    let Some(vault_id) = vault_id else {
+        return Ok(());
+    };
+
+    sqlx::query("SELECT set_config('app.sync_vault_id', $1, true)")
+        .bind(vault_id.to_string())
+        .execute(&mut **tx)
+        .await?;
+
+    let db_name: Option<String> = sqlx::query_scalar(
+        "SELECT db_name FROM app.couch_databases WHERE vault_id = $1 AND owner_id = $2",
+    )
+    .bind(vault_id)
+    .bind(owner_id)
+    .fetch_optional(&mut **tx)
+    .await?;
+    let Some(db_name) = db_name else {
+        sqlx::query("SELECT set_config('app.sync_vault_id', '', true)")
+            .execute(&mut **tx)
+            .await?;
+        return Ok(());
+    };
+
+    let doc_id: Option<String> = sqlx::query_scalar(
+        "SELECT doc_id FROM app.couch_note_links WHERE vault_id = $1 AND note_id = $2",
+    )
+    .bind(vault_id)
+    .bind(note_id)
+    .fetch_optional(&mut **tx)
+    .await?;
+    let Some(doc_id) = doc_id else {
+        sqlx::query("SELECT set_config('app.sync_vault_id', '', true)")
+            .execute(&mut **tx)
+            .await?;
+        return Ok(());
+    };
+
+    let current: Option<(String, bool)> = sqlx::query_as(
+        "SELECT winner_rev, deleted FROM app.couch_documents WHERE vault_id = $1 AND doc_id = $2",
+    )
+    .bind(vault_id)
+    .bind(&doc_id)
+    .fetch_optional(&mut **tx)
+    .await?;
+
+    if let Some((winner_rev, false)) = current {
+        let principal = SyncPrincipal {
+            credential_id: Uuid::nil(),
+            user_id: owner_id,
+            vault_id,
+            db_name,
+            prefix: "native".to_string(),
+        };
+        store::put_new_edit(
+            tx,
+            &principal,
+            &doc_id,
+            Some(&winner_rev),
+            true,
+            serde_json::json!({}),
+        )
+        .await?;
+    }
+
+    sqlx::query("SELECT set_config('app.sync_vault_id', '', true)")
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
+}
+
 /// Process a newly committed CouchDB document revision and project it into native notes,
 /// respecting active edit leases, missing chunks, encrypted/legacy rejection, and true-ancestor merge.
 pub(crate) async fn on_couch_doc_committed(
