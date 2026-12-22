@@ -1,6 +1,6 @@
 import ServerSettings, { preferredChannel } from './ServerSettings';
 import { Badge } from '@astryxdesign/core/Badge';
-import { Bot, CalendarRange, Undo2 } from 'lucide-react';
+import { Bot, CalendarRange, Trash2, Undo2 } from 'lucide-react';
 import { ServerAgentsPanel, type ServerAgent } from '../agents/ServerAgentsPanel';
 import { TeamSkeleton } from './TeamSkeleton';
 import { TaskHandoffBox, type HandoffItem } from '../agents/TaskHandoffBox';
@@ -223,6 +223,7 @@ export default function Team({ me }: { me: Me }) {
   const [newProjectShipDate, setNewProjectShipDate] = useState('');
   const [editingProjectId, setEditingProjectId] = useState<string | null>(null);
   const [draftMemberIds, setDraftMemberIds] = useState<string[]>([]);
+  const [confirmDeleteProject, setConfirmDeleteProject] = useState<Project | null>(null);
 
   // Loadstar Planning Studio states
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
@@ -272,8 +273,13 @@ export default function Team({ me }: { me: Me }) {
 
   useEffect(() => {
     const onGlobalNewTask = () => openQuickTaskModal();
+    const onOpenServerForms = () => setShowServerForms(true);
     window.addEventListener('synalogue:new-task', onGlobalNewTask);
-    return () => window.removeEventListener('synalogue:new-task', onGlobalNewTask);
+    window.addEventListener('synalogue:open-server-forms', onOpenServerForms);
+    return () => {
+      window.removeEventListener('synalogue:new-task', onGlobalNewTask);
+      window.removeEventListener('synalogue:open-server-forms', onOpenServerForms);
+    };
   }, [openQuickTaskModal]);
 
   useEffect(() => {
@@ -533,7 +539,8 @@ export default function Team({ me }: { me: Me }) {
       if (parts[0] !== '서버') return;
       const sid = parts[1];
       const cid = parts[2] || null;
-      if (sid === 'new' || !sid) { setShowServerForms(true); return; }
+      if (sid === 'new') { setShowServerForms(true); return; }
+      if (!sid) { setShowServerForms(false); return; }
       setShowServerForms(false);
       setActiveTab('chat');
       if (sid === selectedServerId) {
@@ -915,6 +922,29 @@ export default function Team({ me }: { me: Me }) {
       );
     } catch (err) {
       setError(errMsg(err, '프로젝트 상태를 변경하지 못했습니다.'));
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  async function handleDeleteArchivedProject(project: Project) {
+    if (!selectedServerId || !project.archived) return;
+    setBusyKey(`delete-${project.id}`);
+    setError(null);
+    try {
+      await api(`/servers/${selectedServerId}/projects/${project.id}`, 'DELETE');
+      setConfirmDeleteProject(null);
+      if (selectedProjectId === project.id) setSelectedProjectId(null);
+      const updated = await loadDetail(selectedServerId, true);
+      if (updated) {
+        if (selectedChannelId && !updated.channels.some((c) => c.id === selectedChannelId)) {
+          const fallback = updated.channels[0]?.id ?? null;
+          setSelectedChannelId(fallback);
+        }
+      }
+      setNotice(`보관된 프로젝트 "${project.name}"을(를) 영구 삭제했습니다.`);
+    } catch (err) {
+      setError(errMsg(err, '보관된 프로젝트를 영구 삭제하지 못했습니다.'));
     } finally {
       setBusyKey(null);
     }
@@ -1386,20 +1416,8 @@ export default function Team({ me }: { me: Me }) {
           >
             <RefreshCw size={14} aria-hidden="true" />
           </button>
-          <button
-            type="button"
-            className="ghost icon-btn"
-            onClick={() => setShowServerForms((v) => !v)}
-            aria-expanded={showServerForms}
-            aria-label="서버 만들기 또는 참여"
-            title="서버 만들기 또는 참여"
-          >
-            <Plus size={15} aria-hidden="true" />
-          </button>
         </div>
       </div>
-
-      {selectedServer && showServerForms && serverFormsNode}
 
       {selectedServer && detail && (
         <div className="stack" style={{ gap: 10 }}>
@@ -2118,21 +2136,29 @@ export default function Team({ me }: { me: Me }) {
                           void handleToggleChecklistItem(task, itemId)
                         }
                         onShiftTask={(task, delta) => void handleShiftTask(task, delta)}
+                        onToggleArchive={
+                          isOwner ? () => void handleToggleArchive(activeProj) : undefined
+                        }
+                        onDeleteProject={
+                          isOwner && activeProj.archived
+                            ? () => setConfirmDeleteProject(activeProj)
+                            : undefined
+                        }
                       />
                     );
                   }
                   return (
-                    <div className="ls-page">
-                      <div className="ls-header">
-                        <div className="ls-header-left">
-                          <h2 className="ls-title">프로젝트</h2>
-                          <p className="ls-subtitle tabular">
+                    <div className="ls-stack">
+                      <div className="ls-page-head">
+                        <div>
+                          <h2 className="ls-hero-greeting">프로젝트</h2>
+                          <p className="ls-hero-sub tabular">
                             진행 중 {detail.projects.filter((p) => !p.archived).length}개 · 전체{' '}
                             {detail.projects.length}개 프로젝트
                           </p>
                         </div>
                         {isOwner && (
-                          <div className="ls-header-right">
+                          <div className="ls-head-controls">
                             <button
                               type="button"
                               className="ls-btn-primary"
@@ -2222,7 +2248,7 @@ export default function Team({ me }: { me: Me }) {
                                   >
                                     상세 대시보드 →
                                   </button>
-                                  {isOwner && (
+                                  {isOwner && !p.archived && (
                                     <button
                                       type="button"
                                       className="ls-quick-btn"
@@ -2239,6 +2265,26 @@ export default function Team({ me }: { me: Me }) {
                                       }
                                     >
                                       편집
+                                    </button>
+                                  )}
+                                  {isOwner && (
+                                    <button
+                                      type="button"
+                                      className="ls-quick-btn"
+                                      disabled={busyKey === `archive-${p.id}`}
+                                      onClick={() => void handleToggleArchive(p)}
+                                    >
+                                      {p.archived ? '복원' : '보관'}
+                                    </button>
+                                  )}
+                                  {isOwner && p.archived && (
+                                    <button
+                                      type="button"
+                                      className="ls-quick-btn is-danger"
+                                      disabled={busyKey === `delete-${p.id}`}
+                                      onClick={() => setConfirmDeleteProject(p)}
+                                    >
+                                      <Trash2 size={12} aria-hidden="true" /> 영구 삭제
                                     </button>
                                   )}
                                 </div>
@@ -2575,6 +2621,95 @@ export default function Team({ me }: { me: Me }) {
         document.body,
       )}
 
+      {selectedServer && showServerForms && createPortal(
+        <div
+          className="ls-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="server-forms-modal-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !busyKey) {
+              setShowServerForms(false);
+              if (location.hash.endsWith('/new') && selectedServerId) {
+                location.hash = `서버/${selectedServerId}`;
+              }
+            }
+          }}
+        >
+          <div className="ls-modal-card stack">
+            <div className="ls-modal-head">
+              <h3 id="server-forms-modal-title">새 서버 만들기 또는 참여</h3>
+              <button
+                type="button"
+                className="ghost icon-btn"
+                aria-label="닫기"
+                onClick={() => {
+                  setShowServerForms(false);
+                  if (location.hash.endsWith('/new') && selectedServerId) {
+                    location.hash = `서버/${selectedServerId}`;
+                  }
+                }}
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <p className="muted" style={{ margin: 0, fontSize: '0.86rem' }}>
+              새 팀 서버를 만들거나 초대 코드를 입력해 기존 서버에 참여하세요.
+            </p>
+            {serverFormsNode}
+          </div>
+        </div>,
+        document.body,
+      )}
+
+      {confirmDeleteProject && createPortal(
+        <div
+          className="ls-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-project-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !busyKey) setConfirmDeleteProject(null);
+          }}
+        >
+          <div className="ls-modal-card stack">
+            <div className="ls-modal-head">
+              <h3 id="delete-project-title">보관된 프로젝트 영구 삭제</h3>
+              <button
+                type="button"
+                className="ghost icon-btn"
+                aria-label="닫기"
+                onClick={() => setConfirmDeleteProject(null)}
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <p style={{ margin: 0, fontSize: '0.9rem' }}>
+              <strong>{confirmDeleteProject.name}</strong> 프로젝트와 포함된 채널·대화·작업·활동 기록을
+              영구 삭제합니다. 삭제 후에는 복구할 수 없습니다.
+            </p>
+            <div className="ls-modal-foot">
+              <button
+                type="button"
+                disabled={busyKey === `delete-${confirmDeleteProject.id}`}
+                onClick={() => setConfirmDeleteProject(null)}
+              >
+                취소
+              </button>
+              <button
+                type="button"
+                className="danger"
+                disabled={busyKey === `delete-${confirmDeleteProject.id}`}
+                onClick={() => void handleDeleteArchivedProject(confirmDeleteProject)}
+              >
+                <Trash2 size={14} aria-hidden="true" /> 영구 삭제
+              </button>
+            </div>
+          </div>
+        </div>,
+        document.body,
+      )}
+
       {undoToast && createPortal(
         <div className="ls-undo-toast" role="status" aria-live="polite">
           <span>{undoToast.label}</span>
@@ -2654,6 +2789,16 @@ export default function Team({ me }: { me: Me }) {
                           </>
                         )}
                       </button>
+                      {p.archived && (
+                        <button
+                          type="button"
+                          className="danger"
+                          disabled={busyKey === `delete-${p.id}`}
+                          onClick={() => setConfirmDeleteProject(p)}
+                        >
+                          <Trash2 size={14} /> 영구 삭제
+                        </button>
+                      )}
                     </div>
                   )}
 

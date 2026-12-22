@@ -342,7 +342,7 @@ pub(super) async fn list_server_agents(
          )
          FROM app.agent_sessions s
          JOIN app.user_profiles up ON up.user_id = s.owner_user_id
-         WHERE s.server_id = $1",
+         WHERE s.server_id = $1 AND s.revoked_at IS NULL",
     )
     .bind(sid)
     .bind(actor.user_id)
@@ -647,18 +647,34 @@ pub(super) async fn revoke_agent(
 ) -> Result<Json<Value>, Error> {
     let (mut tx, uid) = auth(&a, &h).await?;
     let is_server_owner = ensure_server_member(&mut tx, sid, uid).await?;
-    let owner_user_id: Option<Uuid> = sqlx::query_scalar(
-        "SELECT owner_user_id FROM app.agent_sessions WHERE id = $1 AND server_id = $2",
+    let row: Option<(Uuid, bool)> = sqlx::query_as(
+        "SELECT owner_user_id, (revoked_at IS NOT NULL) FROM app.agent_sessions WHERE id = $1 AND server_id = $2",
     )
     .bind(aid)
     .bind(sid)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some(owner_user_id) = owner_user_id else {
+    let Some((owner_user_id, already_revoked)) = row else {
         return Err(missing());
     };
     if owner_user_id != uid && !is_server_owner {
         return Err(forbidden());
+    }
+
+    if already_revoked {
+        sqlx::query("DELETE FROM app.agent_sessions WHERE id = $1 AND server_id = $2")
+            .bind(aid)
+            .bind(sid)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("INSERT INTO app.audit_logs (actor_id, action, target_id) VALUES ($1, $2, $3)")
+            .bind(uid)
+            .bind("agent.delete_permanent")
+            .bind(aid)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        return Ok(Json(json!({ "deleted": true, "id": aid })));
     }
 
     sqlx::query(
@@ -840,7 +856,7 @@ pub(super) async fn list_my_agents(
          )
          FROM app.agent_sessions s
          JOIN app.team_servers srv ON srv.id = s.server_id
-         WHERE s.owner_user_id = $1",
+         WHERE s.owner_user_id = $1 AND s.revoked_at IS NULL",
     )
     .bind(uid)
     .fetch_one(&mut *tx)

@@ -211,3 +211,224 @@ test('Loadstar Project Planning Studio: Timeline, Project Detail, Tasks, Team Wo
     await memberCtx.close();
   }
 });
+
+test('서버 추가(+) 버튼 레일 배치, 프로젝트 버튼 간격, 보관함/휴지통 수동 영구 삭제 검증', async ({
+  page,
+}) => {
+  await signup(page.request, '보관함검증');
+  const srv = (await post(page.request, 'servers', { name: '레일검증 서버' })) as { id: string };
+  const proj = (await post(page.request, `servers/${srv.id}/projects`, {
+    name: '삭제 대상 프로젝트',
+    visibility: 'server_all',
+    quota: 50 * 1_000_000,
+    color: '#5B8DEF',
+  })) as { id: string };
+  const note = (await post(page.request, 'notes', {
+    title: '영구 삭제할 문서',
+    body: '휴지통 이동 후 수동 삭제 테스트',
+  })) as { id: string };
+
+  // Non-archived project & non-trashed note cannot be permanently deleted (409)
+  const delActiveProj = await page.request.delete(`${API}/servers/${srv.id}/projects/${proj.id}`, {
+    headers: HEADERS,
+  });
+  expect(delActiveProj.status()).toBe(409);
+
+  const delActiveNote = await page.request.delete(`${API}/notes/${note.id}`, {
+    headers: HEADERS,
+  });
+  expect(delActiveNote.status()).toBe(409);
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`${BASE}/#서버/${srv.id}`);
+
+  // 1. Far-left icon rail ALWAYS has server create (+); second sidebar does NOT
+  const rail = page.getByRole('complementary', { name: '서버 전환 레일' });
+  const tray = page.getByRole('complementary', { name: '탐색 사이드바' });
+  const railAdd = rail.getByRole('link', { name: '서버 만들기 또는 참여' });
+  await expect(railAdd).toBeVisible();
+  await expect(tray.getByRole('button', { name: '서버 만들기 또는 참여' })).toHaveCount(0);
+
+  // Clicking far-left rail (+) opens server creation/join modal
+  await railAdd.click();
+  const srvModal = page.getByRole('dialog', { name: '새 서버 만들기 또는 참여' });
+  await expect(srvModal).toBeVisible();
+  await srvModal.getByRole('button', { name: '닫기' }).click();
+  await expect(srvModal).toHaveCount(0);
+
+  // 2. Server Projects Hub: clean spacing between 새 프로젝트 button and project cards grid
+  await page.getByRole('tab', { name: /프로젝트/ }).click();
+  const newProjBtn = page.getByRole('button', { name: '새 프로젝트' });
+  const grid = page.locator('.ls-projects-hub-grid');
+  await expect(newProjBtn).toBeVisible();
+  await expect(grid).toBeVisible();
+  const btnBox = await newProjBtn.boundingBox();
+  const gridBox = await grid.boundingBox();
+  expect(gridBox!.y - (btnBox!.y + btnBox!.height)).toBeGreaterThanOrEqual(12);
+
+  // 3. Archive project -> manual permanent delete via UI
+  await page.getByRole('button', { name: '보관', exact: true }).click();
+  await expect(page.getByRole('button', { name: '영구 삭제', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '영구 삭제', exact: true }).click();
+  const delProjDialog = page.getByRole('dialog', { name: '보관된 프로젝트 영구 삭제' });
+  await expect(delProjDialog).toBeVisible();
+  await delProjDialog.getByRole('button', { name: '영구 삭제' }).click();
+  await expect(delProjDialog).toHaveCount(0);
+  await expect(page.locator('.ls-project-hub-title-btn', { hasText: '삭제 대상 프로젝트' })).toHaveCount(0);
+
+  // 4. Move note to trash -> manual permanent delete via UI
+  await post(page.request, `notes/${note.id}/trash`, { trashed: true });
+  await page.goto(`${BASE}/#문서`);
+  await page.getByRole('tab', { name: /휴지통/ }).click();
+  await page.getByRole('button', { name: /영구 삭제할 문서/ }).first().click();
+  await expect(page.getByRole('button', { name: '영구 삭제', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '영구 삭제', exact: true }).click();
+  const delNoteDialog = page.getByRole('dialog', { name: '문서 영구 삭제' });
+  await expect(delNoteDialog).toBeVisible();
+  await delNoteDialog.getByRole('button', { name: '영구 삭제' }).click();
+  await expect(delNoteDialog).toHaveCount(0);
+  await expect(page.getByText('휴지통이 비어 있습니다.')).toBeVisible();
+});
+
+test('프로필 이미지 보안 업로드·EXIF/폴리글롯 제거, 확장 사용자 설정, 드롭다운 레이아웃 검증', async ({
+  page,
+}) => {
+  await signup(page.request, '설정검증유저');
+
+  // Helper: build a valid 1x1 PNG with injected tEXt metadata + trailing <script> polyglot
+  const crc32 = (buf: Buffer) => {
+    let crc = 0xffffffff;
+    for (const b of buf) {
+      crc ^= b;
+      for (let i = 0; i < 8; i++) crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1));
+    }
+    return (crc ^ 0xffffffff) >>> 0;
+  };
+  const chunk = (type: string, data: Buffer) => {
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(data.length, 0);
+    const t = Buffer.from(type, 'ascii');
+    const c = Buffer.alloc(4);
+    c.writeUInt32BE(crc32(Buffer.concat([t, data])), 0);
+    return Buffer.concat([len, t, data, c]);
+  };
+  const ihdr = Buffer.from([0, 0, 0, 1, 0, 0, 0, 1, 8, 2, 0, 0, 0]);
+  const idat = Buffer.from([0x78, 0x9c, 0x63, 0x00, 0x00, 0x00, 0x02, 0x00, 0x01]);
+  const dirtyPng = Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk('IHDR', ihdr),
+    chunk('tEXt', Buffer.from('Comment\0<script>alert(1)</script>')),
+    chunk('IDAT', idat),
+    chunk('IEND', Buffer.alloc(0)),
+    Buffer.from('<html><script>evil()</script></html>'),
+  ]);
+
+  // 1. Security rejection: SVG upload MUST be rejected (400)
+  const svgRes = await page.request.post(`${API}/me/avatar`, {
+    headers: HEADERS,
+    multipart: {
+      file: {
+        name: 'evil.svg',
+        mimeType: 'image/svg+xml',
+        buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"/>'),
+      },
+    },
+  });
+  expect(svgRes.status()).toBe(400);
+
+  // 2. Valid PNG upload strips metadata & trailing polyglot and serves with strict security headers
+  const pngRes = await page.request.post(`${API}/me/avatar`, {
+    headers: HEADERS,
+    multipart: {
+      file: { name: 'avatar.png', mimeType: 'image/png', buffer: dirtyPng },
+    },
+  });
+  expect(pngRes.ok(), await pngRes.text()).toBeTruthy();
+  const uploaded = (await pngRes.json()) as { avatar_url: string; mime_type: string };
+  expect(uploaded.mime_type).toBe('image/png');
+  expect(uploaded.avatar_url).toContain('/api/v1/users/');
+
+  const fetched = await page.request.get(`${BASE}${uploaded.avatar_url}`);
+  expect(fetched.status()).toBe(200);
+  expect(fetched.headers()['content-type']).toBe('image/png');
+  expect(fetched.headers()['x-content-type-options']).toBe('nosniff');
+  expect(fetched.headers()['content-security-policy']).toContain("default-src 'none'");
+  const servedBytes = await fetched.body();
+  expect(servedBytes.includes(Buffer.from('script'))).toBe(false);
+  expect(servedBytes.includes(Buffer.from('tEXt'))).toBe(false);
+
+  // 3. UI verification in User Settings: avatar image visible, uniform selects, enriched tabs persist
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`${BASE}/#설정`);
+  await expect(page.locator('.settings-avatar-preview img')).toBeVisible();
+  await expect(page.locator('.user-avatar img')).toBeVisible();
+
+  await page.getByRole('tab', { name: /화면 · 알림/ }).click();
+  const themeSel = page.getByLabel('테마 모드');
+  const densitySel = page.getByLabel('화면 밀도');
+  const fontSel = page.getByLabel('인터페이스 글꼴 크기');
+  const startSel = page.getByLabel('로그인 후 기본 시작 화면');
+  const b1 = await themeSel.boundingBox();
+  const b2 = await densitySel.boundingBox();
+  const b3 = await fontSel.boundingBox();
+  const b4 = await startSel.boundingBox();
+  expect(Math.abs(b1!.width - b2!.width)).toBeLessThanOrEqual(2);
+  expect(Math.abs(b1!.width - b3!.width)).toBeLessThanOrEqual(2);
+  expect(Math.abs(b1!.width - b4!.width)).toBeLessThanOrEqual(2);
+  await fontSel.selectOption('large');
+  await startSel.selectOption('문서');
+  await page.getByRole('button', { name: '화면·알림 설정 저장' }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-font-scale', 'large');
+
+  await page.getByRole('tab', { name: /문서 · 협업/ }).click();
+  await page.getByLabel('기본 편집기 보기').selectOption('split');
+  await page.getByLabel('타임라인 기본 표시 기간').selectOption('2');
+  await page.getByLabel('일일 기본 근무시간 (시간)').fill('7.5');
+  await page.getByRole('button', { name: '문서·협업 설정 저장' }).click();
+  await expect(page.getByText('문서 편집기 및 협업 환경설정을 서버에 저장했습니다.')).toBeVisible();
+
+  // Delete avatar via UI
+  await page.getByRole('tab', { name: /^프로필$/ }).click();
+  await page.getByRole('button', { name: '이미지 삭제' }).click();
+  await expect(page.locator('.settings-avatar-preview img')).toHaveCount(0);
+
+  // 4. Support page dropdown width & non-clipped left edge
+  await page.goto(`${BASE}/#지원`);
+  const supportSelect = page.locator('#support-note-select');
+  await expect(supportSelect).toBeVisible();
+  const supBox = await supportSelect.boundingBox();
+  expect(supBox!.width).toBeLessThanOrEqual(420);
+  const scrollBox = await page.locator('.support-workspace > section.scroll').boundingBox();
+  expect(supBox!.x - scrollBox!.x).toBeGreaterThanOrEqual(16);
+
+  // 5. Revoked agent disappears immediately from both server list and /me/agents and slug can be reused
+  const agSrv = (await post(page.request, 'servers', { name: '에이전트회수검증' })) as { id: string };
+  const createdAg = (await post(page.request, `servers/${agSrv.id}/agents`, {
+    name: '임시 봇',
+    slug: 'temp_bot',
+    role: 'assistant',
+  })) as { agent: { id: string } };
+  const revRes = await page.request.delete(
+    `${API}/servers/${agSrv.id}/agents/${createdAg.agent.id}`,
+    { headers: HEADERS },
+  );
+  expect(revRes.ok(), await revRes.text()).toBeTruthy();
+
+  const srvAgentsAfter = (await (
+    await page.request.get(`${API}/servers/${agSrv.id}/agents`, { headers: HEADERS })
+  ).json()) as Array<{ id: string }>;
+  expect(srvAgentsAfter.some((a) => a.id === createdAg.agent.id)).toBe(false);
+
+  const myAgentsAfter = (await (
+    await page.request.get(`${API}/me/agents`, { headers: HEADERS })
+  ).json()) as { agents: Array<{ id: string }> };
+  expect(myAgentsAfter.agents.some((a) => a.id === createdAg.agent.id)).toBe(false);
+
+  // Re-registering the same slug succeeds cleanly
+  const recreatedAg = (await post(page.request, `servers/${agSrv.id}/agents`, {
+    name: '재등록 봇',
+    slug: 'temp_bot',
+    role: 'assistant',
+  })) as { agent: { id: string } };
+  expect(recreatedAg.agent.id).not.toBe(createdAg.agent.id);
+});

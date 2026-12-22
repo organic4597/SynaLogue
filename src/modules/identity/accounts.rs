@@ -154,10 +154,18 @@ async fn me(State(a): State<App>, h: HeaderMap) -> Result<Json<Value>, Error> {
     let (mut tx, id) = auth(&a, &h).await?;
     let prefs = super::settings::load_preferences_json(&mut tx, id).await?;
     let v: Value = sqlx::query_scalar(
-        "SELECT to_jsonb(p)||jsonb_build_object('id',p.user_id,'email',u.email,'used',q.used_bytes,'quota',q.quota_bytes,'preferences',$2::jsonb)
+        "SELECT to_jsonb(p)||jsonb_build_object(
+           'id', p.user_id,
+           'email', u.email,
+           'used', q.used_bytes,
+           'quota', q.quota_bytes,
+           'avatar_url', CASE WHEN av.sha256 IS NOT NULL THEN '/api/v1/users/' || p.user_id::text || '/avatar?v=' || left(av.sha256, 12) ELSE NULL END,
+           'preferences', $2::jsonb
+         )
          FROM app.user_profiles p
          JOIN app.users u ON u.id=p.user_id
          JOIN app.user_storage_quotas q ON q.user_id=p.user_id
+         LEFT JOIN app.user_avatars av ON av.user_id=p.user_id
          WHERE p.user_id=$1",
     )
     .bind(id)

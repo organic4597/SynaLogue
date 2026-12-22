@@ -2,7 +2,7 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::collections::HashSet;
 use uuid::Uuid;
 
@@ -323,4 +323,68 @@ pub(super) async fn update_project(
     audit(&mut tx, uid, "team.project.update", pid).await?;
     tx.commit().await?;
     Ok(Json(project))
+}
+
+pub(super) async fn delete_project(
+    State(a): State<App>,
+    h: HeaderMap,
+    Path((sid, pid)): Path<(Uuid, Uuid)>,
+) -> Result<Json<Value>, Error> {
+    let (mut tx, uid) = auth(&a, &h).await?;
+    require_owner(&mut tx, sid, uid).await?;
+
+    let row: Option<(bool,)> = sqlx::query_as(
+        "SELECT archived FROM app.team_projects WHERE id = $1 AND server_id = $2 FOR UPDATE",
+    )
+    .bind(pid)
+    .bind(sid)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((archived,)) = row else {
+        return Err(missing());
+    };
+    if !archived {
+        return Err(conflict(
+            "먼저 프로젝트를 보관함으로 옮긴 뒤 영구 삭제할 수 있습니다.",
+        ));
+    }
+
+    let freed_bytes: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(SUM(f.size_bytes), 0)::bigint
+           FROM app.team_files f
+           JOIN app.team_channels c
+             ON c.id = f.channel_id AND c.server_id = f.server_id
+          WHERE c.project_id = $1 AND c.server_id = $2",
+    )
+    .bind(pid)
+    .bind(sid)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    let res = sqlx::query(
+        "DELETE FROM app.team_projects WHERE id = $1 AND server_id = $2 AND archived = true",
+    )
+    .bind(pid)
+    .bind(sid)
+    .execute(&mut *tx)
+    .await?;
+    if res.rows_affected() == 0 {
+        return Err(missing());
+    }
+
+    if freed_bytes > 0 {
+        sqlx::query(
+            "UPDATE app.team_server_quotas
+                SET used_bytes = GREATEST(0, used_bytes - $2)
+              WHERE server_id = $1",
+        )
+        .bind(sid)
+        .bind(freed_bytes)
+        .execute(&mut *tx)
+        .await?;
+    }
+
+    audit(&mut tx, uid, "team.project.delete", pid).await?;
+    tx.commit().await?;
+    Ok(Json(json!({ "deleted": true, "id": pid })))
 }

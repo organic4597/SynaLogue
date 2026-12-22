@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import {
+  Archive,
   ArrowLeft,
   Check,
   CheckSquare,
@@ -9,6 +10,8 @@ import {
   MessageSquare,
   Pencil,
   Plus,
+  RotateCcw,
+  Trash2,
 } from 'lucide-react';
 import {
   addDaysIso,
@@ -45,6 +48,8 @@ export function ProjectDetailView({
   onToggleTaskStatus,
   onToggleChecklistItem,
   onShiftTask,
+  onToggleArchive,
+  onDeleteProject,
 }: {
   project: PlanningProject;
   projectIndex: number;
@@ -58,6 +63,8 @@ export function ProjectDetailView({
   onToggleTaskStatus: (task: PlanningTask, nextStatus: TaskStatus) => void;
   onToggleChecklistItem: (task: PlanningTask, itemId: string) => void;
   onShiftTask: (task: PlanningTask, deltaDays: number) => void;
+  onToggleArchive?: () => void;
+  onDeleteProject?: () => void;
 }) {
   const [expandedTaskId, setExpandedTaskId] = useState<string | null>(null);
   const today = todayIso();
@@ -176,6 +183,24 @@ export function ProjectDetailView({
           {isOwner && !project.archived && (
             <button type="button" className="ls-btn-ghost" onClick={onEditProject}>
               <Pencil size={14} aria-hidden="true" /> 편집
+            </button>
+          )}
+          {isOwner && onToggleArchive && (
+            <button type="button" className="ls-btn-ghost" onClick={onToggleArchive}>
+              {project.archived ? (
+                <>
+                  <RotateCcw size={14} aria-hidden="true" /> 복원
+                </>
+              ) : (
+                <>
+                  <Archive size={14} aria-hidden="true" /> 보관
+                </>
+              )}
+            </button>
+          )}
+          {isOwner && project.archived && onDeleteProject && (
+            <button type="button" className="ls-btn-ghost is-danger" onClick={onDeleteProject}>
+              <Trash2 size={14} aria-hidden="true" /> 영구 삭제
             </button>
           )}
           {!project.archived && (

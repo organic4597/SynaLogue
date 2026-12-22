@@ -161,32 +161,44 @@ export default function Support({ me }: { me: Me }) {
         {notice && <div role="status" className="panel">{notice}</div>}
 
         {tab === 'requester' && (
-          <form className="panel stack" onSubmit={handleCreate}>
+          <form className="panel stack support-form" onSubmit={handleCreate}>
             <h2>새 지원 열람 권한 부여</h2>
             <p className="muted">본인 소유의 개인 노트 1건에 대해 지정된 운영자만 현재 텍스트를 읽기 전용으로 열람할 수 있으며, 모든 열람이 감사 로그에 기록됩니다.</p>
-            <div className="row">
-              <label htmlFor="support-note-q"><Search size={14} aria-hidden="true" /> 내 노트 검색</label>
+            <div className="support-field">
+              <label htmlFor="support-note-q" className="support-field-label">
+                <Search size={14} aria-hidden="true" /> 내 노트 검색
+              </label>
               <input id="support-note-q" type="search" value={noteQuery} onChange={(e) => setNoteQuery(e.target.value)} placeholder="제목 또는 내용 검색" />
             </div>
-            <label htmlFor="support-note-select">대상 개인 노트</label>
-            <select id="support-note-select" value={noteId} onChange={(e) => setNoteId(e.target.value)} disabled={notesLoading || notes.length === 0} required>
-              {notes.length === 0
-                ? <option value="">{notesLoading ? '노트 불러오는 중...' : '부여 가능한 개인 노트가 없습니다'}</option>
-                : notes.map((n) => <option key={n.id} value={n.id}>{n.title || '(제목 없음)'}</option>)}
-            </select>
-            <label htmlFor="support-op-select">지정 운영자</label>
-            <select id="support-op-select" value={operatorUsername} onChange={(e) => setOperatorUsername(e.target.value)} disabled={operators.length === 0} required>
-              {operators.length === 0
-                ? <option value="">등록된 운영자가 없습니다</option>
-                : operators.map((op) => <option key={op.id} value={op.username}>{op.display_name} (@{op.username})</option>)}
-            </select>
-            <div className="row">
-              <label htmlFor="support-ttl"><Clock size={14} aria-hidden="true" /> 유효 시간(분, 기본 120 / 최대 1440)</label>
-              <input id="support-ttl" type="number" min={1} max={1440} value={ttlMinutes} onChange={(e) => setTtlMinutes(e.target.value)} required />
+            <div className="support-field-grid">
+              <div className="support-field">
+                <label htmlFor="support-note-select" className="support-field-label">대상 개인 노트</label>
+                <select id="support-note-select" value={noteId} onChange={(e) => setNoteId(e.target.value)} disabled={notesLoading || notes.length === 0} required>
+                  {notes.length === 0
+                    ? <option value="">{notesLoading ? '노트 불러오는 중...' : '부여 가능한 개인 노트가 없습니다'}</option>
+                    : notes.map((n) => <option key={n.id} value={n.id}>{n.title || '(제목 없음)'}</option>)}
+                </select>
+              </div>
+              <div className="support-field">
+                <label htmlFor="support-op-select" className="support-field-label">지정 운영자</label>
+                <select id="support-op-select" value={operatorUsername} onChange={(e) => setOperatorUsername(e.target.value)} disabled={operators.length === 0} required>
+                  {operators.length === 0
+                    ? <option value="">등록된 운영자가 없습니다</option>
+                    : operators.map((op) => <option key={op.id} value={op.username}>{op.display_name} (@{op.username})</option>)}
+                </select>
+              </div>
             </div>
-            <label htmlFor="support-reason">지원 사유 (선택, 최대 500자)</label>
-            <input id="support-reason" type="text" maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="예: 서식 오류 확인 요청" />
-            <div className="row">
+            <div className="support-field">
+              <label htmlFor="support-ttl" className="support-field-label">
+                <Clock size={14} aria-hidden="true" /> 유효 시간(분, 기본 120 / 최대 1440)
+              </label>
+              <input id="support-ttl" type="number" min={1} max={1440} value={ttlMinutes} onChange={(e) => setTtlMinutes(e.target.value)} required style={{ maxWidth: 220 }} />
+            </div>
+            <div className="support-field">
+              <label htmlFor="support-reason" className="support-field-label">지원 사유 (선택, 최대 500자)</label>
+              <input id="support-reason" type="text" maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="예: 서식 오류 확인 요청" />
+            </div>
+            <div className="row" style={{ paddingTop: 4 }}>
               <button type="submit" className="primary" disabled={busy || !noteId || !operatorUsername}>
                 {busy ? '처리 중...' : '지원 권한 부여'}
               </button>
