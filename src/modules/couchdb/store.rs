@@ -61,6 +61,7 @@ pub(crate) struct ChangeRow {
 pub(crate) struct ChangesResult {
     pub(crate) results: Vec<ChangeRow>,
     pub(crate) last_seq: i64,
+    pub(crate) pending: i64,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -89,6 +90,56 @@ fn ensure_object_body(body: &Value) -> Result<(), Error> {
         return Err(bad("문서 본문은 JSON 객체여야 합니다."));
     }
     Ok(())
+}
+
+fn json_contains_nul(value: &Value) -> bool {
+    match value {
+        Value::String(s) => s.contains('\0'),
+        Value::Array(items) => items.iter().any(json_contains_nul),
+        Value::Object(map) => map
+            .iter()
+            .any(|(key, value)| key.contains('\0') || json_contains_nul(value)),
+        _ => false,
+    }
+}
+
+fn sanitize_nul_for_jsonb(value: &Value) -> Value {
+    match value {
+        Value::String(s) => Value::String(s.replace('\0', "\u{FFFD}")),
+        Value::Array(items) => Value::Array(items.iter().map(sanitize_nul_for_jsonb).collect()),
+        Value::Object(map) => {
+            let mut sanitized = Map::with_capacity(map.len());
+            for (key, value) in map {
+                sanitized.insert(key.replace('\0', "\u{FFFD}"), sanitize_nul_for_jsonb(value));
+            }
+            Value::Object(sanitized)
+        }
+        _ => value.clone(),
+    }
+}
+
+/// PostgreSQL JSONB cannot represent U+0000. Keep the exact JSON text in a side
+/// column for those rare documents and store a safe JSONB copy for SQL consumers.
+fn encode_body_for_storage(body: &Value) -> Result<(Value, Option<String>), Error> {
+    if !json_contains_nul(body) {
+        return Ok((body.clone(), None));
+    }
+    let raw = serde_json::to_string(body).map_err(|_| bad("문서 본문을 저장하지 못했습니다."))?;
+    Ok((sanitize_nul_for_jsonb(body), Some(raw)))
+}
+
+fn decode_body_from_storage(
+    body: Option<Value>,
+    raw: Option<String>,
+) -> Result<Option<Value>, Error> {
+    match raw {
+        Some(raw) => {
+            let parsed = serde_json::from_str(&raw)
+                .map_err(|_| bad("저장된 문서 본문을 읽지 못했습니다."))?;
+            Ok(Some(parsed))
+        }
+        None => Ok(body),
+    }
 }
 
 /// Lock the per-vault sequence row and allocate `count` consecutive monotonic `local_seq` values.
@@ -218,11 +269,12 @@ pub(crate) async fn put_new_edit(
     let next_rev = next_id.as_string();
     let depth = i32::try_from(next_id.generation)
         .map_err(|_| bad("리비전 깊이가 허용 범위를 초과했습니다."))?;
+    let (body_json, body_raw) = encode_body_for_storage(&body)?;
 
     sqlx::query(
         "INSERT INTO app.couch_revisions
-            (vault_id, owner_id, doc_id, rev, parent_rev, depth, body, deleted, local_seq)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+            (vault_id, owner_id, doc_id, rev, parent_rev, depth, body, body_raw, deleted, local_seq)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
     )
     .bind(p.vault_id)
     .bind(p.user_id)
@@ -230,7 +282,8 @@ pub(crate) async fn put_new_edit(
     .bind(&next_rev)
     .bind(&parent_rev)
     .bind(depth)
-    .bind(&body)
+    .bind(&body_json)
+    .bind(&body_raw)
     .bind(deleted)
     .bind(seq)
     .execute(&mut **tx)
@@ -301,11 +354,18 @@ pub(crate) async fn bulk_insert_replicated(
             };
             let body_to_store: Option<&Value> = if entry.is_leaf { Some(&doc.body) } else { None };
             let del_to_store = if entry.is_leaf { doc.deleted } else { false };
+            let (body_json, body_raw) = match body_to_store {
+                Some(body) => {
+                    let (json, raw) = encode_body_for_storage(body)?;
+                    (Some(json), raw)
+                }
+                None => (None, None),
+            };
 
             sqlx::query(
                 "INSERT INTO app.couch_revisions
-                    (vault_id, owner_id, doc_id, rev, parent_rev, depth, body, deleted, local_seq)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+                    (vault_id, owner_id, doc_id, rev, parent_rev, depth, body, body_raw, deleted, local_seq)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
                  ON CONFLICT (vault_id, doc_id, rev) DO NOTHING",
             )
             .bind(p.vault_id)
@@ -314,7 +374,8 @@ pub(crate) async fn bulk_insert_replicated(
             .bind(&entry.rev)
             .bind(parent_to_store)
             .bind(entry.depth)
-            .bind(body_to_store)
+            .bind(body_json)
+            .bind(body_raw)
             .bind(del_to_store)
             .bind(next_seq)
             .execute(&mut **tx)
@@ -344,23 +405,40 @@ pub(crate) async fn revs_diff(
     requested: &HashMap<String, Vec<String>>,
 ) -> Result<HashMap<String, RevsDiffEntry>, Error> {
     let mut out = HashMap::new();
+    if requested.is_empty() {
+        return Ok(out);
+    }
 
+    let mut doc_ids = Vec::with_capacity(requested.len());
     for (doc_id, revs) in requested {
         validate_normal_doc_id(doc_id)?;
-        let mut min_missing_gen = u32::MAX;
         for r in revs {
             RevisionId::parse(r)?;
         }
+        doc_ids.push(doc_id.clone());
+    }
 
-        let existing: Vec<(String, i32)> = sqlx::query_as(
-            "SELECT rev, depth FROM app.couch_revisions WHERE vault_id = $1 AND doc_id = $2",
-        )
-        .bind(p.vault_id)
-        .bind(doc_id)
-        .fetch_all(&mut **tx)
-        .await?;
+    let rows: Vec<(String, String, i32)> = sqlx::query_as(
+        "SELECT doc_id, rev, depth FROM app.couch_revisions
+          WHERE vault_id = $1 AND doc_id = ANY($2)",
+    )
+    .bind(p.vault_id)
+    .bind(&doc_ids)
+    .fetch_all(&mut **tx)
+    .await?;
 
+    let mut existing_by_doc: HashMap<String, Vec<(String, i32)>> = HashMap::new();
+    for (doc_id, rev, depth) in rows {
+        existing_by_doc
+            .entry(doc_id)
+            .or_default()
+            .push((rev, depth));
+    }
+
+    for (doc_id, revs) in requested {
+        let existing = existing_by_doc.get(doc_id).cloned().unwrap_or_default();
         let existing_set: HashSet<&str> = existing.iter().map(|(r, _)| r.as_str()).collect();
+        let mut min_missing_gen = u32::MAX;
         let mut missing_revs = Vec::new();
         for r in revs {
             if !existing_set.contains(r.as_str()) {
@@ -417,7 +495,7 @@ pub(crate) async fn get_doc(
     };
 
     let row = sqlx::query(
-        "SELECT rev, deleted, body
+        "SELECT rev, deleted, body, body_raw
            FROM app.couch_revisions
           WHERE vault_id = $1 AND doc_id = $2 AND rev = $3",
     )
@@ -432,7 +510,7 @@ pub(crate) async fn get_doc(
         id: doc_id.to_string(),
         rev: row.try_get("rev")?,
         deleted: row.try_get("deleted")?,
-        body: row.try_get("body")?,
+        body: decode_body_from_storage(row.try_get("body")?, row.try_get("body_raw")?)?,
     })
 }
 
@@ -445,7 +523,7 @@ pub(crate) async fn get_open_leaves(
 ) -> Result<Vec<DocRevisionRecord>, Error> {
     validate_normal_doc_id(doc_id)?;
     let rows = sqlx::query(
-        "SELECT r.rev, r.deleted, r.body
+        "SELECT r.rev, r.deleted, r.body, r.body_raw
            FROM app.couch_revisions r
           WHERE r.vault_id = $1
             AND r.doc_id = $2
@@ -468,7 +546,7 @@ pub(crate) async fn get_open_leaves(
             id: doc_id.to_string(),
             rev: r.try_get("rev")?,
             deleted: r.try_get("deleted")?,
-            body: r.try_get("body")?,
+            body: decode_body_from_storage(r.try_get("body")?, r.try_get("body_raw")?)?,
         });
     }
     Ok(out)
@@ -490,11 +568,17 @@ pub(crate) async fn changes(
              FROM app.couch_revisions
             WHERE vault_id = $1
             GROUP BY doc_id
+         ),
+         counted AS (
+           SELECT COUNT(*)::bigint AS total
+             FROM per_doc
+            WHERE max_seq > $2
          )
-         SELECT pd.max_seq AS seq, d.doc_id, d.winner_rev, d.deleted
+         SELECT pd.max_seq AS seq, d.doc_id, d.winner_rev, d.deleted, counted.total
            FROM per_doc pd
            JOIN app.couch_documents d
              ON d.vault_id = $1 AND d.doc_id = pd.doc_id
+          CROSS JOIN counted
           WHERE pd.max_seq > $2
           ORDER BY pd.max_seq ASC
           LIMIT $3",
@@ -507,8 +591,10 @@ pub(crate) async fn changes(
 
     let mut results = Vec::with_capacity(rows.len());
     let mut last_seq = since;
+    let mut total: i64 = 0;
     for r in rows {
         let seq: i64 = r.try_get("seq")?;
+        total = r.try_get("total")?;
         if seq > last_seq {
             last_seq = seq;
         }
@@ -519,8 +605,13 @@ pub(crate) async fn changes(
             deleted: r.try_get("deleted")?,
         });
     }
+    let pending = total.saturating_sub(results.len() as i64);
 
-    Ok(ChangesResult { results, last_seq })
+    Ok(ChangesResult {
+        results,
+        last_seq,
+        pending,
+    })
 }
 
 /// Read a durable `_local/*` replication checkpoint.
@@ -744,7 +835,7 @@ pub(crate) async fn all_docs(
         let mut rows = Vec::with_capacity(keys.len());
         for k in keys {
             let doc_row = sqlx::query(
-                "SELECT d.doc_id, d.winner_rev, d.deleted, r.body
+                "SELECT d.doc_id, d.winner_rev, d.deleted, r.body, r.body_raw
                    FROM app.couch_documents d
                    JOIN app.couch_revisions r
                      ON r.vault_id = d.vault_id AND r.doc_id = d.doc_id AND r.rev = d.winner_rev
@@ -762,7 +853,8 @@ pub(crate) async fn all_docs(
                     let id: String = r.try_get("doc_id")?;
                     let rev: String = r.try_get("winner_rev")?;
                     let deleted: bool = r.try_get("deleted")?;
-                    let body: Option<Value> = r.try_get("body")?;
+                    let body =
+                        decode_body_from_storage(r.try_get("body")?, r.try_get("body_raw")?)?;
                     let mut val = json!({ "rev": rev });
                     if deleted {
                         val["deleted"] = json!(true);
@@ -796,7 +888,7 @@ pub(crate) async fn all_docs(
     let limit = q.limit.unwrap_or(5000).clamp(0, 10000);
     let order = if q.descending { "DESC" } else { "ASC" };
     let sql = format!(
-        "SELECT d.doc_id, d.winner_rev, d.deleted, r.body
+        "SELECT d.doc_id, d.winner_rev, d.deleted, r.body, r.body_raw
            FROM app.couch_documents d
            JOIN app.couch_revisions r
              ON r.vault_id = d.vault_id AND r.doc_id = d.doc_id AND r.rev = d.winner_rev
@@ -828,7 +920,7 @@ pub(crate) async fn all_docs(
         let id: String = r.try_get("doc_id")?;
         let rev: String = r.try_get("winner_rev")?;
         let deleted: bool = r.try_get("deleted")?;
-        let body: Option<Value> = r.try_get("body")?;
+        let body = decode_body_from_storage(r.try_get("body")?, r.try_get("body_raw")?)?;
         let mut entry = json!({
             "id": id,
             "key": id,
@@ -853,6 +945,34 @@ pub(crate) async fn all_docs(
     }))
 }
 
+fn selector_matches(doc: &Value, selector: &Value) -> bool {
+    let Some(conditions) = selector.as_object() else {
+        return true;
+    };
+    conditions.iter().all(|(field, condition)| {
+        let value = doc.get(field);
+        if let Some(ops) = condition.as_object() {
+            if let Some(expected) = ops.get("$eq") {
+                return value == Some(expected);
+            }
+            if let Some(expected) = ops.get("$ne") {
+                return value != Some(expected);
+            }
+            if let Some(list) = ops.get("$in").and_then(Value::as_array) {
+                return list.iter().any(|candidate| value == Some(candidate));
+            }
+            if let Some(list) = ops.get("$nin").and_then(Value::as_array) {
+                return !list.iter().any(|candidate| value == Some(candidate));
+            }
+            if let Some(exists) = ops.get("$exists").and_then(Value::as_bool) {
+                return value.is_some() == exists;
+            }
+            return true;
+        }
+        value == Some(condition)
+    })
+}
+
 pub(crate) async fn changes_feed(
     tx: &mut Tx,
     p: &SyncPrincipal,
@@ -860,6 +980,8 @@ pub(crate) async fn changes_feed(
     limit: Option<i64>,
     include_docs: bool,
     style_all_docs: bool,
+    revs: bool,
+    selector: Option<&Value>,
     doc_ids: Option<&[String]>,
 ) -> Result<Value, Error> {
     let base = changes(tx, p, since, limit).await?;
@@ -873,6 +995,19 @@ pub(crate) async fn changes_feed(
         {
             continue;
         }
+
+        let mut rec = None;
+        if selector.is_some() || include_docs {
+            let fetched = get_doc(tx, p, &row.id, Some(&row.rev)).await?;
+            if let Some(selector) = selector {
+                let candidate = format_wire_doc(&fetched, None);
+                if !selector_matches(&candidate, selector) {
+                    continue;
+                }
+            }
+            rec = Some(fetched);
+        }
+
         let rev_entries: Vec<Value> = if style_all_docs {
             let leaves = get_open_leaves(tx, p, &row.id).await?;
             leaves
@@ -892,8 +1027,13 @@ pub(crate) async fn changes_feed(
             item["deleted"] = json!(true);
         }
         if include_docs {
-            let rec = get_doc(tx, p, &row.id, Some(&row.rev)).await?;
-            item["doc"] = format_wire_doc(&rec, None);
+            let rec = rec.expect("document fetched for include_docs");
+            let wire_revs = if revs {
+                Some(revisions_for_rev(tx, p, &row.id, &row.rev).await?)
+            } else {
+                None
+            };
+            item["doc"] = format_wire_doc(&rec, wire_revs);
         }
         results.push(item);
     }
@@ -901,7 +1041,7 @@ pub(crate) async fn changes_feed(
     Ok(json!({
         "results": results,
         "last_seq": base.last_seq,
-        "pending": 0,
+        "pending": base.pending,
     }))
 }
 

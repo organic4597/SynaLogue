@@ -82,6 +82,104 @@ fn map_err(err: Error) -> Response {
     couch_err(err.0, error, reason)
 }
 
+fn continuous_changes_response(value: Value) -> Response {
+    let mut body = String::new();
+    if let Some(results) = value.get("results").and_then(Value::as_array) {
+        for row in results {
+            if let Ok(line) = serde_json::to_string(row) {
+                body.push_str(&line);
+                body.push('\n');
+            }
+        }
+    }
+    let last_seq = value.get("last_seq").cloned().unwrap_or(json!(0));
+    let terminator = serde_json::to_string(&json!({ "last_seq": last_seq }))
+        .unwrap_or_else(|_| "{\"last_seq\":0}".to_string());
+    body.push_str(&terminator);
+    body.push('\n');
+    (
+        StatusCode::OK,
+        [(header::CONTENT_TYPE, "application/json")],
+        body,
+    )
+        .into_response()
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn fetch_changes(
+    st: &CouchState,
+    h: &HeaderMap,
+    db: &str,
+    since: i64,
+    limit: Option<i64>,
+    include_docs: bool,
+    style_all: bool,
+    revs: bool,
+    selector: Option<&Value>,
+    doc_ids: Option<&[String]>,
+) -> Result<Value, Response> {
+    let (mut tx, p) = auth_couch(st, h, Some(db)).await?;
+    let res = changes_feed(
+        &mut tx,
+        &p,
+        since,
+        limit,
+        include_docs,
+        style_all,
+        revs,
+        selector,
+        doc_ids,
+    )
+    .await
+    .map_err(map_err)?;
+    if let Err(e) = tx.commit().await {
+        return Err(map_err(e.into()));
+    }
+    Ok(res)
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn wait_for_changes(
+    st: &CouchState,
+    h: &HeaderMap,
+    db: &str,
+    since: i64,
+    limit: Option<i64>,
+    include_docs: bool,
+    style_all: bool,
+    revs: bool,
+    selector: Option<&Value>,
+    doc_ids: Option<&[String]>,
+    heartbeat_ms: u64,
+    mut res: Value,
+) -> Result<Value, Response> {
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(heartbeat_ms);
+    loop {
+        let empty = res
+            .get("results")
+            .and_then(Value::as_array)
+            .map_or(true, |rows| rows.is_empty());
+        let last_seq = res.get("last_seq").and_then(Value::as_i64).unwrap_or(since);
+        if !empty || last_seq > since || tokio::time::Instant::now() >= deadline {
+            return Ok(res);
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        res = fetch_changes(
+            st,
+            h,
+            db,
+            since,
+            limit,
+            include_docs,
+            style_all,
+            revs,
+            selector,
+            doc_ids,
+        )
+        .await?;
+    }
+}
+
 async fn cors_guard(State(st): State<CouchState>, req: Request, next: Next) -> Response {
     let origin = req
         .headers()
@@ -565,7 +663,10 @@ async fn post_bulk_get(
         match get_doc(&mut tx, &p, &item.id, item.rev.as_deref()).await {
             Ok(rec) => {
                 let wire_revs = if include_revs {
-                    revisions_for_rev(&mut tx, &p, &rec.id, &rec.rev).await.ok()
+                    match revisions_for_rev(&mut tx, &p, &rec.id, &rec.rev).await {
+                        Ok(wr) => Some(wr),
+                        Err(e) => return map_err(e),
+                    }
                 } else {
                     None
                 };
@@ -608,11 +709,16 @@ struct ChangesParams {
     limit: Option<i64>,
     include_docs: Option<bool>,
     style: Option<String>,
+    revs: Option<bool>,
+    feed: Option<String>,
+    heartbeat: Option<u64>,
 }
 
 #[derive(Deserialize, Default)]
 struct ChangesBody {
     doc_ids: Option<Vec<String>>,
+    selector: Option<Value>,
+    feed: Option<String>,
 }
 
 fn parse_since(raw: Option<&str>) -> i64 {
@@ -628,28 +734,53 @@ async fn get_changes(
     Path(db): Path<String>,
     Query(q): Query<ChangesParams>,
 ) -> Response {
-    let (mut tx, p) = match auth_couch(&st, &h, Some(&db)).await {
-        Ok(v) => v,
-        Err(r) => return r,
-    };
     let since = parse_since(q.since.as_deref());
     let style_all = q.style.as_deref() == Some("all_docs");
-    let res = match changes_feed(
-        &mut tx,
-        &p,
+    let continuous = q.feed.as_deref() == Some("continuous");
+    let longpoll = q.feed.as_deref() == Some("longpoll");
+    let include_docs = q.include_docs.unwrap_or(false);
+    let revs = continuous && q.revs.unwrap_or(false);
+    let mut res = match fetch_changes(
+        &st,
+        &h,
+        &db,
         since,
         q.limit,
-        q.include_docs.unwrap_or(false),
+        include_docs,
         style_all,
+        revs,
+        None,
         None,
     )
     .await
     {
         Ok(v) => v,
-        Err(e) => return map_err(e),
+        Err(r) => return r,
     };
-    if let Err(e) = tx.commit().await {
-        return map_err(e.into());
+    if longpoll {
+        let heartbeat = q.heartbeat.unwrap_or(30_000).clamp(1_000, 60_000);
+        res = match wait_for_changes(
+            &st,
+            &h,
+            &db,
+            since,
+            q.limit,
+            include_docs,
+            style_all,
+            revs,
+            None,
+            None,
+            heartbeat,
+            res,
+        )
+        .await
+        {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+    }
+    if continuous {
+        return continuous_changes_response(res);
     }
     Json(res).into_response()
 }
@@ -661,28 +792,48 @@ async fn post_changes(
     Query(q): Query<ChangesParams>,
     Json(body): Json<ChangesBody>,
 ) -> Response {
-    let (mut tx, p) = match auth_couch(&st, &h, Some(&db)).await {
-        Ok(v) => v,
-        Err(r) => return r,
-    };
     let since = parse_since(q.since.as_deref());
     let style_all = q.style.as_deref() == Some("all_docs");
-    let res = match changes_feed(
-        &mut tx,
-        &p,
+    let include_docs = q.include_docs.unwrap_or(false);
+    let longpoll = q.feed.as_deref().or(body.feed.as_deref()) == Some("longpoll");
+    let mut res = match fetch_changes(
+        &st,
+        &h,
+        &db,
         since,
         q.limit,
-        q.include_docs.unwrap_or(false),
+        include_docs,
         style_all,
+        false,
+        body.selector.as_ref(),
         body.doc_ids.as_deref(),
     )
     .await
     {
         Ok(v) => v,
-        Err(e) => return map_err(e),
+        Err(r) => return r,
     };
-    if let Err(e) = tx.commit().await {
-        return map_err(e.into());
+    if longpoll {
+        let heartbeat = q.heartbeat.unwrap_or(30_000).clamp(1_000, 60_000);
+        res = match wait_for_changes(
+            &st,
+            &h,
+            &db,
+            since,
+            q.limit,
+            include_docs,
+            style_all,
+            false,
+            body.selector.as_ref(),
+            body.doc_ids.as_deref(),
+            heartbeat,
+            res,
+        )
+        .await
+        {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
     }
     Json(res).into_response()
 }

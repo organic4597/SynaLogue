@@ -239,6 +239,17 @@ function focusBlockForEdit(view: EditorView, pos: number) {
   view.focus();
 }
 
+// CodeMirror measures a block widget's border box, so vertical margins on the
+// widget root make its height map drift from the rendered DOM. Keep the same
+// visual spacing as padding on a wrapper, which is included in that measurement.
+function withBlockSpacing(el: HTMLElement, space: string): HTMLElement {
+  const wrapper = document.createElement('div');
+  wrapper.className = 'cm-live-block';
+  wrapper.style.padding = `${space} 0`;
+  wrapper.appendChild(el);
+  return wrapper;
+}
+
 class TaskBox extends WidgetType {
   constructor(readonly checked: boolean, readonly locked: boolean) {
     super();
@@ -277,7 +288,7 @@ class HrWidget extends WidgetType {
     const hr = document.createElement('div');
     hr.className = 'cm-live-hr';
     hr.setAttribute('aria-hidden', 'true');
-    return hr;
+    return withBlockSpacing(hr, '0.65em');
   }
 }
 
@@ -373,7 +384,7 @@ class MermaidLiveWidget extends WidgetType {
       focusBlockForEdit(view, this.editPos);
     });
 
-    return wrap;
+    return withBlockSpacing(wrap, '0.6rem');
   }
 
   ignoreEvent() {
@@ -464,7 +475,7 @@ class CodeBlockLiveWidget extends WidgetType {
       focusBlockForEdit(view, this.editPos);
     });
 
-    return wrap;
+    return withBlockSpacing(wrap, '0.65rem');
   }
 
   ignoreEvent() {
@@ -498,7 +509,7 @@ class MathLiveWidget extends WidgetType {
       e.preventDefault();
       focusBlockForEdit(view, this.editPos);
     });
-    return wrap;
+    return withBlockSpacing(wrap, '0.6rem');
   }
 
   ignoreEvent() {
@@ -558,7 +569,7 @@ class CalloutLiveWidget extends WidgetType {
         focusBlockForEdit(view, this.editPos);
       });
       details.appendChild(body);
-      return details;
+      return withBlockSpacing(details, '0.55rem');
     }
 
     const wrap = document.createElement('div');
@@ -586,7 +597,7 @@ class CalloutLiveWidget extends WidgetType {
       e.preventDefault();
       focusBlockForEdit(view, this.editPos);
     });
-    return wrap;
+    return withBlockSpacing(wrap, '0.55rem');
   }
 
   ignoreEvent() {
@@ -638,7 +649,7 @@ class ToggleLiveWidget extends WidgetType {
     });
     details.appendChild(body);
 
-    return details;
+    return withBlockSpacing(details, '0.55rem');
   }
 
   ignoreEvent() {
@@ -675,7 +686,7 @@ class ColumnsLiveWidget extends WidgetType {
       e.preventDefault();
       focusBlockForEdit(view, this.editPos);
     });
-    return wrap;
+    return withBlockSpacing(wrap, '0.65rem');
   }
 
   ignoreEvent() {
@@ -733,7 +744,7 @@ class TableLiveWidget extends WidgetType {
       e.preventDefault();
       focusBlockForEdit(view, this.editPos);
     });
-    return wrap;
+    return withBlockSpacing(wrap, '0.65rem');
   }
 
   ignoreEvent() {
@@ -1293,4 +1304,30 @@ export const codeBlockLinesField = StateField.define<DecorationSet>({
   provide: (field) => EditorView.decorations.from(field),
 });
 
-export const liveBlocks = [liveInlinePlugin, liveRichBlocksField];
+const emptyLineClick = EditorView.domEventHandlers({
+  mousedown(event, view) {
+    if (
+      event.button !== 0 ||
+      event.detail !== 1 ||
+      event.shiftKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.altKey
+    ) {
+      return false;
+    }
+    const target = event.target;
+    if (!(target instanceof Element)) return false;
+    const lineEl = target.closest('.cm-line');
+    if (!lineEl || !view.contentDOM.contains(lineEl)) return false;
+    const pos = view.posAtDOM(lineEl, 0);
+    const line = view.state.doc.lineAt(pos);
+    if (line.from !== pos || line.text !== '') return false;
+    event.preventDefault();
+    view.dispatch({ selection: { anchor: pos }, userEvent: 'select.pointer' });
+    view.focus();
+    return true;
+  },
+});
+
+export const liveBlocks = [liveInlinePlugin, liveRichBlocksField, emptyLineClick];
