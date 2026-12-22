@@ -28,6 +28,13 @@ pub(crate) async fn security_headers(r: Request, next: Next) -> Response {
     if !h.contains_key("referrer-policy") {
         h.insert("referrer-policy", "no-referrer".parse().unwrap());
     }
+    if !h.contains_key("cache-control")
+        && h.get("content-type")
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|ct| ct.starts_with("text/html"))
+    {
+        h.insert("cache-control", "no-cache".parse().unwrap());
+    }
     if !h.contains_key("content-security-policy") {
         let connect_src = match std::env::var("SYNALOGUE_PUBLIC_ORIGIN") {
             Ok(origin) => format!(
