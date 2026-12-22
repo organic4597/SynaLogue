@@ -1822,4 +1822,106 @@
       display: none;
     }
   }
+
+  /* ==========================================================================
+     v0.8.0 Loadstar / Linear Dual-Mode Bento Shell Polish
+     ========================================================================== */
+  [data-theme="dark"] .shell-main {
+    background:
+      radial-gradient(62% 320px at 50% 0%, rgb(232 106 74 / 0.11), rgb(91 141 239 / 0.05) 48%, transparent 100%),
+      var(--syna-bg-canvas);
+  }
+
+  .shell[data-space="server"] {
+    --syna-bg-canvas: #eceef2;
+    --syna-bg-sidebar: #f5f6f8;
+    --syna-bg-surface: #ffffff;
+    --syna-bg-subtle: #f6f7f9;
+    --syna-bg-muted: #e6e8ee;
+    --syna-bg-hover: #e8eaef;
+    --syna-bg-active: #e2e5ec;
+    --syna-border: rgb(0 0 0 / 0.06);
+    --syna-border-strong: rgb(0 0 0 / 0.11);
+  }
+
+  [data-theme="dark"] .shell[data-space="server"] {
+    --syna-bg-canvas: #0e1014;
+    --syna-bg-sidebar: #111318;
+    --syna-bg-surface: #16181e;
+    --syna-bg-subtle: #13151b;
+    --syna-bg-muted: #1e212a;
+    --syna-bg-hover: #232732;
+    --syna-bg-active: #272c38;
+    --syna-border: rgb(255 255 255 / 0.07);
+    --syna-border-strong: rgb(255 255 255 / 0.12);
+  }
+
+  .topbar {
+    background: color-mix(in srgb, var(--syna-bg-canvas) 88%, transparent);
+    backdrop-filter: blur(12px);
+  }
+
+  .topbar-bell-badge {
+    position: absolute;
+    top: 2px;
+    right: 1px;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    border-radius: 9999px;
+    background: var(--status-late);
+    color: #ffffff;
+    font-size: 0.65rem;
+    font-weight: 700;
+    display: inline-grid;
+    place-items: center;
+    line-height: 1;
+  }
+
+  .topbar-new-task-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-height: 34px;
+    padding: 5px 13px;
+    border-radius: 9999px;
+    border: 0;
+    background: var(--ls-btn-primary-bg);
+    color: var(--ls-btn-primary-ink);
+    font-size: 0.82rem;
+    font-weight: 640;
+    cursor: pointer;
+    white-space: nowrap;
+    box-shadow: var(--syna-shadow-xs);
+  }
+
+  .topbar-new-task-btn:hover {
+    filter: brightness(1.08);
+  }
+
+  /* Keep 보기 전환 tablist strictly single-line horizontally scrollable so y never shifts on 390px/900px/1280px */
+  .team-layout header [role="tablist"] {
+    flex-wrap: nowrap !important;
+    overflow-x: auto;
+    scrollbar-width: none;
+    gap: 14px;
+  }
+  .team-layout header [role="tablist"]::-webkit-scrollbar {
+    display: none;
+  }
+  .team-layout header [role="tablist"] button[role="tab"] {
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+
+  @media (max-width: 740px) {
+    .topbar-theme-btn,
+    .topbar-new-task-btn span {
+      display: none;
+    }
+    .topbar-new-task-btn {
+      padding: 6px 9px;
+      min-height: 34px;
+    }
+  }
 }

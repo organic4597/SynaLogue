@@ -27,19 +27,19 @@ pub(super) fn parse_due(raw: Option<String>) -> Result<Option<String>, Error> {
     }
     let b = s.as_bytes();
     if b.len() != 10 || b[4] != b'-' || b[7] != b'-' {
-        return Err(bad("마감일은 YYYY-MM-DD 형식이어야 합니다."));
+        return Err(bad("날짜는 YYYY-MM-DD 형식이어야 합니다."));
     }
     let y: i32 = s[0..4]
         .parse()
-        .map_err(|_| bad("마감일은 YYYY-MM-DD 형식이어야 합니다."))?;
+        .map_err(|_| bad("날짜는 YYYY-MM-DD 형식이어야 합니다."))?;
     let m: u32 = s[5..7]
         .parse()
-        .map_err(|_| bad("마감일은 YYYY-MM-DD 형식이어야 합니다."))?;
+        .map_err(|_| bad("날짜는 YYYY-MM-DD 형식이어야 합니다."))?;
     let d: u32 = s[8..10]
         .parse()
-        .map_err(|_| bad("마감일은 YYYY-MM-DD 형식이어야 합니다."))?;
+        .map_err(|_| bad("날짜는 YYYY-MM-DD 형식이어야 합니다."))?;
     if !(1..=9999).contains(&y) || !(1..=12).contains(&m) {
-        return Err(bad("유효하지 않은 마감일입니다."));
+        return Err(bad("유효하지 않은 날짜입니다."));
     }
     let leap = (y % 4 == 0 && y % 100 != 0) || (y % 400 == 0);
     let max_d = match m {
@@ -55,9 +55,24 @@ pub(super) fn parse_due(raw: Option<String>) -> Result<Option<String>, Error> {
         _ => 0,
     };
     if d < 1 || d > max_d {
-        return Err(bad("유효하지 않은 마감일입니다."));
+        return Err(bad("유효하지 않은 날짜입니다."));
     }
     Ok(Some(s.to_string()))
+}
+
+pub(super) fn parse_hex_color(raw: Option<String>, fallback: &str) -> Result<String, Error> {
+    let Some(s) = raw else {
+        return Ok(fallback.to_string());
+    };
+    let t = s.trim();
+    if t.is_empty() {
+        return Ok(fallback.to_string());
+    }
+    let b = t.as_bytes();
+    if b.len() != 7 || b[0] != b'#' || !b[1..].iter().all(|c| c.is_ascii_hexdigit()) {
+        return Err(bad("프로젝트 색상은 #RRGGBB 형식이어야 합니다."));
+    }
+    Ok(t.to_uppercase())
 }
 
 pub(super) fn escape_like(q: &str) -> String {
@@ -85,6 +100,34 @@ pub(super) async fn audit(
         .bind(target)
         .execute(&mut **tx)
         .await?;
+    Ok(())
+}
+
+pub(super) async fn record_activity(
+    tx: &mut Transaction<'static, Postgres>,
+    sid: Uuid,
+    pid: Option<Uuid>,
+    tid: Option<Uuid>,
+    actor_id: Uuid,
+    action: &str,
+    summary: &str,
+) -> Result<(), Error> {
+    let trimmed: String = summary.trim().chars().take(290).collect();
+    if trimmed.is_empty() {
+        return Ok(());
+    }
+    sqlx::query(
+        "INSERT INTO app.team_activity_logs (server_id, project_id, task_id, actor_id, action, summary)
+         VALUES ($1, $2, $3, $4, $5, $6)",
+    )
+    .bind(sid)
+    .bind(pid)
+    .bind(tid)
+    .bind(actor_id)
+    .bind(action)
+    .bind(trimmed)
+    .execute(&mut **tx)
+    .await?;
     Ok(())
 }
 
@@ -116,6 +159,11 @@ pub(super) async fn fetch_project_json(
            'name', p.name,
            'visibility', p.visibility,
            'quota', p.quota_bytes,
+           'color', p.color,
+           'client', p.client,
+           'lead_id', p.lead_id,
+           'start_date', to_char(p.start_date, 'YYYY-MM-DD'),
+           'target_ship_date', to_char(p.target_ship_date, 'YYYY-MM-DD'),
            'member_ids', COALESCE(
              (SELECT jsonb_agg(pr.user_id ORDER BY pr.user_id)
                 FROM app.team_project_roster pr

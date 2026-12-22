@@ -8,73 +8,84 @@
     --syna-font-mono: "JetBrains Mono Variable", "JetBrains Mono", var(--font-family-code, ui-monospace),
       SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
-    /* True Moneta-for-Mac Gallery White + Obsidian Monochrome (Personal Space) */
-    --syna-bg-rail: #151515;
-    --syna-bg-sidebar: #f7f7f5;
-    --syna-bg-canvas: #ffffff;
+    /* Loadstar / Linear Bento Light Palette */
+    --syna-bg-rail: #111318;
+    --syna-bg-sidebar: #f5f6f8;
+    --syna-bg-canvas: #eceef2;
     --syna-bg-surface: #ffffff;
-    --syna-bg-subtle: #f8f8f6;
-    --syna-bg-muted: #f2f2ef;
-    --syna-bg-hover: #efefec;
-    --syna-bg-active: #ebebea;
+    --syna-bg-subtle: #f6f7f9;
+    --syna-bg-muted: #e6e8ee;
+    --syna-bg-hover: #e8eaef;
+    --syna-bg-active: #e2e5ec;
     --syna-bg-popover: #ffffff;
-    --syna-bg-code: #f5f5f3;
-    --syna-bg-backdrop: rgb(21 21 21 / 0.42);
+    --syna-bg-code: #f2f4f7;
+    --syna-bg-backdrop: rgb(17 19 24 / 0.44);
 
-    /* Crisp Hairline Gallery Borders */
-    --syna-border: #eaeae6;
-    --syna-border-strong: #deded9;
-    --syna-border-control: #d6d6d0;
-    --syna-border-input: #8a8a85;
-    --syna-border-focus: #151515;
+    /* 1px Hairline Bento Borders */
+    --syna-border: rgb(0 0 0 / 0.06);
+    --syna-border-strong: rgb(0 0 0 / 0.11);
+    --syna-border-control: rgb(0 0 0 / 0.14);
+    --syna-border-input: #6c7382;
+    --syna-border-focus: #111318;
 
-    /* Moneta High-Contrast Obsidian Ink (WCAG 2.2 AA >= 4.5:1 verified) */
-    --syna-ink: #151515;
-    --syna-ink-secondary: #3a3a38;
-    --syna-ink-muted: #555551;
-    --syna-ink-subtle: #60605b;
+    /* High-Contrast Ink (WCAG 2.2 AA >= 4.5:1 verified) */
+    --syna-ink: #111318;
+    --syna-ink-secondary: #343944;
+    --syna-ink-muted: #474d5c;
+    --syna-ink-subtle: #505766;
     --syna-ink-on-accent: #ffffff;
 
-    /* Personal Space Accent: Moneta Jet Black Monochrome (18.4:1 with #ffffff) */
-    --syna-accent: #151515;
-    --syna-accent-hover: #2c2c2a;
-    --syna-accent-soft: #f2f2ef;
-    --syna-accent-ink: #151515;
+    /* Primary Monochrome Jet Black Accent */
+    --syna-accent: #111318;
+    --syna-accent-hover: #252932;
+    --syna-accent-soft: #e8eaef;
+    --syna-accent-ink: #111318;
 
-    /* Team Server Space Accent: Monet Water Lilies Deep Pond Teal (8.3:1 with #ffffff) */
-    --syna-server-accent: #1e5650;
-    --syna-server-accent-hover: #16423d;
-    --syna-server-accent-soft: #e8f2f0;
-    --syna-server-accent-ink: #16423d;
+    /* Loadstar Primary Pill Button Tokens */
+    --ls-btn-primary-bg: #111318;
+    --ls-btn-primary-ink: #ffffff;
+
+    /* Project Accent Palette (4 Muted/Pastel Project Accents + Late Red) */
+    --proj-coral: #e86a4a;
+    --proj-blue: #5b8def;
+    --proj-mint: #4cc38a;
+    --proj-rose: #e07a9a;
+    --status-late: #d93836;
+
+    /* Team Server Space Accent */
+    --syna-server-accent: #245896;
+    --syna-server-accent-hover: #1b4475;
+    --syna-server-accent-soft: #e6effa;
+    --syna-server-accent-ink: #1b4475;
 
     /* Semantic Status */
-    --syna-danger: #b42318;
+    --syna-danger: #c62828;
     --syna-danger-bg: #fef2f2;
     --syna-danger-border: #fecaca;
     --syna-warning: #8a4b08;
     --syna-warning-bg: #fff8eb;
     --syna-warning-border: #f7d99d;
-    --syna-success: #24603c;
-    --syna-success-bg: #eef7f1;
-    --syna-success-border: #bce0c9;
-    --syna-diff-add-bg: #eef7f1;
+    --syna-success: #1f6c45;
+    --syna-success-bg: #ecf8f2;
+    --syna-success-border: #b5e4cc;
+    --syna-diff-add-bg: #ecf8f2;
     --syna-diff-del-bg: #fef2f2;
-    --syna-amber-bar: #c97a16;
+    --syna-amber-bar: #d97706;
 
-    /* Moneta Atmospheric Soft Elevation */
-    --syna-shadow-xs: 0 1px 2px rgb(0 0 0 / 0.04);
-    --syna-shadow-sm: 0 4px 14px rgb(0 0 0 / 0.06), 0 1px 2px rgb(0 0 0 / 0.04);
-    --syna-shadow-md: 0 20px 48px rgb(0 0 0 / 0.14), 0 2px 8px rgb(0 0 0 / 0.06);
+    /* Soft Bento Elevation */
+    --syna-shadow-xs: 0 1px 2px rgb(17 19 24 / 0.04);
+    --syna-shadow-sm: 0 4px 14px rgb(17 19 24 / 0.06), 0 1px 2px rgb(17 19 24 / 0.04);
+    --syna-shadow-md: 0 20px 48px rgb(17 19 24 / 0.14), 0 2px 8px rgb(17 19 24 / 0.06);
 
     /* Layout Metrics (Two-column left sidebar + 64px header & 360px inspector) */
     --syna-rail-w: 60px;
     --syna-sidebar-w: 240px;
     --syna-inspector-w: 360px;
     --syna-topbar-h: 64px;
-    --syna-radius-sm: 7px;
-    --syna-radius-md: 9px;
-    --syna-radius-lg: 14px;
-    --syna-panel-radius: 12px;
+    --syna-radius-sm: 8px;
+    --syna-radius-md: 10px;
+    --syna-radius-lg: 15px;
+    --syna-panel-radius: 14px;
     --syna-ease: cubic-bezier(0.22, 1, 0.36, 1);
     --syna-dur: 150ms;
 
@@ -99,64 +110,72 @@
   [data-theme="dark"] {
     color-scheme: dark;
 
-    /* Moneta Deep Obsidian Dark Palette */
-    --syna-bg-rail: #0b0b0b;
-    --syna-bg-sidebar: #161615;
-    --syna-bg-canvas: #111110;
-    --syna-bg-surface: #1a1a18;
-    --syna-bg-subtle: #171715;
-    --syna-bg-muted: #222220;
-    --syna-bg-hover: #282825;
-    --syna-bg-active: #2e2e2b;
-    --syna-bg-popover: #1c1c1a;
-    --syna-bg-code: #20201e;
-    --syna-bg-backdrop: rgb(0 0 0 / 0.68);
+    /* Loadstar Deep Charcoal Dark Palette (#0E1014 canvas / #16181E cards) */
+    --syna-bg-rail: #0a0b0e;
+    --syna-bg-sidebar: #111318;
+    --syna-bg-canvas: #0e1014;
+    --syna-bg-surface: #16181e;
+    --syna-bg-subtle: #13151b;
+    --syna-bg-muted: #1e212a;
+    --syna-bg-hover: #232732;
+    --syna-bg-active: #272c38;
+    --syna-bg-popover: #191c24;
+    --syna-bg-code: #1c1f28;
+    --syna-bg-backdrop: rgb(0 0 0 / 0.7);
 
-    /* Crisp Hairline Borders (Dark) */
-    --syna-border: #2a2a27;
-    --syna-border-strong: #383834;
-    --syna-border-control: #44443f;
-    --syna-border-input: #85857e;
-    --syna-border-focus: #e5e5e0;
+    /* 1px Hairline Dark Borders (rgba(255,255,255,0.07)) */
+    --syna-border: rgb(255 255 255 / 0.07);
+    --syna-border-strong: rgb(255 255 255 / 0.12);
+    --syna-border-control: rgb(255 255 255 / 0.16);
+    --syna-border-input: #858d9e;
+    --syna-border-focus: #5b8def;
 
-    /* Crisp Gallery Off-White Ink */
-    --syna-ink: #f5f5f2;
-    --syna-ink-secondary: #dcdcd6;
-    --syna-ink-muted: #a8a8a2;
-    --syna-ink-subtle: #8c8c86;
+    /* Crisp Off-White Ink */
+    --syna-ink: #f4f5f8;
+    --syna-ink-secondary: #d5d9e2;
+    --syna-ink-muted: #a6aec0;
+    --syna-ink-subtle: #8f98ab;
     --syna-ink-on-accent: #ffffff;
 
-    /* Personal Space Accent (Dark: crisp charcoal-slate pill with white text, 12.6:1 contrast) */
-    --syna-accent: #333330;
-    --syna-accent-hover: #454541;
-    --syna-accent-soft: #252522;
-    --syna-accent-ink: #f5f5f2;
+    /* Dark Mode Primary Accents */
+    --syna-accent: #2d3342;
+    --syna-accent-hover: #3a4154;
+    --syna-accent-soft: #1f2430;
+    --syna-accent-ink: #f4f5f8;
 
-    /* Team Server Space Accent (Dark: Monet Pond Teal) */
-    --syna-server-accent: #246861;
-    --syna-server-accent-hover: #1d554f;
-    --syna-server-accent-soft: #152b29;
-    --syna-server-accent-ink: #8cd4cb;
+    --ls-btn-primary-bg: #f4f5f8;
+    --ls-btn-primary-ink: #111318;
+
+    --proj-coral: #e86a4a;
+    --proj-blue: #5b8def;
+    --proj-mint: #4cc38a;
+    --proj-rose: #e07a9a;
+    --status-late: #ef5350;
+
+    --syna-server-accent: #3d6fc7;
+    --syna-server-accent-hover: #325ead;
+    --syna-server-accent-soft: #182338;
+    --syna-server-accent-ink: #9bc0ff;
 
     /* Semantic Status (Dark) */
-    --syna-danger: #fca5a5;
-    --syna-danger-bg: #3a1820;
-    --syna-danger-border: rgb(252 165 165 / 0.35);
+    --syna-danger: #ff8a80;
+    --syna-danger-bg: #36171b;
+    --syna-danger-border: rgb(239 83 80 / 0.35);
     --syna-warning: #fcd34d;
-    --syna-warning-bg: #362811;
+    --syna-warning-bg: #33260f;
     --syna-warning-border: rgb(252 211 77 / 0.35);
-    --syna-success: #94d9a5;
-    --syna-success-bg: #152b1d;
-    --syna-success-border: rgb(148 217 165 / 0.35);
-    --syna-diff-add-bg: #152b1d;
-    --syna-diff-del-bg: #3a1820;
+    --syna-success: #7ae0ae;
+    --syna-success-bg: #122b21;
+    --syna-success-border: rgb(76 195 138 / 0.35);
+    --syna-diff-add-bg: #122b21;
+    --syna-diff-del-bg: #36171b;
     --syna-amber-bar: #f0b247;
 
     /* Elevation */
-    --syna-shadow-xs: 0 1px 2px rgb(0 0 0 / 0.34);
-    --syna-shadow-sm: 0 4px 14px rgb(0 0 0 / 0.44);
-    --syna-shadow-md: 0 22px 54px rgb(0 0 0 / 0.64);
+    --syna-shadow-xs: 0 1px 2px rgb(0 0 0 / 0.36);
+    --syna-shadow-sm: 0 4px 16px rgb(0 0 0 / 0.46);
+    --syna-shadow-md: 0 22px 54px rgb(0 0 0 / 0.66);
 
-    --brand: #f5f5f2;
+    --brand: #9bc0ff;
   }
 }

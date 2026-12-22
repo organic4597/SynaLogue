@@ -222,12 +222,16 @@ pub(super) async fn get_server(
                 jsonb_build_object(
                   'id', r.user_id,
                   'username', up.username,
-                  'display_name', up.display_name
+                  'display_name', up.display_name,
+                  'role_title', COALESCE(mp.role_title, CASE WHEN r.user_id = s.owner_id THEN '리드' ELSE '멤버' END),
+                  'daily_capacity_hours', COALESCE(mp.daily_capacity_hours, 8.0)::float8
                 )
                 ORDER BY r.joined_at ASC, r.user_id ASC
               )
               FROM app.team_server_roster r
+              JOIN app.team_servers s ON s.id = r.server_id
               JOIN app.user_profiles up ON up.user_id = r.user_id
+              LEFT JOIN app.team_member_profiles mp ON mp.server_id = r.server_id AND mp.user_id = r.user_id
               WHERE r.server_id = $1 AND r.active),
              '[]'::jsonb
            ),
@@ -238,6 +242,11 @@ pub(super) async fn get_server(
                   'name', p.name,
                   'visibility', p.visibility,
                   'quota', p.quota_bytes,
+                  'color', p.color,
+                  'client', p.client,
+                  'lead_id', p.lead_id,
+                  'start_date', to_char(p.start_date, 'YYYY-MM-DD'),
+                  'target_ship_date', to_char(p.target_ship_date, 'YYYY-MM-DD'),
                   'member_ids', COALESCE(
                     (SELECT jsonb_agg(pr.user_id ORDER BY pr.user_id)
                        FROM app.team_project_roster pr
@@ -272,15 +281,45 @@ pub(super) async fn get_server(
                   'title', t.title,
                   'channel_id', t.channel_id,
                   'message_id', t.message_id,
+                  'project_id', COALESCE(t.project_id, c.project_id),
                   'assignee_id', t.assignee_id,
+                  'start_date', to_char(t.start_date, 'YYYY-MM-DD'),
                   'due', to_char(t.due, 'YYYY-MM-DD'),
                   'status', t.status,
+                  'priority', t.priority,
+                  'weekly_hours', t.weekly_hours::float8,
+                  'checklist', t.checklist,
+                  'comment_count', t.comment_count,
+                  'completed_at', t.completed_at,
                   'decision', t.decision
                 )
                 ORDER BY t.created_at ASC, t.id ASC
               )
               FROM app.team_tasks t
+              LEFT JOIN app.team_channels c ON c.id = t.channel_id AND c.server_id = t.server_id
               WHERE t.server_id = $1),
+             '[]'::jsonb
+           ),
+           'activity', COALESCE(
+             (SELECT jsonb_agg(item ORDER BY created_at DESC)
+              FROM (
+                SELECT jsonb_build_object(
+                  'id', a.id,
+                  'project_id', a.project_id,
+                  'task_id', a.task_id,
+                  'actor_id', a.actor_id,
+                  'actor_name', COALESCE(up.display_name, up.username, '멤버'),
+                  'action', a.action,
+                  'summary', a.summary,
+                  'created_at', a.created_at
+                ) AS item,
+                a.created_at
+                FROM app.team_activity_logs a
+                LEFT JOIN app.user_profiles up ON up.user_id = a.actor_id
+                WHERE a.server_id = $1
+                ORDER BY a.created_at DESC
+                LIMIT 40
+              ) recent),
              '[]'::jsonb
            )
          )",
@@ -291,4 +330,78 @@ pub(super) async fn get_server(
 
     tx.commit().await?;
     Ok(Json(payload))
+}
+
+
+#[derive(Deserialize)]
+pub(super) struct UpdateMemberProfileIn {
+    #[serde(default)]
+    role_title: Option<String>,
+    #[serde(default)]
+    daily_capacity_hours: Option<f64>,
+}
+
+pub(super) async fn update_member_profile(
+    State(a): State<App>,
+    h: HeaderMap,
+    Path((sid_raw, target_uid_raw)): Path<(String, String)>,
+    Json(x): Json<UpdateMemberProfileIn>,
+) -> Result<Json<Value>, Error> {
+    let sid = parse_uuid(&sid_raw, "서버 ID 형식이 올바르지 않습니다.")?;
+    let target_uid = parse_uuid(&target_uid_raw, "사용자 ID 형식이 올바르지 않습니다.")?;
+    if let Some(ref rt) = x.role_title {
+        if rt.trim().chars().count() > 60 {
+            return Err(bad("직무명은 60자 이하이어야 합니다."));
+        }
+    }
+    if let Some(h_val) = x.daily_capacity_hours {
+        if !(0.5..=24.0).contains(&h_val) || !h_val.is_finite() {
+            return Err(bad("일일 기준 근무시간은 0.5~24시간 사이여야 합니다."));
+        }
+    }
+
+    let (mut tx, uid) = auth(&a, &h).await?;
+    if uid != target_uid {
+        require_owner(&mut tx, sid, uid).await?;
+    }
+
+    let active_member: Option<Uuid> = sqlx::query_scalar(
+        "SELECT user_id FROM app.team_server_roster WHERE server_id = $1 AND user_id = $2 AND active",
+    )
+    .bind(sid)
+    .bind(target_uid)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if active_member.is_none() {
+        return Err(missing());
+    }
+
+    let role_title = x.role_title.map(|s| {
+        let t = s.trim();
+        if t.is_empty() { "멤버".to_string() } else { t.to_string() }
+    });
+
+    let res = sqlx::query_scalar::<_, Value>(
+        "INSERT INTO app.team_member_profiles (server_id, user_id, role_title, daily_capacity_hours, updated_at)
+         VALUES ($1, $2, COALESCE($3, '멤버'), COALESCE($4, 8.0), now())
+         ON CONFLICT (server_id, user_id) DO UPDATE
+           SET role_title = COALESCE($3, app.team_member_profiles.role_title),
+               daily_capacity_hours = COALESCE($4, app.team_member_profiles.daily_capacity_hours),
+               updated_at = now()
+         RETURNING jsonb_build_object(
+           'user_id', user_id,
+           'role_title', role_title,
+           'daily_capacity_hours', daily_capacity_hours::float8
+         )",
+    )
+    .bind(sid)
+    .bind(target_uid)
+    .bind(role_title)
+    .bind(x.daily_capacity_hours)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    audit(&mut tx, uid, "team.member.profile_update", target_uid).await?;
+    tx.commit().await?;
+    Ok(Json(res))
 }
