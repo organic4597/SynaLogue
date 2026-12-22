@@ -14,7 +14,6 @@ import {
   FolderKanban,
   Hash,
   Home,
-  Inbox,
   LifeBuoy,
   LogOut,
   Menu,
@@ -62,7 +61,7 @@ const NAV_GROUPS: NavGroupDef[] = [
 
 const NAV_ICONS: Record<string, typeof Home> = {
   홈: Home,
-  받은함: Inbox,
+  알림함: Bell,
   검색: Search,
   문서: FileText,
   정리: FolderKanban,
@@ -74,7 +73,7 @@ const NAV_ICONS: Record<string, typeof Home> = {
   운영: Shield,
 };
 
-const MOBILE_TABS = ["홈", "문서", "서버", "대화", "받은함"];
+const MOBILE_TABS = ["홈", "문서", "서버", "대화", "알림함"];
 
 function serverToneIndex(id: string): number {
   let acc = 0;
@@ -358,13 +357,13 @@ export function AppShellFrame({
           </a>
 
           <a
-            href="#받은함"
-            aria-current={page === "받은함" ? "page" : undefined}
-            className={`rail-item${page === "받은함" ? " is-active" : ""}`}
-            aria-label="받은함"
-            title="받은함"
+            href="#알림함"
+            aria-current={page === "알림함" ? "page" : undefined}
+            className={`rail-item${page === "알림함" ? " is-active" : ""}`}
+            aria-label="알림함"
+            title="알림함"
           >
-            <Inbox size={19} aria-hidden="true" />
+            <Bell size={19} aria-hidden="true" />
             {unreadCount > 0 && (
               <span className="rail-badge" aria-hidden="true">
                 {unreadCount > 99 ? "99+" : unreadCount}
@@ -636,10 +635,10 @@ export function AppShellFrame({
               type="button"
               className="ghost icon-btn topbar-bell"
               onClick={() => {
-                location.hash = "#받은함";
+                location.hash = "#알림함";
               }}
               aria-label="알림함 열기"
-              title="받은함"
+              title="알림함"
             >
               <Bell size={18} aria-hidden="true" />
               {unreadCount > 0 && (

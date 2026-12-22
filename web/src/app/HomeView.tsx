@@ -241,8 +241,8 @@ export function HomeView({ me }: { me: Me }) {
                   <Badge variant="neutral" label={`${unreadCount}건`} />
                 )}
               </div>
-              <a href="#받은함" className="home-section-link">
-                받은함 <ChevronRight size={15} aria-hidden="true" />
+              <a href="#알림함" className="home-section-link">
+                알림함 <ChevronRight size={15} aria-hidden="true" />
               </a>
             </div>
 
@@ -253,7 +253,7 @@ export function HomeView({ me }: { me: Me }) {
             ) : unreadItems.length > 0 ? (
               <div className="home-grouped-list">
                 {unreadItems.map((item) => (
-                  <a className="home-entry" key={item.id} href="#받은함">
+                  <a className="home-entry" key={item.id} href="#알림함">
                     {item.kind === "mention" ? (
                       <AtSign size={15} className="home-entry-icon" aria-hidden="true" />
                     ) : (
