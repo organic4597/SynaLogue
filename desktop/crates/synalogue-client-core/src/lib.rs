@@ -11,12 +11,12 @@ pub use cache::{
     CachedVaultEntry, OutboxItem,
 };
 pub use client::{MeProfile, SynaClient, SyncStatus};
+pub use livesync::{
+    CouchAuth, LiveSyncClient, LiveSyncClientError, LiveSyncConfig, LiveSyncReport,
+    LiveSyncStateStore, PendingIncoming,
+};
 pub use profiles::{ProfileStore, ServerKind, ServerProfile};
 pub use vault_sync::{
     LocalVaultChange, VaultEntry, VaultSyncReport, pull_entries_to_folder, pull_notes_to_folder,
     scan_local_changes, scan_local_entry_changes, vault_entries_from_metadata,
-};
-pub use livesync::{
-    CouchAuth, LiveSyncClient, LiveSyncClientError, LiveSyncConfig, LiveSyncReport,
-    LiveSyncStateStore, PendingIncoming,
 };

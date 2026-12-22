@@ -96,6 +96,9 @@ pub struct PendingIncoming {
     pub is_text: bool,
 }
 
+pub type BaseEntryState = (String, String, Vec<u8>, bool);
+type PushOutcome = (String, String, Option<Vec<u8>>, bool);
+
 #[derive(Debug, Clone)]
 pub struct OutboxRow {
     pub id: i64,
@@ -290,7 +293,7 @@ impl LiveSyncStateStore {
         profile_id: Uuid,
         db_name: &str,
         path: &str,
-    ) -> Result<Option<(String, String, Vec<u8>, bool)>, LiveSyncClientError> {
+    ) -> Result<Option<BaseEntryState>, LiveSyncClientError> {
         self.conn
             .query_row(
                 "SELECT doc_id, rev, base_bytes, is_text
@@ -306,6 +309,7 @@ impl LiveSyncStateStore {
             .map_err(Into::into)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn put_base(
         &self,
         profile_id: Uuid,
@@ -610,15 +614,14 @@ impl LiveSyncClient {
                     .to_string();
                 if let LiveSyncRecordKind::PlainEntry { path, doc: entry }
                 | LiveSyncRecordKind::BinaryEntry { path, doc: entry } = classify_record(&doc)
+                    && !candidate_entries.iter().any(|(p, _, _)| p == &path)
                 {
-                    if !candidate_entries.iter().any(|(p, _, _)| p == &path) {
-                        for cid in &entry.children {
-                            if !entry.eden.contains_key(cid) {
-                                needed_chunks.insert(cid.clone());
-                            }
+                    for cid in &entry.children {
+                        if !entry.eden.contains_key(cid) {
+                            needed_chunks.insert(cid.clone());
                         }
-                        candidate_entries.push((path, entry, rev));
                     }
+                    candidate_entries.push((path, entry, rev));
                 }
             }
         }
@@ -710,16 +713,16 @@ impl LiveSyncClient {
                 let base =
                     self.store
                         .get_base(self.cfg.profile_id, &self.cfg.db_name, vpath.as_str())?;
-                if let Some((_, _, base_bytes, _)) = base {
-                    if local_bytes == base_bytes {
-                        let _ = fs::remove_file(&disk_path);
-                        self.store.delete_base(
-                            self.cfg.profile_id,
-                            &self.cfg.db_name,
-                            vpath.as_str(),
-                        )?;
-                        report.pulled_deleted += 1;
-                    }
+                if let Some((_, _, base_bytes, _)) = base
+                    && local_bytes == base_bytes
+                {
+                    let _ = fs::remove_file(&disk_path);
+                    self.store.delete_base(
+                        self.cfg.profile_id,
+                        &self.cfg.db_name,
+                        vpath.as_str(),
+                    )?;
+                    report.pulled_deleted += 1;
                 }
             }
         }
@@ -790,41 +793,40 @@ impl LiveSyncClient {
                     .get_base(self.cfg.profile_id, &self.cfg.db_name, vpath.as_str())?;
             let current_rev = existing_base.as_ref().map(|(_, rev, _, _)| rev.clone());
 
-            let push_res: Result<(String, String, Option<Vec<u8>>, bool), LiveSyncClientError> =
-                async {
-                    if item.op == "delete" {
-                        let doc_id = encode_doc_id(&vpath);
-                        let mut doc = json!({
-                            "_id": doc_id,
-                            "type": "plain",
-                            "path": vpath.as_str(),
-                            "deleted": true,
-                            "_deleted": true,
-                            "children": [],
-                        });
-                        if let Some(rev) = current_rev.as_ref() {
-                            doc["_rev"] = Value::String(rev.clone());
-                        }
-                        let new_rev = self.bulk_push_docs(vec![doc], &doc_id).await?;
-                        Ok((doc_id, new_rev, None, true))
-                    } else {
-                        let bytes = item.bytes.clone().unwrap_or_default();
-                        let mut opts = self.cfg.encode_options.clone();
-                        opts.mtime = item.mtime;
-                        opts.rev = current_rev.clone();
-                        let encoded = encode_entry(&vpath, &bytes, &opts)?;
-                        let is_text = encoded.entry.entry_type == EntryType::Plain;
-                        let mut docs: Vec<Value> = Vec::with_capacity(encoded.chunks.len() + 1);
-                        for chunk in &encoded.chunks {
-                            docs.push(serde_json::to_value(chunk)?);
-                        }
-                        let parent_id = encoded.entry.id.clone();
-                        docs.push(serde_json::to_value(&encoded.entry)?);
-                        let new_rev = self.bulk_push_docs(docs, &parent_id).await?;
-                        Ok((parent_id, new_rev, Some(bytes), is_text))
+            let push_res: Result<PushOutcome, LiveSyncClientError> = async {
+                if item.op == "delete" {
+                    let doc_id = encode_doc_id(&vpath);
+                    let mut doc = json!({
+                        "_id": doc_id,
+                        "type": "plain",
+                        "path": vpath.as_str(),
+                        "deleted": true,
+                        "_deleted": true,
+                        "children": [],
+                    });
+                    if let Some(rev) = current_rev.as_ref() {
+                        doc["_rev"] = Value::String(rev.clone());
                     }
+                    let new_rev = self.bulk_push_docs(vec![doc], &doc_id).await?;
+                    Ok((doc_id, new_rev, None, true))
+                } else {
+                    let bytes = item.bytes.clone().unwrap_or_default();
+                    let mut opts = self.cfg.encode_options.clone();
+                    opts.mtime = item.mtime;
+                    opts.rev = current_rev.clone();
+                    let encoded = encode_entry(&vpath, &bytes, &opts)?;
+                    let is_text = encoded.entry.entry_type == EntryType::Plain;
+                    let mut docs: Vec<Value> = Vec::with_capacity(encoded.chunks.len() + 1);
+                    for chunk in &encoded.chunks {
+                        docs.push(serde_json::to_value(chunk)?);
+                    }
+                    let parent_id = encoded.entry.id.clone();
+                    docs.push(serde_json::to_value(&encoded.entry)?);
+                    let new_rev = self.bulk_push_docs(docs, &parent_id).await?;
+                    Ok((parent_id, new_rev, Some(bytes), is_text))
                 }
-                .await;
+            }
+            .await;
 
             match push_res {
                 Ok((doc_id, new_rev, opt_bytes, is_text)) => {
@@ -877,10 +879,10 @@ impl LiveSyncClient {
         let arr: Vec<Value> = resp.json().await?;
         for item in &arr {
             if item.get("id").and_then(Value::as_str) == Some(parent_id) {
-                if item.get("ok").and_then(Value::as_bool) == Some(true) {
-                    if let Some(rev) = item.get("rev").and_then(Value::as_str) {
-                        return Ok(rev.to_string());
-                    }
+                if item.get("ok").and_then(Value::as_bool) == Some(true)
+                    && let Some(rev) = item.get("rev").and_then(Value::as_str)
+                {
+                    return Ok(rev.to_string());
                 }
                 return Err(LiveSyncClientError::RemoteStatus {
                     status: 409,
