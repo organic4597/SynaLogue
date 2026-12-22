@@ -25,8 +25,21 @@ export const formats = [
   { label: '굵게', marker: '**', key: 'b', symbol: <b>B</b> },
   { label: '기울임', marker: '*', key: 'i', symbol: <i>I</i> },
   { label: '취소선', marker: '~~', key: 'Shift-x', symbol: <s>S</s> },
+  { label: '형광펜', marker: '==', key: 'Shift-h', symbol: <mark className="fmt-mark">H</mark> },
   { label: '인라인 코드', marker: '`', key: 'e', symbol: '<>' },
 ];
+
+export type BlockKind =
+  | 'paragraph'
+  | 'h1'
+  | 'h2'
+  | 'h3'
+  | 'bullet'
+  | 'ordered'
+  | 'todo'
+  | 'quote';
+
+const BLOCK_PREFIX_RE = /^(?:\s*)(?:#{1,6}\s+|-\s+\[[ xX]\]\s+|[-*+]\s+|\d+\.\s+|>\s+)/;
 
 export function formatSelection(view: EditorView, marker: string) {
   if (view.state.readOnly || view.composing) return false;
@@ -42,6 +55,7 @@ export function formatSelection(view: EditorView, marker: string) {
     left === marker &&
     right === marker &&
     (from === to ||
+      marker === '==' ||
       (token.name.endsWith('Mark') &&
         token.from === from - size &&
         pair?.from === token.from &&
@@ -59,19 +73,184 @@ export function formatSelection(view: EditorView, marker: string) {
   return true;
 }
 
+export function turnLineInto(view: EditorView, kind: BlockKind) {
+  if (view.state.readOnly || view.composing) return false;
+  const { from, to } = view.state.selection.main;
+  const startLine = view.state.doc.lineAt(from).number;
+  const endLine = view.state.doc.lineAt(to).number;
+  const changes: Array<{ from: number; to: number; insert: string }> = [];
+  let ord = 1;
+  for (let ln = startLine; ln <= endLine; ln += 1) {
+    const line = view.state.doc.line(ln);
+    const stripped = line.text.replace(BLOCK_PREFIX_RE, '');
+    let prefix = '';
+    if (kind === 'h1') prefix = '# ';
+    else if (kind === 'h2') prefix = '## ';
+    else if (kind === 'h3') prefix = '### ';
+    else if (kind === 'bullet') prefix = '- ';
+    else if (kind === 'ordered') prefix = `${ord++}. `;
+    else if (kind === 'todo') prefix = '- [ ] ';
+    else if (kind === 'quote') prefix = '> ';
+    changes.push({ from: line.from, to: line.to, insert: prefix + stripped });
+  }
+  view.dispatch({ changes, scrollIntoView: true, userEvent: 'input.turn' });
+  view.focus();
+  return true;
+}
+
+export function insertLinkAroundSelection(view: EditorView) {
+  if (view.state.readOnly || view.composing) return false;
+  const { from, to } = view.state.selection.main;
+  const selected = view.state.sliceDoc(from, to) || '링크 텍스트';
+  const insert = `[${selected}](https://)`;
+  const urlStart = from + selected.length + 3;
+  const urlEnd = from + insert.length - 1;
+  view.dispatch({
+    changes: { from, to, insert },
+    selection: { anchor: urlStart, head: urlEnd },
+    scrollIntoView: true,
+    userEvent: 'input.link',
+  });
+  view.focus();
+  return true;
+}
+
+export function wrapWikiLink(view: EditorView) {
+  if (view.state.readOnly || view.composing) return false;
+  const { from, to } = view.state.selection.main;
+  const selected = view.state.sliceDoc(from, to);
+  const label = selected || '문서 제목';
+  const insert = `[[${label}]]`;
+  view.dispatch({
+    changes: { from, to, insert },
+    selection: { anchor: from + 2, head: from + 2 + label.length },
+    scrollIntoView: true,
+    userEvent: 'input.wikilink',
+  });
+  view.focus();
+  return true;
+}
+
+export function insertBlockAtCursor(view: EditorView, snippet: string, cursorOffset?: number) {
+  if (view.state.readOnly || view.composing) return false;
+  const { from, to } = view.state.selection.main;
+  const line = view.state.doc.lineAt(from);
+  const needLeadingNl = line.text.trim().length > 0 && from === to && from === line.to;
+  const text = (needLeadingNl ? '\n' : '') + snippet;
+  const anchor =
+    cursorOffset !== undefined ? from + (needLeadingNl ? 1 : 0) + cursorOffset : from + text.length;
+  view.dispatch({
+    changes: { from, to, insert: text },
+    selection: { anchor },
+    scrollIntoView: true,
+    userEvent: 'input.block',
+  });
+  view.focus();
+  return true;
+}
+
+export function duplicateCurrentLine(view: EditorView) {
+  if (view.state.readOnly || view.composing) return false;
+  const line = view.state.doc.lineAt(view.state.selection.main.head);
+  view.dispatch({
+    changes: { from: line.to, to: line.to, insert: '\n' + line.text },
+    selection: { anchor: line.to + 1 + line.text.length },
+    scrollIntoView: true,
+    userEvent: 'input.duplicate',
+  });
+  view.focus();
+  return true;
+}
+
+export function indentListLines(view: EditorView, dir: 1 | -1) {
+  if (view.state.readOnly || view.composing) return false;
+  const { from, to } = view.state.selection.main;
+  const startLine = view.state.doc.lineAt(from).number;
+  const endLine = view.state.doc.lineAt(to).number;
+  const listRe = /^\s*(?:[-*+]|\d+\.)\s/;
+  let isList = false;
+  for (let ln = startLine; ln <= endLine; ln += 1) {
+    if (listRe.test(view.state.doc.line(ln).text)) {
+      isList = true;
+      break;
+    }
+  }
+  if (!isList) return false;
+  const changes: Array<{ from: number; to: number; insert: string }> = [];
+  for (let ln = startLine; ln <= endLine; ln += 1) {
+    const line = view.state.doc.line(ln);
+    if (dir === 1) {
+      changes.push({ from: line.from, to: line.from, insert: '  ' });
+    } else if (line.text.startsWith('  ')) {
+      changes.push({ from: line.from, to: line.from + 2, insert: '' });
+    } else if (line.text.startsWith('\t')) {
+      changes.push({ from: line.from, to: line.from + 1, insert: '' });
+    }
+  }
+  if (changes.length === 0) return false;
+  view.dispatch({ changes, scrollIntoView: true, userEvent: 'input.indent' });
+  return true;
+}
+
+const WRAP_PAIRS: Record<string, [string, string]> = {
+  '*': ['*', '*'],
+  '_': ['_', '_'],
+  '`': ['`', '`'],
+  '~': ['~', '~'],
+  '=': ['=', '='],
+  '(': ['(', ')'],
+  '[': ['[', ']'],
+  '"': ['"', '"'],
+};
+
+export const selectionWrapExtension = EditorView.inputHandler.of((view, from, to, text) => {
+  if (view.state.readOnly || view.composing || from === to) return false;
+  const pair = WRAP_PAIRS[text];
+  if (!pair) return false;
+  const selected = view.state.sliceDoc(from, to);
+  view.dispatch({
+    changes: { from, to, insert: pair[0] + selected + pair[1] },
+    selection: { anchor: from + pair[0].length, head: to + pair[0].length },
+    userEvent: 'input.wrap',
+  });
+  return true;
+});
+
 export function FormatButtons({ viewRef }: { viewRef: RefObject<EditorView | null> }) {
-  return formats.map(({ label, marker, key, symbol }) => (
-    <button
-      key={marker}
-      type="button"
-      aria-label={label}
-      title={`${label} (Ctrl/Cmd+${key.toUpperCase()})`}
-      onMouseDown={(event) => event.preventDefault()}
-      onClick={() => viewRef.current && formatSelection(viewRef.current, marker)}
-    >
-      {symbol}
-    </button>
-  ));
+  return (
+    <>
+      {formats.map(({ label, marker, key, symbol }) => (
+        <button
+          key={marker}
+          type="button"
+          aria-label={label}
+          title={`${label} (Ctrl/Cmd+${key.toUpperCase()})`}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => viewRef.current && formatSelection(viewRef.current, marker)}
+        >
+          {symbol}
+        </button>
+      ))}
+      <button
+        type="button"
+        aria-label="링크 삽입"
+        title="링크 삽입"
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={() => viewRef.current && insertLinkAroundSelection(viewRef.current)}
+      >
+        링크
+      </button>
+      <button
+        type="button"
+        aria-label="위키 링크"
+        title="위키 링크 [[문서]]"
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={() => viewRef.current && wrapWikiLink(viewRef.current)}
+      >
+        [[]]
+      </button>
+    </>
+  );
 }
 
 export function WritingPopup({

@@ -76,6 +76,14 @@ const NAV_ICONS: Record<string, typeof Home> = {
 
 const MOBILE_TABS = ["홈", "문서", "서버", "대화", "받은함"];
 
+function serverToneIndex(id: string): number {
+  let acc = 0;
+  for (let i = 0; i < id.length; i += 1) {
+    acc = (acc * 31 + id.charCodeAt(i)) % 5;
+  }
+  return acc;
+}
+
 function serverInitials(name: string, allNames: string[]) {
   const trimmed = name.trim();
   if (!trimmed) return "S";
@@ -322,6 +330,9 @@ export function AppShellFrame({
     </div>
   );
 
+  const isServerSpace = page === "서버";
+  const activeServerObj = servers.find((s) => s.id === activeServerId) ?? null;
+
   const shellClass = [
     "shell",
     sidebarCollapsed ? "is-sidebar-collapsed" : "",
@@ -331,46 +342,50 @@ export function AppShellFrame({
     .join(" ");
 
   return (
-    <div className={shellClass}>
+    <div className={shellClass} data-space={isServerSpace ? "server" : "personal"}>
       <a className="skip-content" href="#workspace-content" onClick={(event) => { event.preventDefault(); document.getElementById('workspace-content')?.focus(); }}>본문 바로가기</a>
       {/* Far-left Discord-style Server Switcher Rail (Desktop / Tablet) */}
       <aside className="server-rail" aria-label="서버 전환 레일">
-        <a
-          href="#홈"
-          aria-current={page === "홈" ? "page" : undefined}
-          className={`rail-item${page === "홈" ? " is-active" : ""}`}
-          aria-label="홈"
-          title="홈"
-        >
-          <Home size={19} aria-hidden="true" />
-        </a>
+        <div className="rail-personal-group">
+          <a
+            href="#홈"
+            aria-current={page === "홈" ? "page" : undefined}
+            className={`rail-item${page === "홈" ? " is-active" : ""}`}
+            aria-label="홈"
+            title="개인 홈"
+          >
+            <Home size={19} aria-hidden="true" />
+          </a>
 
-        <a
-          href="#받은함"
-          aria-current={page === "받은함" ? "page" : undefined}
-          className={`rail-item${page === "받은함" ? " is-active" : ""}`}
-          aria-label="받은함"
-          title="받은함"
-        >
-          <Inbox size={19} aria-hidden="true" />
-          {unreadCount > 0 && (
-            <span className="rail-badge" aria-hidden="true">
-              {unreadCount > 99 ? "99+" : unreadCount}
-            </span>
-          )}
-        </a>
+          <a
+            href="#받은함"
+            aria-current={page === "받은함" ? "page" : undefined}
+            className={`rail-item${page === "받은함" ? " is-active" : ""}`}
+            aria-label="받은함"
+            title="받은함"
+          >
+            <Inbox size={19} aria-hidden="true" />
+            {unreadCount > 0 && (
+              <span className="rail-badge" aria-hidden="true">
+                {unreadCount > 99 ? "99+" : unreadCount}
+              </span>
+            )}
+          </a>
 
-        <a
-          href="#대화"
-          aria-current={page === "대화" ? "page" : undefined}
-          className={`rail-item${page === "대화" ? " is-active" : ""}`}
-          aria-label="대화"
-          title="대화"
-        >
-          <MessageSquare size={19} aria-hidden="true" />
-        </a>
+          <a
+            href="#대화"
+            aria-current={page === "대화" ? "page" : undefined}
+            className={`rail-item${page === "대화" ? " is-active" : ""}`}
+            aria-label="대화"
+            title="개인 대화"
+          >
+            <MessageSquare size={19} aria-hidden="true" />
+          </a>
+        </div>
 
-        <div className="rail-divider" aria-hidden="true" />
+        <div className="rail-divider-label" aria-hidden="true">
+          <span>서버</span>
+        </div>
 
         {servers.map((srv) => {
           const isCurrent = page === "서버" && activeServerId === srv.id;
@@ -378,10 +393,11 @@ export function AppShellFrame({
             <a
               key={srv.id}
               href={`#서버/${srv.id}`}
+              data-tone={serverToneIndex(srv.id)}
               className={`rail-item rail-server${isCurrent ? " is-active" : ""}`}
               aria-current={isCurrent ? "page" : undefined}
               aria-label={`서버: ${srv.name}`}
-              title={srv.name}
+              title={`팀 서버 · ${srv.name}`}
             >
               {serverInitials(
                 srv.name,
@@ -465,6 +481,7 @@ export function AppShellFrame({
           {page !== "홈" && (
             <div
               className="sidebar-context-slot"
+              data-space={isServerSpace ? "server" : "personal"}
               ref={isMobileViewport ? null : setTraySlot}
             />
           )}
@@ -559,6 +576,33 @@ export function AppShellFrame({
             )}
 
             <h1>{page}</h1>
+            <span
+              className={`space-pill ${isServerSpace ? "is-server" : "is-personal"}`}
+              data-space-badge={isServerSpace ? "server" : "personal"}
+            >
+              {isServerSpace ? (
+                <>
+                  <Hash size={12} aria-hidden="true" />
+                  <span className="space-pill-text">
+                    팀 서버{activeServerObj ? ` · ${activeServerObj.name}` : ""}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <Home size={12} aria-hidden="true" />
+                  <span className="space-pill-text">개인 작업공간</span>
+                </>
+              )}
+            </span>
+            {isServerSpace && (
+              <a
+                href="#홈"
+                className="space-return-link"
+                title="개인 작업공간으로 돌아가기"
+              >
+                개인 홈
+              </a>
+            )}
           </div>
 
           <div className="topbar-center">

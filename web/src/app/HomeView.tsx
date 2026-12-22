@@ -4,9 +4,11 @@ import {
   ArrowRight,
   AtSign,
   Bell,
+  Bot,
   ChevronRight,
   FilePlus2,
   FileText,
+  Hash,
   MessagesSquare,
   Share2,
 } from "lucide-react";
@@ -23,6 +25,11 @@ interface NoteItem {
   trashed: boolean;
 }
 
+interface ServerBrief {
+  id: string;
+  name: string;
+}
+
 interface NotificationsPayload {
   items: NotificationItem[];
   unread_count: number;
@@ -35,37 +42,56 @@ const KIND_LABELS: Record<string, string> = {
   friend_request: "친구 요청",
 };
 
+function serverToneIndex(id: string): number {
+  let acc = 0;
+  for (let i = 0; i < id.length; i += 1) {
+    acc = (acc * 31 + id.charCodeAt(i)) % 5;
+  }
+  return acc;
+}
+
 export function HomeView({ me }: { me: Me }) {
   const [notes, setNotes] = useState<NoteItem[] | null>(null);
   const [notesErr, setNotesErr] = useState("");
   const [inbox, setInbox] = useState<NotificationsPayload | null>(null);
   const [inboxErr, setInboxErr] = useState("");
+  const [servers, setServers] = useState<ServerBrief[]>([]);
+  const [myAgentsCount, setMyAgentsCount] = useState<number>(0);
 
   useEffect(() => {
     let alive = true;
-    api<NoteItem[]>("/notes")
-      .then((list) => {
-        if (alive) setNotes(list ?? []);
-      })
-      .catch((e) => {
-        if (alive) setNotesErr((e as Error).message);
-      });
+    const loadAll = () => {
+      api<NoteItem[]>("/notes")
+        .then((list) => {
+          if (alive) setNotes(list ?? []);
+        })
+        .catch((e) => {
+          if (alive) setNotesErr((e as Error).message);
+        });
 
-    api<NotificationsPayload>("/notifications?unread_only=true&limit=6")
-      .then((res) => {
-        if (alive) setInbox(res);
-      })
-      .catch((e) => {
-        if (alive) setInboxErr((e as Error).message);
-      });
-
-    const onSync = () => {
       api<NotificationsPayload>("/notifications?unread_only=true&limit=6")
         .then((res) => {
           if (alive) setInbox(res);
         })
+        .catch((e) => {
+          if (alive) setInboxErr((e as Error).message);
+        });
+
+      api<ServerBrief[] | { servers: ServerBrief[] }>("/servers")
+        .then((res) => {
+          if (alive) setServers(Array.isArray(res) ? res : (res?.servers ?? []));
+        })
+        .catch(() => {});
+
+      api<{ agents: unknown[] }>("/me/agents")
+        .then((res) => {
+          if (alive) setMyAgentsCount(res?.agents?.length ?? 0);
+        })
         .catch(() => {});
     };
+
+    loadAll();
+    const onSync = () => loadAll();
     window.addEventListener("sync", onSync);
     return () => {
       alive = false;
@@ -89,172 +115,201 @@ export function HomeView({ me }: { me: Me }) {
     <section className="home">
       <section className="home-launch" aria-label="오늘의 워크스페이스">
         <div className="home-launch-body">
-          <h2>{me.display_name}님, 안녕하세요.</h2>
           <div className="home-launch-meta">
             <span className="home-launch-avatar" aria-hidden="true">
               {initial}
             </span>
-            <span>
-              <time>{todayLabel}</time> · 내 문서 {ownNotes.length}개 · 공유 문서{" "}
-              {sharedNotes.length}개 · 미확인 알림 {unreadCount}개
-            </span>
+            <time>{todayLabel}</time>
+            <span className="home-meta-sep" aria-hidden="true">·</span>
+            <span>개인 작업공간</span>
+          </div>
+          <h2>{me.display_name}님의 작업 데스크</h2>
+          <div className="home-metrics-strip">
+            <span>내 문서 <strong>{ownNotes.length}</strong></span>
+            <span>공유 문서 <strong>{sharedNotes.length}</strong></span>
+            <span>미확인 알림 <strong>{unreadCount}</strong></span>
+            <span>연결 에이전트 <strong>{myAgentsCount}</strong></span>
           </div>
         </div>
-        <a
-          className="home-launch-cta"
-          href={latestNote ? `#문서/${latestNote.id}` : "#서버"}
-        >
-          {latestNote ? (
-            <>
-              <FileText size={16} aria-hidden="true" />
-              <span>최근 문서 열기</span>
-            </>
-          ) : (
-            <>
-              <MessagesSquare size={16} aria-hidden="true" />
-              <span>대화 열기</span>
-            </>
-          )}
-          <ArrowRight size={15} className="trail" aria-hidden="true" />
-        </a>
-      </section>
-
-      <section className="home-block" aria-label="이어서 작업">
-        <div className="home-section-head">
-          <h3>이어서 작업</h3>
-          {ownNotes.length > 0 && (
-            <a href="#문서" className="home-section-link">
-              전체 보기 <ChevronRight size={15} aria-hidden="true" />
-            </a>
-          )}
-        </div>
-
-        {notesErr ? (
-          <p role="alert">{notesErr}</p>
-        ) : notes === null ? (
-          <div className="home-empty">문서를 불러오고 있습니다…</div>
-        ) : ownNotes.length > 0 ? (
-          <div className="stack" style={{ gap: 2 }}>
-            {ownNotes.slice(0, 8).map((n) => (
-              <a className="home-entry" key={n.id} href={"#문서/" + n.id}>
-                <FileText size={18} className="home-entry-icon" aria-hidden="true" />
-                <div className="home-entry-body">
-                  <span className="home-entry-title">
-                    {n.title || "제목 없는 문서"}
-                  </span>
-                  <span className="home-entry-sub">내 문서 · Markdown</span>
-                </div>
-                <Badge variant="neutral" label={`v${n.version}`} />
-                <ChevronRight size={16} className="home-entry-chevron" aria-hidden="true" />
-              </a>
-            ))}
-          </div>
-        ) : (
-          <div className="home-empty">
-            <span>아직 작성한 문서가 없습니다. 첫 노트를 시작해 보세요.</span>
-            <a
-              href="#문서"
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: 6,
-                fontWeight: 600,
-              }}
-            >
-              <FilePlus2 size={15} aria-hidden="true" />첫 문서 작성하기
-            </a>
-          </div>
-        )}
-      </section>
-
-      <section className="home-block" aria-label="받은함 요약">
-        <div className="home-section-head">
-          <h3>
-            받은함
-            {unreadCount > 0 && <span className="nav-count">{unreadCount}</span>}
-          </h3>
-          <a href="#받은함" className="home-section-link">
-            모두 보기 <ChevronRight size={15} aria-hidden="true" />
+        <div className="home-launch-actions">
+          <a
+            className="home-launch-cta"
+            href={latestNote ? `#문서/${latestNote.id}` : "#서버"}
+          >
+            {latestNote ? (
+              <>
+                <FileText size={15} aria-hidden="true" />
+                <span>최근 문서 열기</span>
+              </>
+            ) : (
+              <>
+                <MessagesSquare size={15} aria-hidden="true" />
+                <span>대화 열기</span>
+              </>
+            )}
+            <ArrowRight size={14} className="trail" aria-hidden="true" />
+          </a>
+          <a className="home-launch-secondary" href="#에이전트">
+            <Bot size={15} aria-hidden="true" />
+            <span>내 에이전트</span>
           </a>
         </div>
-
-        {inboxErr ? (
-          <p role="alert">{inboxErr}</p>
-        ) : inbox === null ? (
-          <div className="home-empty">알림을 확인하고 있습니다…</div>
-        ) : unreadItems.length > 0 ? (
-          <div className="stack" style={{ gap: 2 }}>
-            {unreadItems.map((item) => (
-              <a
-                key={item.id}
-                href={item.link || "#받은함"}
-                className="home-entry"
-              >
-                <AtSign size={18} className="home-entry-icon" aria-hidden="true" />
-                <div className="home-entry-body">
-                  <span className="home-entry-title">
-                    {item.title || item.body || "새 활동이 있습니다."}
-                  </span>
-                  <span className="home-entry-sub">
-                    {KIND_LABELS[item.kind] ?? "알림"}
-                    {item.actor_display_name ? ` · ${item.actor_display_name}` : ""}
-                  </span>
-                </div>
-                <Badge variant="blue" label="새 알림" />
-                <ChevronRight size={16} className="home-entry-chevron" aria-hidden="true" />
-              </a>
-            ))}
-          </div>
-        ) : (
-          <div className="home-empty">
-            <span className="row" style={{ gap: 7 }}>
-              <Bell size={15} aria-hidden="true" />
-              새 알림을 모두 확인했습니다.
-            </span>
-          </div>
-        )}
       </section>
 
-      <section className="home-block" aria-label="공유받은 문서">
-        <div className="home-section-head">
-          <h3>공유받은 문서</h3>
+      <div className="home-studio-grid">
+        <div className="home-studio-primary stack">
+          <section className="home-block home-card-surface" aria-label="이어서 작업">
+            <div className="home-section-head">
+              <h3>이어서 작업</h3>
+              {ownNotes.length > 0 && (
+                <a href="#문서" className="home-section-link">
+                  전체 보기 <ChevronRight size={15} aria-hidden="true" />
+                </a>
+              )}
+            </div>
+
+            {notesErr ? (
+              <p role="alert">{notesErr}</p>
+            ) : notes === null ? (
+              <div className="home-empty">문서를 불러오고 있습니다…</div>
+            ) : ownNotes.length > 0 ? (
+              <div className="stack" style={{ gap: 2 }}>
+                {ownNotes.slice(0, 8).map((n) => (
+                  <a className="home-entry" key={n.id} href={"#문서/" + n.id}>
+                    <FileText size={17} className="home-entry-icon" aria-hidden="true" />
+                    <div className="home-entry-body">
+                      <span className="home-entry-title">
+                        {n.title || "제목 없는 문서"}
+                      </span>
+                      <span className="home-entry-sub">개인 문서 · v{n.version}</span>
+                    </div>
+                    <ChevronRight size={15} className="home-entry-trail" aria-hidden="true" />
+                  </a>
+                ))}
+              </div>
+            ) : (
+              <div className="home-empty">
+                <p style={{ margin: "0 0 10px" }}>아직 작성한 개인 문서가 없습니다.</p>
+                <a className="home-section-link" href="#문서">
+                  <FilePlus2 size={15} aria-hidden="true" />첫 문서 작성하기
+                </a>
+              </div>
+            )}
+          </section>
+
+          {sharedNotes.length > 0 && (
+            <section className="home-block home-card-surface" aria-label="공유받은 문서">
+              <div className="home-section-head">
+                <h3>공유받은 문서</h3>
+              </div>
+              <div className="stack" style={{ gap: 2 }}>
+                {sharedNotes.slice(0, 5).map((n) => (
+                  <a className="home-entry" key={n.id} href={"#문서/" + n.id}>
+                    <Share2 size={16} className="home-entry-icon" aria-hidden="true" />
+                    <div className="home-entry-body">
+                      <span className="home-entry-title">
+                        {n.title || "제목 없는 문서"}
+                      </span>
+                      <span className="home-entry-sub">공유 문서 · v{n.version}</span>
+                    </div>
+                    <ChevronRight size={15} className="home-entry-trail" aria-hidden="true" />
+                  </a>
+                ))}
+              </div>
+            </section>
+          )}
         </div>
 
-        {notesErr ? (
-          <p role="alert">{notesErr}</p>
-        ) : notes === null ? (
-          <div className="home-empty">공유 문서를 불러오고 있습니다…</div>
-        ) : sharedNotes.length > 0 ? (
-          <div className="stack" style={{ gap: 2 }}>
-            {sharedNotes.slice(0, 8).map((n) => (
-              <a className="home-entry" key={n.id} href={"#문서/" + n.id}>
-                <Share2 size={18} className="home-entry-icon" aria-hidden="true" />
-                <div className="home-entry-body">
-                  <span className="home-entry-title">
-                    {n.title || "제목 없는 문서"}
-                  </span>
-                  <span className="home-entry-sub">공유 문서 · Markdown</span>
-                </div>
-                <Badge variant="neutral" label={`v${n.version}`} />
-                <ChevronRight size={16} className="home-entry-chevron" aria-hidden="true" />
+        <div className="home-studio-aside stack">
+          <section className="home-block home-card-surface" aria-label="미확인 알림">
+            <div className="home-section-head">
+              <div className="row" style={{ gap: 8 }}>
+                <h3>미확인 알림</h3>
+                {unreadCount > 0 && (
+                  <Badge variant="info" label={`${unreadCount}건`} />
+                )}
+              </div>
+              <a href="#받은함" className="home-section-link">
+                받은함 <ChevronRight size={15} aria-hidden="true" />
               </a>
-            ))}
-          </div>
-        ) : (
-          <div className="home-empty">
-            <p>아직 공유받은 문서가 없습니다.</p>
-          </div>
-        )}
-      </section>
+            </div>
 
-      <details className="home-secondary-details">
-        <summary>내 폴더 · 팀 할 일 · 개인 할 일</summary>
-        <Suspense
-          fallback={<div className="muted">워크스페이스를 불러오는 중…</div>}
-        >
-          <Workspace me={me} />
-        </Suspense>
-      </details>
+            {inboxErr ? (
+              <p role="alert">{inboxErr}</p>
+            ) : inbox === null ? (
+              <div className="home-empty">알림을 불러오고 있습니다…</div>
+            ) : unreadItems.length > 0 ? (
+              <div className="stack" style={{ gap: 2 }}>
+                {unreadItems.map((item) => (
+                  <a className="home-entry" key={item.id} href="#받은함">
+                    {item.kind === "mention" ? (
+                      <AtSign size={16} className="home-entry-icon" aria-hidden="true" />
+                    ) : (
+                      <Bell size={16} className="home-entry-icon" aria-hidden="true" />
+                    )}
+                    <div className="home-entry-body">
+                      <span className="home-entry-title">
+                        {item.title || item.body || "새 알림"}
+                      </span>
+                      <span className="home-entry-sub">
+                        {KIND_LABELS[item.kind] ?? item.kind}
+                        {item.channel_name ? ` · #${item.channel_name}` : ""}
+                      </span>
+                    </div>
+                    <ChevronRight size={15} className="home-entry-trail" aria-hidden="true" />
+                  </a>
+                ))}
+              </div>
+            ) : (
+              <div className="home-empty">확인하지 않은 알림이 없습니다.</div>
+            )}
+          </section>
+
+          <section className="home-block home-card-surface" aria-label="참여 중인 팀 서버">
+            <div className="home-section-head">
+              <h3>참여 중인 팀 서버</h3>
+              <a href="#서버" className="home-section-link">
+                서버 공간 <ChevronRight size={15} aria-hidden="true" />
+              </a>
+            </div>
+            {servers.length === 0 ? (
+              <div className="home-empty">
+                <p style={{ margin: "0 0 8px" }}>참여 중인 팀 서버가 없습니다.</p>
+                <a href="#서버/new" className="home-section-link">
+                  새 서버 만들기 또는 참여 <ChevronRight size={14} aria-hidden="true" />
+                </a>
+              </div>
+            ) : (
+              <div className="stack" style={{ gap: 4 }}>
+                {servers.slice(0, 6).map((srv) => (
+                  <a
+                    key={srv.id}
+                    href={`#서버/${srv.id}`}
+                    className="home-entry home-server-entry"
+                  >
+                    <span
+                      className="home-server-chip"
+                      data-tone={serverToneIndex(srv.id)}
+                      aria-hidden="true"
+                    >
+                      {srv.name.trim().slice(0, 2) || "S"}
+                    </span>
+                    <div className="home-entry-body">
+                      <span className="home-entry-title">{srv.name}</span>
+                      <span className="home-entry-sub">팀 서버로 이동</span>
+                    </div>
+                    <Hash size={14} className="home-entry-trail" aria-hidden="true" />
+                  </a>
+                ))}
+              </div>
+            )}
+          </section>
+        </div>
+      </div>
+
+      <Suspense fallback={null}>
+        <Workspace me={me} />
+      </Suspense>
     </section>
   );
 }
