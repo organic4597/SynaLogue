@@ -113,7 +113,8 @@ export function HomeView({ me }: { me: Me }) {
 
   return (
     <section className="home">
-      <section className="home-launch" aria-label="오늘의 워크스페이스">
+      {/* Moneta-Inspired Atmospheric Impressionist Hero Banner */}
+      <section className="home-launch home-moneta-hero" aria-label="오늘의 워크스페이스">
         <div className="home-launch-body">
           <div className="home-launch-meta">
             <span className="home-launch-avatar" aria-hidden="true">
@@ -123,13 +124,14 @@ export function HomeView({ me }: { me: Me }) {
             <span className="home-meta-sep" aria-hidden="true">·</span>
             <span>개인 작업공간</span>
           </div>
-          <h2>{me.display_name}님의 작업 데스크</h2>
-          <div className="home-metrics-strip">
-            <span>내 문서 <strong>{ownNotes.length}</strong></span>
-            <span>공유 문서 <strong>{sharedNotes.length}</strong></span>
-            <span>미확인 알림 <strong>{unreadCount}</strong></span>
-            <span>연결 에이전트 <strong>{myAgentsCount}</strong></span>
-          </div>
+          <h2 className="home-serif-title">
+            <span className="home-serif-primary">{me.display_name}님의 작업 데스크.</span>
+            <span className="home-serif-secondary">
+              {ownNotes.length > 0
+                ? `문서 ${ownNotes.length}개 · 연결 에이전트 ${myAgentsCount}대 · 미확인 알림 ${unreadCount}건.`
+                : "사람과 에이전트가 함께 기록하고 협업하는 공간."}
+            </span>
+          </h2>
         </div>
         <div className="home-launch-actions">
           <a
@@ -144,14 +146,14 @@ export function HomeView({ me }: { me: Me }) {
             ) : (
               <>
                 <MessagesSquare size={15} aria-hidden="true" />
-                <span>대화 열기</span>
+                <span>팀 서버 열기</span>
               </>
             )}
             <ArrowRight size={14} className="trail" aria-hidden="true" />
           </a>
           <a className="home-launch-secondary" href="#에이전트">
             <Bot size={15} aria-hidden="true" />
-            <span>내 에이전트</span>
+            <span>에이전트 ({myAgentsCount})</span>
           </a>
         </div>
       </section>
@@ -160,7 +162,10 @@ export function HomeView({ me }: { me: Me }) {
         <div className="home-studio-primary stack">
           <section className="home-block home-card-surface" aria-label="이어서 작업">
             <div className="home-section-head">
-              <h3>이어서 작업</h3>
+              <div>
+                <h3>이어서 작업</h3>
+                <p className="home-section-desc">최근 편집한 개인 문서를 바로 열어 이어서 작성하세요.</p>
+              </div>
               {ownNotes.length > 0 && (
                 <a href="#문서" className="home-section-link">
                   전체 보기 <ChevronRight size={15} aria-hidden="true" />
@@ -173,24 +178,26 @@ export function HomeView({ me }: { me: Me }) {
             ) : notes === null ? (
               <div className="home-empty">문서를 불러오고 있습니다…</div>
             ) : ownNotes.length > 0 ? (
-              <div className="stack" style={{ gap: 2 }}>
+              <div className="home-grouped-list">
                 {ownNotes.slice(0, 8).map((n) => (
                   <a className="home-entry" key={n.id} href={"#문서/" + n.id}>
-                    <FileText size={17} className="home-entry-icon" aria-hidden="true" />
+                    <FileText size={16} className="home-entry-icon" aria-hidden="true" />
                     <div className="home-entry-body">
                       <span className="home-entry-title">
                         {n.title || "제목 없는 문서"}
                       </span>
                       <span className="home-entry-sub">개인 문서 · v{n.version}</span>
                     </div>
-                    <ChevronRight size={15} className="home-entry-trail" aria-hidden="true" />
+                    <span className="home-entry-pill" aria-hidden="true">
+                      열기 <ChevronRight size={13} />
+                    </span>
                   </a>
                 ))}
               </div>
             ) : (
               <div className="home-empty">
                 <p style={{ margin: "0 0 10px" }}>아직 작성한 개인 문서가 없습니다.</p>
-                <a className="home-section-link" href="#문서">
+                <a className="home-empty-cta" href="#문서">
                   <FilePlus2 size={15} aria-hidden="true" />첫 문서 작성하기
                 </a>
               </div>
@@ -200,19 +207,24 @@ export function HomeView({ me }: { me: Me }) {
           {sharedNotes.length > 0 && (
             <section className="home-block home-card-surface" aria-label="공유받은 문서">
               <div className="home-section-head">
-                <h3>공유받은 문서</h3>
+                <div>
+                  <h3>공유받은 문서</h3>
+                  <p className="home-section-desc">동료와 함께 편집하거나 검토 중인 문서입니다.</p>
+                </div>
               </div>
-              <div className="stack" style={{ gap: 2 }}>
+              <div className="home-grouped-list">
                 {sharedNotes.slice(0, 5).map((n) => (
                   <a className="home-entry" key={n.id} href={"#문서/" + n.id}>
-                    <Share2 size={16} className="home-entry-icon" aria-hidden="true" />
+                    <Share2 size={15} className="home-entry-icon" aria-hidden="true" />
                     <div className="home-entry-body">
                       <span className="home-entry-title">
                         {n.title || "제목 없는 문서"}
                       </span>
                       <span className="home-entry-sub">공유 문서 · v{n.version}</span>
                     </div>
-                    <ChevronRight size={15} className="home-entry-trail" aria-hidden="true" />
+                    <span className="home-entry-pill" aria-hidden="true">
+                      열기 <ChevronRight size={13} />
+                    </span>
                   </a>
                 ))}
               </div>
@@ -226,7 +238,7 @@ export function HomeView({ me }: { me: Me }) {
               <div className="row" style={{ gap: 8 }}>
                 <h3>미확인 알림</h3>
                 {unreadCount > 0 && (
-                  <Badge variant="info" label={`${unreadCount}건`} />
+                  <Badge variant="neutral" label={`${unreadCount}건`} />
                 )}
               </div>
               <a href="#받은함" className="home-section-link">
@@ -239,13 +251,13 @@ export function HomeView({ me }: { me: Me }) {
             ) : inbox === null ? (
               <div className="home-empty">알림을 불러오고 있습니다…</div>
             ) : unreadItems.length > 0 ? (
-              <div className="stack" style={{ gap: 2 }}>
+              <div className="home-grouped-list">
                 {unreadItems.map((item) => (
                   <a className="home-entry" key={item.id} href="#받은함">
                     {item.kind === "mention" ? (
-                      <AtSign size={16} className="home-entry-icon" aria-hidden="true" />
+                      <AtSign size={15} className="home-entry-icon" aria-hidden="true" />
                     ) : (
-                      <Bell size={16} className="home-entry-icon" aria-hidden="true" />
+                      <Bell size={15} className="home-entry-icon" aria-hidden="true" />
                     )}
                     <div className="home-entry-body">
                       <span className="home-entry-title">
@@ -280,7 +292,7 @@ export function HomeView({ me }: { me: Me }) {
                 </a>
               </div>
             ) : (
-              <div className="stack" style={{ gap: 4 }}>
+              <div className="home-grouped-list">
                 {servers.slice(0, 6).map((srv) => (
                   <a
                     key={srv.id}
@@ -298,7 +310,9 @@ export function HomeView({ me }: { me: Me }) {
                       <span className="home-entry-title">{srv.name}</span>
                       <span className="home-entry-sub">팀 서버로 이동</span>
                     </div>
-                    <Hash size={14} className="home-entry-trail" aria-hidden="true" />
+                    <span className="home-entry-pill" aria-hidden="true">
+                      <Hash size={12} /> 입장
+                    </span>
                   </a>
                 ))}
               </div>

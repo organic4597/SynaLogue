@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 
-test("에디터 더보기 0px 고정, 노션/옵시디언 편집(우클릭·머메이드·콜아웃·수식), 개인/서버 경계 및 서버 캐시/스켈레톤", async ({
+test("에디터 더보기 0px 고정, 노션/옵시디언 편집(커서·템플릿 실시간 렌더링·우클릭·머메이드·콜아웃·수식), 개인/서버 경계 및 서버 캐시/스켈레톤", async ({
   page,
 }) => {
   const base = "http://127.0.0.1:39743";
@@ -31,6 +31,30 @@ test("에디터 더보기 0px 고정, 노션/옵시디언 편집(우클릭·머�
     "",
     "핵심 문장은 ==형광펜 강조==로 표시하고 수식은 $E=mc^2$ 입니다.",
     "",
+    ":::callout info 회의 개요",
+    "- **일시**: 2026-12-22",
+    "- **관련 문서**: [[프로젝트 홈]]",
+    ":::",
+    "",
+    ":::columns",
+    ":::col",
+    "### 이번 주 완료",
+    "- [x] 핵심 기능 구현",
+    ":::",
+    ":::col",
+    "### 다음 주 계획",
+    "- [ ] 통합 검증",
+    ":::",
+    ":::",
+    "",
+    "| 과제 | 상태 | 비고 |",
+    "| --- | --- | --- |",
+    "| 과제 A | 진행 중 | [[관련 스펙]] |",
+    "",
+    ":::toggle 참고 자료",
+    "세부 메모입니다.",
+    ":::",
+    "",
     "> [!TIP]- 접히는 옵시디언 팁",
     "> 클릭하면 펼쳐집니다.",
     "",
@@ -54,10 +78,11 @@ test("에디터 더보기 0px 고정, 노션/옵시디언 편집(우클릭·머�
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto(`${base}/#홈`);
 
-  // 1. Personal space boundary check on Home
+  // 1. Personal space boundary check on Home + Moneta Hero
   const shell = page.locator(".shell");
   await expect(shell).toHaveAttribute("data-space", "personal");
   await expect(page.locator('[data-space-badge="personal"]')).toContainText("개인 작업공간");
+  await expect(page.locator(".home-moneta-hero")).toBeVisible();
 
   // 2. Editor "더보기" floating menu: ZERO toolbar displacement
   await page.goto(`${base}/#문서/${note.id}`);
@@ -92,11 +117,22 @@ test("에디터 더보기 0px 고정, 노션/옵시디언 편집(우클릭·머�
   await page.getByRole("button", { name: /문서 목차/ }).click();
   await expect(page.locator(".document-options-menu")).toBeHidden();
   await expect(page.getByRole("navigation", { name: "문서 목차" })).toBeVisible();
-  await expect(page.locator(".writing-outline-item")).toContainText("아키텍처 개요");
+  await expect(page.locator(".writing-outline-item").first()).toContainText("아키텍처 개요");
 
-  // 3. Obsidian/Notion Right-Click Context Menu inside Editor
+  // 3. Live Template Formats & Visible Caret/Active-Line inside Edit Mode!
   const editorBody = page.locator(".writing-body");
+  await expect(editorBody.locator(".cm-live-callout").first()).toBeVisible();
+  await expect(editorBody.locator(".cm-live-columns")).toBeVisible();
+  await expect(editorBody.locator(".cm-live-table")).toBeVisible();
+  await expect(editorBody.locator(".cm-live-toggle")).toBeVisible();
+  await expect(editorBody.locator(".cm-live-mermaid svg")).toBeVisible({ timeout: 15000 });
+
+  // Click last line -> active line highlight & crisp CodeMirror cursor are rendered
   await editorBody.locator(".cm-line").last().click();
+  await expect(editorBody.locator(".cm-activeLine")).toBeVisible();
+  await expect(editorBody.locator(".cm-cursor")).toBeAttached();
+
+  // Right-click context menu -> convert line to Heading 2
   await editorBody.locator(".cm-line").last().click({ button: "right" });
   const ctxMenu = page.getByRole("dialog", { name: "문서 편집 빠른 메뉴" });
   await expect(ctxMenu).toBeVisible();
@@ -104,7 +140,6 @@ test("에디터 더보기 0px 고정, 노션/옵시디언 편집(우클릭·머�
   await expect(ctxMenu).toBeHidden();
   await expect(editorBody.locator(".cm-line").last()).toContainText("우클릭 테스트 줄");
   await expect(editorBody.locator(".cm-line").last().locator(".md-h2").first()).toBeVisible();
-  await expect(editorBody.locator(".cm-live-mermaid svg")).toBeVisible({ timeout: 15000 });
 
   // 4. Full Markdown compatibility in Preview: Frontmatter, Highlight, Foldable Obsidian Callout, KaTeX Math, Mermaid SVG
   await page.getByRole("group", { name: "보기 모드" }).getByText("미리보기").click();
