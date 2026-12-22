@@ -114,7 +114,8 @@ BEGIN
     RAISE EXCEPTION 'attachment retention mismatch';
   END IF;
 
-  IF (SELECT used_bytes FROM app.user_storage_quotas WHERE user_id = alice) <> 12
+  -- 12 attachment bytes + 2 projected note bytes (recent trash + active).
+  IF (SELECT used_bytes FROM app.user_storage_quotas WHERE user_id = alice) <> 14
      OR (SELECT reserved_bytes FROM app.user_storage_quotas WHERE user_id = alice) <> 9
      OR (SELECT quota_bytes FROM app.user_storage_quotas WHERE user_id = alice) <> 1000
      OR (SELECT used_bytes FROM app.user_storage_quotas WHERE user_id = bob) <> 0

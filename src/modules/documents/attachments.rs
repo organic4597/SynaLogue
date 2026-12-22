@@ -197,7 +197,7 @@ fn ascii_fallback_filename(name: &str) -> String {
     trimmed.chars().take(120).collect()
 }
 
-fn encode_rfc5987_utf8(name: &str) -> String {
+pub(super) fn encode_rfc5987_utf8(name: &str) -> String {
     const HEX: &[u8; 16] = b"0123456789ABCDEF";
     let mut out = String::with_capacity(name.len() * 3);
     for &b in name.as_bytes() {

@@ -2,7 +2,9 @@ use axum::{Router, middleware};
 use tower_http::services::ServeDir;
 
 use crate::{
-    modules::{agents, delivery, documents, identity, search, social, support, team, workspace},
+    modules::{
+        agents, couchdb, delivery, documents, identity, search, social, support, team, workspace,
+    },
     platform::{App, guard, security_headers},
 };
 
@@ -25,6 +27,7 @@ pub(crate) fn router(a: App) -> Router {
         .merge(documents::attachments::routes())
         .merge(delivery::events::routes())
         .merge(agents::api_routes())
+        .merge(couchdb::auth::management_routes())
         .layer(middleware::from_fn(guard));
     Router::new()
         .nest("/api/v1", api)

@@ -46,32 +46,27 @@ pub(super) async fn list_proposals(
         return Err(forbidden());
     }
 
-    let proposals: Value = sqlx::query_scalar::<_, Value>(
-        "SELECT coalesce( \
-             jsonb_agg( \
-                 jsonb_build_object( \
-                     'id', p.id, \
-                     'title', p.title, \
-                     'body', p.body, \
-                     'version', p.base_version, \
-                     'mine', (p.author_id = $2), \
-                     'agent_session_id', p.agent_session_id \
-                 ) \
-                 ORDER BY p.created_at DESC, p.id DESC \
-             ), \
-             '[]'::jsonb \
-         ) \
-         FROM app.note_proposals p \
-         WHERE p.note_id = $1 \
-           AND p.status = 'pending'",
+    let proposals: Vec<Value> = sqlx::query_scalar::<_, Value>(
+        r#"SELECT jsonb_build_object(
+               'id', p.id,
+               'title', p.title,
+               'body', p.body,
+               'version', p.base_version,
+               'mine', (p.author_id = $2),
+               'agent_session_id', p.agent_session_id
+           )
+           FROM app.note_proposals p
+           WHERE p.note_id = $1
+             AND p.status = 'pending'
+           ORDER BY p.created_at DESC, p.id DESC"#,
     )
     .bind(note_id)
     .bind(uid)
-    .fetch_one(&mut *tx)
+    .fetch_all(&mut *tx)
     .await?;
 
     tx.commit().await?;
-    Ok(Json(proposals))
+    Ok(Json(json!(proposals)))
 }
 
 pub(super) async fn create_proposal(

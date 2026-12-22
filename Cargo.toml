@@ -3,7 +3,14 @@ name = "synalogue"
 version = "0.1.0"
 edition = "2024"
 
+[workspace]
+members = ["crates/synalogue-vault-core", "crates/synalogue-livesync-codec"]
+exclude = ["desktop"]
+resolver = "2"
+
 [dependencies]
+synalogue-vault-core = { path = "crates/synalogue-vault-core" }
+synalogue-livesync-codec = { path = "crates/synalogue-livesync-codec" }
 axum = {version="0.8",features=["ws","multipart"]}
 tokio = {version="1",features=["full"]}
 sqlx = {version="0.8",default-features=false,features=["runtime-tokio","postgres","uuid","json"]}
