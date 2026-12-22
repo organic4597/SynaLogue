@@ -3,9 +3,11 @@ import base64
 import hashlib
 import http.cookiejar
 import json
+import os
 import subprocess
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 
 APP_BASE = sys.argv[1].rstrip("/")
@@ -290,5 +292,75 @@ orig = [n for n in notes_after_conflict if n["id"] == note_id][0]
 conflicts = [n for n in notes_after_conflict if "LiveSync 충돌" in n["title"]]
 assert orig["body"] == "line1-WEB-CONFLICT\nline2\nline3\nline4-remote\n", orig
 assert len(conflicts) == 1 and conflicts[0]["body"] == conf_remote_body, conflicts
+
+# 8. Native trash/restore/permanent-delete must publish CouchDB tombstones.
+st, trash_note = web_req(
+    "POST",
+    "/api/v1/notes",
+    {"title": "삭제동기화", "body": "delete me\n"},
+)
+assert st in (200, 201), (st, trash_note)
+trash_id = trash_note["id"]
+
+st, trash_changes = couch_req("GET", f"/{db_name}/_changes?since=0&include_docs=true", token)
+assert st == 200
+trash_docs = [r["doc"] for r in trash_changes["results"] if r["id"] == "삭제동기화.md"]
+assert len(trash_docs) == 1, trash_changes
+trash_rev = trash_docs[0]["_rev"]
+
+st, trash_resp = web_req("POST", f"/api/v1/notes/{trash_id}/trash", {"trashed": True})
+assert st == 200 and trash_resp["trashed"] is True, (st, trash_resp)
+couch_deleted = psql_query(
+    "SELECT deleted FROM app.couch_documents WHERE doc_id = '삭제동기화.md'"
+)
+assert couch_deleted == "t", repr(couch_deleted)
+st, gone = couch_req(
+    "GET", f"/{db_name}/{urllib.parse.quote('삭제동기화.md')}", token
+)
+assert st == 404 and gone["reason"] == "deleted", (st, gone)
+
+st, restore_resp = web_req("POST", f"/api/v1/notes/{trash_id}/trash", {"trashed": False})
+assert st == 200 and restore_resp["trashed"] is False, (st, restore_resp)
+couch_deleted = psql_query(
+    "SELECT deleted FROM app.couch_documents WHERE doc_id = '삭제동기화.md'"
+)
+assert couch_deleted == "f", repr(couch_deleted)
+st, restored = couch_req(
+    "GET", f"/{db_name}/{urllib.parse.quote('삭제동기화.md')}", token
+)
+assert st == 200 and restored["path"] == "삭제동기화.md", restored
+assert restored["_rev"] != trash_rev, restored
+
+st, _ = web_req("POST", f"/api/v1/notes/{trash_id}/trash", {"trashed": True})
+assert st == 200
+st, del_resp = web_req("DELETE", f"/api/v1/notes/{trash_id}")
+assert st == 200 and del_resp["deleted"] is True, (st, del_resp)
+couch_deleted = psql_query(
+    "SELECT deleted FROM app.couch_documents WHERE doc_id = '삭제동기화.md'"
+)
+assert couch_deleted == "t", repr(couch_deleted)
+
+# A legacy note already in app.notes.trashed_at must still get a tombstone when
+# permanent deletion removes the note row and its link.
+st, legacy = web_req(
+    "POST",
+    "/api/v1/notes",
+    {"title": "legacy-trash", "body": "legacy\n"},
+)
+assert st in (200, 201), (st, legacy)
+legacy_id = legacy["id"]
+owner_uid = psql_query("SELECT id FROM app.users WHERE email = 'lscoord1@example.test'")
+server_secret = os.environ["SYNALOGUE_DB_SERVER_SECRET"]
+psql_query(
+    f"SELECT set_config('app.server_secret', '{server_secret}', false); "
+    f"SELECT set_config('app.user_id', '{owner_uid}', false); "
+    f"UPDATE app.notes SET trashed_at = now() WHERE id = '{legacy_id}'"
+)
+st, legacy_del = web_req("DELETE", f"/api/v1/notes/{legacy_id}")
+assert st == 200 and legacy_del["deleted"] is True, (st, legacy_del)
+legacy_deleted = psql_query(
+    "SELECT deleted FROM app.couch_documents WHERE doc_id = 'legacy-trash.md'"
+)
+assert legacy_deleted == "t", repr(legacy_deleted)
 
 print("ALL_LIVESYNC_COORDINATION_CHECKS_PASSED")

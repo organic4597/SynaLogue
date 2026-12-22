@@ -817,6 +817,12 @@ pub(super) async fn set_trash(
         .execute(&mut *tx)
         .await?;
 
+        if !note.trashed {
+            crate::modules::couchdb::projection::publish_native_note_tombstone_if_synced(
+                &mut tx, uid, note_id,
+            )
+            .await?;
+        }
         insert_audit(&mut tx, uid, "note.trash", note_id).await?;
     } else {
         sqlx::query(
@@ -828,6 +834,16 @@ pub(super) async fn set_trash(
         .execute(&mut *tx)
         .await?;
 
+        if note.trashed {
+            crate::modules::couchdb::projection::publish_native_note_if_synced(
+                &mut tx,
+                uid,
+                note_id,
+                &note.title,
+                &note.body,
+            )
+            .await?;
+        }
         insert_audit(&mut tx, uid, "note.restore", note_id).await?;
     }
 
@@ -892,6 +908,11 @@ pub(super) async fn delete_note(
         .bind(format!("note:{note_id}"))
         .execute(&mut *tx)
         .await?;
+
+    crate::modules::couchdb::projection::publish_native_note_tombstone_if_synced(
+        &mut tx, uid, note_id,
+    )
+    .await?;
 
     let res = sqlx::query(
         "DELETE FROM app.notes WHERE id = $1 AND owner_id = $2 AND trashed_at IS NOT NULL",
