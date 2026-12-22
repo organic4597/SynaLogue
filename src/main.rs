@@ -42,6 +42,36 @@ async fn main() {
         updates: broadcast::channel(64).0,
         public_origin,
     };
+    let couch_handle = if let Ok(raw_addr) = std::env::var("SYNALOGUE_COUCH_ADDR") {
+        let trimmed = raw_addr.trim();
+        if trimmed.is_empty() {
+            None
+        } else {
+            let couch_addr: std::net::SocketAddr = trimmed
+                .parse()
+                .expect("SYNALOGUE_COUCH_ADDR must be a valid SocketAddr");
+            assert!(
+                couch_addr.ip().is_loopback(),
+                "SYNALOGUE_COUCH_ADDR must be loopback"
+            );
+            let origins: std::collections::HashSet<String> =
+                std::env::var("SYNALOGUE_COUCH_ORIGINS")
+                    .unwrap_or_default()
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty() && *s != "*")
+                    .map(str::to_string)
+                    .collect();
+            let couch_app = modules::couchdb::http::router(a.clone(), origins);
+            let listener = tokio::net::TcpListener::bind(couch_addr).await.unwrap();
+            Some(tokio::spawn(async move {
+                axum::serve(listener, couch_app).await.unwrap();
+            }))
+        }
+    } else {
+        None
+    };
+
     let app = routes::router(a);
     let addr: std::net::SocketAddr = std::env::var("SYNALOGUE_ADDR")
         .unwrap_or("127.0.0.1:39743".into())
@@ -51,4 +81,7 @@ async fn main() {
     axum::serve(tokio::net::TcpListener::bind(addr).await.unwrap(), app)
         .await
         .unwrap();
+    if let Some(h) = couch_handle {
+        h.abort();
+    }
 }

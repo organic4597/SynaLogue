@@ -251,6 +251,7 @@ impl Render for SynaDesktopApp {
             let badge_txt: SharedString = match prof.kind {
                 ServerKind::Main => "M".into(),
                 ServerKind::SelfHosted => "L".into(),
+                ServerKind::CouchDb => "C".into(),
             };
             rail = rail.child(
                 div()

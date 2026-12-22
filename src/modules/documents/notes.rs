@@ -9,7 +9,7 @@ use uuid::Uuid;
 use crate::platform::{App, Error, auth, bad, conflict, forbidden, missing};
 
 pub(super) const MAX_TITLE_CHARS: usize = 200;
-pub(super) const MAX_BODY_BYTES: usize = 524_288;
+pub(super) const MAX_BODY_BYTES: usize = synalogue_vault_core::MAX_MARKDOWN_BYTES;
 pub(super) const MAX_TARGET_CHARS: usize = 200;
 pub(super) const MAX_IDEM_KEY_CHARS: usize = 128;
 pub(super) const MAX_SHARE_HOURS: i32 = 8_760;
@@ -327,47 +327,42 @@ pub(super) async fn list_notes(
             .filter(|s| !s.is_empty())
             .map(|s| format!("%{}%", escape_like(s)));
 
-    let notes: Value = sqlx::query_scalar::<_, Value>(
-        "SELECT coalesce( \
-             jsonb_agg( \
-                 jsonb_build_object( \
-                     'id', n.id, \
-                     'title', n.title, \
-                     'body', n.body, \
-                     'version', n.version, \
-                     'trashed', (n.trashed_at IS NOT NULL), \
-                     'owner', (n.owner_id = $1), \
-                     'approval_required', n.approval_required, \
-                     'can_edit', ( \
-                         n.trashed_at IS NULL \
-                         AND ( \
-                             n.owner_id = $1 \
-                             OR EXISTS ( \
-                                 SELECT 1 \
-                                 FROM app.note_shares s \
-                                 WHERE s.note_id = n.id \
-                                   AND s.grantee_user_id = $1 \
-                                   AND s.can_edit = true \
-                                   AND s.revoked_at IS NULL \
-                                   AND (s.expires_at IS NULL OR s.expires_at > now()) \
-                             ) \
-                         ) \
-                     ) \
-                 ) \
-                 ORDER BY n.updated_at DESC, n.id DESC \
-             ), \
-             '[]'::jsonb \
-         ) \
-         FROM app.notes n \
-         WHERE ($2::text IS NULL OR n.title ILIKE $2 ESCAPE '\\' OR n.body ILIKE $2 ESCAPE '\\')",
+    let notes: Vec<Value> = sqlx::query_scalar::<_, Value>(
+        r#"SELECT jsonb_build_object(
+               'id', n.id,
+               'title', n.title,
+               'body', n.body,
+               'version', n.version,
+               'trashed', (n.trashed_at IS NOT NULL),
+               'owner', (n.owner_id = $1),
+               'approval_required', n.approval_required,
+               'can_edit', (
+                   n.trashed_at IS NULL
+                   AND (
+                       n.owner_id = $1
+                       OR EXISTS (
+                           SELECT 1
+                           FROM app.note_shares s
+                           WHERE s.note_id = n.id
+                             AND s.grantee_user_id = $1
+                             AND s.can_edit = true
+                             AND s.revoked_at IS NULL
+                             AND (s.expires_at IS NULL OR s.expires_at > now())
+                       )
+                   )
+               )
+           )
+           FROM app.notes n
+           WHERE ($2::text IS NULL OR n.title ILIKE $2 ESCAPE '\' OR n.body ILIKE $2 ESCAPE '\')
+           ORDER BY n.updated_at DESC, n.id DESC"#,
     )
     .bind(uid)
     .bind(pattern)
-    .fetch_one(&mut *tx)
+    .fetch_all(&mut *tx)
     .await?;
 
     tx.commit().await?;
-    Ok(Json(notes))
+    Ok(Json(json!(notes)))
 }
 
 pub(super) async fn get_note(
@@ -455,6 +450,10 @@ pub(super) async fn create_note(
     .execute(&mut *tx)
     .await?;
 
+    crate::modules::couchdb::projection::publish_native_note_if_synced(
+        &mut tx, uid, note_id, &title, &x.body,
+    )
+    .await?;
     insert_audit(&mut tx, uid, "note.create", note_id).await?;
     tx.commit().await?;
 
@@ -487,27 +486,22 @@ pub(super) async fn list_versions(
         return Err(forbidden());
     }
 
-    let versions: Value = sqlx::query_scalar::<_, Value>(
-        "SELECT coalesce( \
-             jsonb_agg( \
-                 jsonb_build_object( \
-                     'version', v.version, \
-                     'title', v.title, \
-                     'body', v.body \
-                 ) \
-                 ORDER BY v.version DESC \
-             ), \
-             '[]'::jsonb \
-         ) \
-         FROM app.note_versions v \
-         WHERE v.note_id = $1",
+    let versions: Vec<Value> = sqlx::query_scalar::<_, Value>(
+        r#"SELECT jsonb_build_object(
+               'version', v.version,
+               'title', v.title,
+               'body', v.body
+           )
+           FROM app.note_versions v
+           WHERE v.note_id = $1
+           ORDER BY v.version DESC"#,
     )
     .bind(note_id)
-    .fetch_one(&mut *tx)
+    .fetch_all(&mut *tx)
     .await?;
 
     tx.commit().await?;
-    Ok(Json(versions))
+    Ok(Json(json!(versions)))
 }
 
 pub(super) async fn update_note(
@@ -657,6 +651,16 @@ pub(super) async fn update_note(
     .execute(&mut *tx)
     .await?;
 
+    if uid == note.owner_id {
+        crate::modules::couchdb::projection::publish_native_note_if_synced(
+            &mut tx,
+            note.owner_id,
+            note_id,
+            &title,
+            &x.body,
+        )
+        .await?;
+    }
     insert_audit(&mut tx, uid, "note.update", note_id).await?;
 
     let response = note_json(

@@ -19,6 +19,7 @@ pub enum ProfileError {
 pub enum ServerKind {
     Main,
     SelfHosted,
+    CouchDb,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -167,5 +168,17 @@ mod tests {
         let reloaded = ProfileStore::load_or_default(&file).unwrap();
         let found = reloaded.profiles.iter().find(|p| p.id == added).unwrap();
         assert_eq!(found.base_url, "https://node-b.example.com");
+
+        let couch = store
+            .add_profile(
+                "개인 CouchDB",
+                "https://couch.example.com",
+                ServerKind::CouchDb,
+                None,
+            )
+            .unwrap();
+        assert_eq!(couch.kind, ServerKind::CouchDb);
+        assert!(couch.instance_id.is_none());
+        assert!(couch.local_vault_dir.is_none());
     }
 }

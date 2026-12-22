@@ -4796,11 +4796,14 @@ dependencies = [
 name = "synalogue-client-core"
 version = "0.7.0-beta.1"
 dependencies = [
+ "base64 0.22.1",
  "reqwest",
  "rusqlite",
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "synalogue-livesync-codec",
+ "synalogue-vault-core",
  "tempfile",
  "thiserror",
  "tokio",
@@ -4817,6 +4820,23 @@ dependencies = [
  "synalogue-client-core",
  "tokio",
 ]
+
+[[package]]
+name = "synalogue-livesync-codec"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "flate2",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "synalogue-vault-core",
+ "thiserror",
+]
+
+[[package]]
+name = "synalogue-vault-core"
+version = "0.1.0"
 
 [[package]]
 name = "sync_wrapper"

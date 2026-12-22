@@ -47,11 +47,29 @@ jobs:
       - name: Shell syntax
         run: bash -n tests/*.sh && sh -n deploy/pg_dump deploy/pg_restore && bash -n scripts/package-release.sh
       - name: Rust format
-        run: cargo fmt --check
+        run: cargo fmt --all --check
       - name: Rust lint
-        run: cargo clippy --locked
+        run: cargo clippy --workspace --locked
       - name: Rust tests
-        run: cargo test --locked
+        run: cargo test --workspace --locked
+      - name: Note byte-limit regression
+        run: bash tests/note-limits.sh
+      - name: Vault file/folder byte contract
+        run: bash tests/vault-files.sh
+      - name: Note projection contract
+        run: bash tests/note-projection.sh
+      - name: CouchDB revision store and scoped credentials
+        run: bash tests/couch-store.sh
+      - name: CouchDB protocol HTTP adapter
+        run: bash tests/couchdb-http.sh
+      - name: LiveSync codec, projection queue, and edit lease coordination
+        run: bash tests/livesync-coordination.sh
+      - name: Vault entry lifecycle (move, cycle, concurrent rename, trash/restore/30d retention)
+        run: bash tests/entry-lifecycle.sh
+      - name: LiveSync read-only preflight inventory and resumable verified importer
+        run: bash tests/livesync-preflight.sh
+      - name: LiveSync pinned 1.0.42 / 1.0.56 / 1.0.57 synthetic compatibility matrix
+        run: bash tests/livesync-matrix.sh
       - name: PostgreSQL policy tests
         run: bash tests/postgres.sh
       - name: Deployment bootstrap and retention role tests

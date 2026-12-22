@@ -205,6 +205,14 @@ pub(super) async fn release_lease(
             .execute(&mut *tx)
             .await?;
         insert_audit(&mut tx, uid, "note.lease.release", note_id).await?;
+        if uid == _note.owner_id {
+            let _ = crate::modules::couchdb::projection::drain_deferred_projections_for_note(
+                &mut tx,
+                _note.owner_id,
+                note_id,
+            )
+            .await?;
+        }
     }
 
     tx.commit().await?;

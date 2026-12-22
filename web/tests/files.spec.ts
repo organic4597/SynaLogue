@@ -24,6 +24,7 @@ test("첨부 원문, 사용량과 권한 회수", async ({ playwright }) => {
   });
   expect(res.ok(), await res.text()).toBeTruthy();
   const note = "notes/" + (await res.json()).id;
+  const noteBytes = Buffer.byteLength("본문");
   const files = note + "/attachments",
     bytes = Buffer.from("가나다\r\n\0");
   const upload = await r.post(files, {
@@ -33,7 +34,9 @@ test("첨부 원문, 사용량과 권한 회수", async ({ playwright }) => {
   });
   expect(upload.ok(), await upload.text()).toBeTruthy();
   const file = files + "/" + (await upload.json()).attachment.id;
-  expect((await (await r.get("me")).json()).used).toBe(bytes.length);
+  expect((await (await r.get("me")).json()).used).toBe(
+    bytes.length + noteBytes,
+  );
   expect((await reader.get(file)).ok()).toBeFalsy();
   expect(
     (
@@ -47,7 +50,7 @@ test("첨부 원문, 사용량과 권한 회수", async ({ playwright }) => {
   expect((await r.delete(note + "/shares/" + id)).ok()).toBeTruthy();
   expect((await reader.get(file)).ok()).toBeFalsy();
   expect((await r.delete(file)).ok()).toBeTruthy();
-  expect((await (await r.get("me")).json()).used).toBe(0);
+  expect((await (await r.get("me")).json()).used).toBe(noteBytes);
   await r.dispose();
   await reader.dispose();
 });
