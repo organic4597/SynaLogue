@@ -458,6 +458,22 @@ pub(crate) async fn on_couch_doc_committed(
                     .await;
                 }
             };
+            if incoming_text.contains('\0') {
+                return upsert_queue(
+                    tx,
+                    p.vault_id,
+                    p.user_id,
+                    doc_id,
+                    path.as_str(),
+                    remote_rev,
+                    None,
+                    "rejected",
+                    None,
+                    None,
+                    "nul_in_markdown_payload",
+                )
+                .await;
+            }
 
             let link: Option<(Uuid, Vec<u8>)> = sqlx::query_as(
                 "SELECT note_id, last_synced_body
