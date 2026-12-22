@@ -87,19 +87,20 @@ echo 'PASS: HTTP contract characterization'
 
 # Public HTTPS origin, Secure cookie, and browser security headers. This uses
 # the same DB on a second loopback instance with production-like settings.
-SYNALOGUE_ADDR=127.0.0.1:39744 SYNALOGUE_COOKIE_SECURE=1 \
+secure_port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')
+SYNALOGUE_ADDR="127.0.0.1:$secure_port" SYNALOGUE_COOKIE_SECURE=1 \
 SYNALOGUE_PUBLIC_ORIGIN=https://synalogue.pyochang.online \
   target/debug/synalogue & secure_pid=$!
 for attempt in {1..50}; do
   kill -0 "$secure_pid"
-  if curl -sf http://127.0.0.1:39744/ >/dev/null; then break; fi
+  if curl -sf http://127.0.0.1:$secure_port/ >/dev/null; then break; fi
   sleep .2
 done
 kill -0 "$secure_pid"
-curl -fsS http://127.0.0.1:39744/ >/dev/null
+curl -fsS http://127.0.0.1:$secure_port/ >/dev/null
 
 headers=$(mktemp)
-curl -fsS -D "$headers" -o /dev/null http://127.0.0.1:39744/
+curl -fsS -D "$headers" -o /dev/null http://127.0.0.1:$secure_port/
 grep -qi '^X-Content-Type-Options: nosniff' "$headers"
 grep -qi '^X-Frame-Options: DENY' "$headers"
 grep -qi '^Referrer-Policy: no-referrer' "$headers"
@@ -113,7 +114,7 @@ ws_code(){
     -H 'Connection: Upgrade' -H 'Upgrade: websocket' \
     -H 'Sec-WebSocket-Version: 13' \
     -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' \
-    http://127.0.0.1:39744/api/v1/events
+    http://127.0.0.1:$secure_port/api/v1/events
 }
 [[ $(ws_code https://synalogue.pyochang.online) == 401 ]]
 [[ $(ws_code http://synalogue.pyochang.online) == 403 ]]
@@ -121,7 +122,7 @@ ws_code(){
 curl -fsS -o /dev/null -D "$headers" \
   -H 'X-SynaLogue: 1' -H 'Content-Type: application/json' \
   -d '{"email":"operator@example.test","password":"test-pass-long-password"}' \
-  http://127.0.0.1:39744/api/v1/login
+  http://127.0.0.1:$secure_port/api/v1/login
 grep -qi '^Set-Cookie:.*Secure' "$headers"
 cookie=$(sed -n 's/^[Ss]et-[Cc]ookie: \(syna=[^;]*\).*/\1/p' "$headers" | tr -d '\r' | head -1)
 [[ $cookie == syna=* ]]
@@ -132,7 +133,7 @@ code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 1 \
   -H 'Sec-WebSocket-Version: 13' \
   -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' \
   -H "Cookie: $cookie" \
-  http://127.0.0.1:39744/api/v1/events || true)
+  http://127.0.0.1:$secure_port/api/v1/events || true)
 [[ $code == 101 ]]
 rm -f "$headers"
 kill "$secure_pid"

@@ -109,7 +109,10 @@ fn handle_couch(
     if method == "POST" && path.ends_with("/_bulk_docs") {
         if st.fail_bulk_once {
             st.fail_bulk_once = false;
-            return (503, json!({"error": "service_unavailable", "reason": "simulated_outage"}));
+            return (
+                503,
+                json!({"error": "service_unavailable", "reason": "simulated_outage"}),
+            );
         }
         let v: Value = serde_json::from_slice(body).unwrap();
         let mut results = Vec::new();
@@ -224,7 +227,12 @@ async fn standalone_couchdb_outbox_crash_recovery_active_edit_buffer_missing_chu
     {
         let mut st = state.lock().unwrap();
         let broken_path = VaultPath::parse("broken.md").unwrap();
-        let broken_enc = encode_entry(&broken_path, b"needs missing chunk", &EncodeOptions::default()).unwrap();
+        let broken_enc = encode_entry(
+            &broken_path,
+            b"needs missing chunk",
+            &EncodeOptions::default(),
+        )
+        .unwrap();
         // Push parent ONLY, deliberately omitting its leaf chunk!
         st.put_doc(serde_json::to_value(&broken_enc.entry).unwrap());
 

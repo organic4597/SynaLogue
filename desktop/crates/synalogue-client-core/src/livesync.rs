@@ -171,7 +171,11 @@ impl LiveSyncStateStore {
         Ok(Self { conn })
     }
 
-    pub fn checkpoint(&self, profile_id: Uuid, db_name: &str) -> Result<String, LiveSyncClientError> {
+    pub fn checkpoint(
+        &self,
+        profile_id: Uuid,
+        db_name: &str,
+    ) -> Result<String, LiveSyncClientError> {
         let seq: Option<String> = self
             .conn
             .query_row(
@@ -426,7 +430,14 @@ impl LiveSyncStateStore {
                doc_id = excluded.doc_id,
                remote_rev = excluded.remote_rev,
                reason = excluded.reason",
-            params![profile_id.to_string(), db_name, path, doc_id, remote_rev, reason],
+            params![
+                profile_id.to_string(),
+                db_name,
+                path,
+                doc_id,
+                remote_rev,
+                reason
+            ],
         )?;
         Ok(())
     }
@@ -563,7 +574,8 @@ impl LiveSyncClient {
                     LiveSyncRecordKind::DeletedTombstone { doc_id, path, .. } => {
                         deleted_docs.push((doc_id, path));
                     }
-                    LiveSyncRecordKind::LeafChunk(_) | LiveSyncRecordKind::SystemMetadata { .. } => {}
+                    LiveSyncRecordKind::LeafChunk(_)
+                    | LiveSyncRecordKind::SystemMetadata { .. } => {}
                     LiveSyncRecordKind::Encrypted { doc_id, reason } => {
                         report
                             .warnings
@@ -669,7 +681,9 @@ impl LiveSyncClient {
                     report.deferred_missing_chunks.push((path_str, missing));
                 }
                 Err(err) => {
-                    report.warnings.push(format!("decode_error:{path_str}:{err}"));
+                    report
+                        .warnings
+                        .push(format!("decode_error:{path_str}:{err}"));
                 }
             }
         }
@@ -693,9 +707,9 @@ impl LiveSyncClient {
             let disk_path = vault_path_to_fs(vault_dir, &vpath);
             if disk_path.exists() {
                 let local_bytes = fs::read(&disk_path)?;
-                let base = self
-                    .store
-                    .get_base(self.cfg.profile_id, &self.cfg.db_name, vpath.as_str())?;
+                let base =
+                    self.store
+                        .get_base(self.cfg.profile_id, &self.cfg.db_name, vpath.as_str())?;
                 if let Some((_, _, base_bytes, _)) = base {
                     if local_bytes == base_bytes {
                         let _ = fs::remove_file(&disk_path);
@@ -891,7 +905,10 @@ impl LiveSyncClient {
         let resp = self
             .cfg
             .auth
-            .apply(self.http.post(format!("{}?include_docs=true", self.db_url("_all_docs"))))
+            .apply(
+                self.http
+                    .post(format!("{}?include_docs=true", self.db_url("_all_docs"))),
+            )
             .json(&json!({ "keys": ids }))
             .send()
             .await?;
