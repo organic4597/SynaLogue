@@ -1,5 +1,5 @@
 import { syntaxTree } from '@codemirror/language';
-import { StateField, type EditorState, type Range } from '@codemirror/state';
+import { Facet, StateField, type EditorState, type Range } from '@codemirror/state';
 import {
   Decoration,
   EditorView,
@@ -14,13 +14,81 @@ import { appendHighlightedCode, formatCodeLangLabel } from './codeHighlight';
 
 const mermaidLiveCache = new Map<string, string>();
 
+export const wikiLinkHandlerFacet = Facet.define<
+  (target: string, isEmbed: boolean) => void,
+  ((target: string, isEmbed: boolean) => void) | null
+>({
+  combine: (vals) => vals[vals.length - 1] ?? null,
+});
+
+export const wikiTargetExistsFacet = Facet.define<
+  (target: string) => boolean,
+  ((target: string) => boolean) | null
+>({
+  combine: (vals) => vals[vals.length - 1] ?? null,
+});
+
 /**
  * Safe DOM-only inline markdown renderer for live block widgets (callout, toggle, columns, table).
  * Never uses innerHTML on user text, preventing XSS while showing true live formatting.
  */
-function appendInlineFormatted(parent: HTMLElement, text: string) {
+function createWikiChipEl(
+  rawTarget: string,
+  rawAlias: string | undefined,
+  isEmbed: boolean,
+  view?: EditorView,
+): HTMLElement {
+  const target = rawTarget.replace(/\\\|/g, '|').trim();
+  const label = (rawAlias ? rawAlias.trim() : '') || target;
+  const existsFn = view ? view.state.facet(wikiTargetExistsFacet) : null;
+  const handler = view ? view.state.facet(wikiLinkHandlerFacet) : null;
+  const exists = existsFn ? existsFn(target) : true;
+
+  if (isEmbed) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `md-embed-chip${exists ? ' is-resolved' : ' is-external'}`;
+    btn.title = exists ? `임베드 문서 열기: ${target}` : `Obsidian 임베드: ${target}`;
+    const extMatch = target.match(/\.([a-zA-Z0-9]+)$/);
+    const badge = document.createElement('span');
+    badge.className = 'md-embed-badge';
+    badge.textContent = extMatch ? extMatch[1].toUpperCase() : 'EMBED';
+    const textSpan = document.createElement('span');
+    textSpan.className = 'md-embed-label';
+    textSpan.textContent = label;
+    btn.append(badge, textSpan);
+    if (handler) {
+      btn.addEventListener('mousedown', (e) => {
+        if (e.altKey) return;
+        e.preventDefault();
+        e.stopPropagation();
+        handler(target, true);
+      });
+    }
+    return btn;
+  }
+
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = `md-wikilink-btn${exists ? '' : ' is-unresolved'}`;
+  btn.textContent = label;
+  btn.title = exists
+    ? `노트 바로가기: ${target} (Alt+클릭으로 원문 편집)`
+    : `연결된 노트를 찾지 못함: ${target}`;
+  if (handler) {
+    btn.addEventListener('mousedown', (e) => {
+      if (e.altKey) return;
+      e.preventDefault();
+      e.stopPropagation();
+      handler(target, false);
+    });
+  }
+  return btn;
+}
+
+function appendInlineFormatted(parent: HTMLElement, text: string, view?: EditorView) {
   const tokenRe =
-    /(\*\*[^*\n]+\*\*|~~[^~\n]+~~|==[^=\n]+==|`[^`\n]+`|\[\[[^\]\n]+\]\]|\[[^\]\n]+\]\([^)\n]+\)|\*[^*\n]+\*)/g;
+    /(\*\*[^*\n]+\*\*|~~[^~\n]+~~|==[^=\n]+==|`[^`\n]+`|!?\[\[[^\]\n]+\]\]|\[[^\]\n]+\]\([^)\n]+\)|\*[^*\n]+\*)/g;
   let last = 0;
   let m: RegExpExecArray | null;
   while ((m = tokenRe.exec(text)) !== null) {
@@ -46,14 +114,13 @@ function appendInlineFormatted(parent: HTMLElement, text: string) {
       el.className = 'md-code';
       el.textContent = tok.slice(1, -1);
       parent.appendChild(el);
-    } else if (tok.startsWith('[[') && tok.endsWith(']]')) {
-      const inner = tok.slice(2, -2);
+    } else if ((tok.startsWith('![[') || tok.startsWith('[[')) && tok.endsWith(']]')) {
+      const isEmbed = tok.startsWith('![[');
+      const inner = tok.slice(isEmbed ? 3 : 2, -2);
       const pipeIdx = inner.indexOf('|');
-      const label = (pipeIdx >= 0 ? inner.slice(pipeIdx + 1) : inner).trim();
-      const el = document.createElement('span');
-      el.className = 'md-wikilink';
-      el.textContent = label;
-      parent.appendChild(el);
+      const rawTarget = (pipeIdx >= 0 ? inner.slice(0, pipeIdx) : inner).replace(/\\$/, '');
+      const rawAlias = pipeIdx >= 0 ? inner.slice(pipeIdx + 1) : undefined;
+      parent.appendChild(createWikiChipEl(rawTarget, rawAlias, isEmbed, view));
     } else if (tok.startsWith('[')) {
       const lm = tok.match(/^\[([^\]]+)\]\(([^)]+)\)$/);
       if (lm) {
@@ -78,7 +145,7 @@ function appendInlineFormatted(parent: HTMLElement, text: string) {
   }
 }
 
-function renderMiniMarkdown(container: HTMLElement, raw: string) {
+function renderMiniMarkdown(container: HTMLElement, raw: string, view?: EditorView) {
   const lines = raw.split('\n');
   let listEl: HTMLUListElement | HTMLOListElement | null = null;
   let listType: 'ul' | 'ol' | null = null;
@@ -101,7 +168,7 @@ function renderMiniMarkdown(container: HTMLElement, raw: string) {
       const lvl = Math.min(4, heading[1].length);
       const h = document.createElement(`h${lvl}`);
       h.className = `cm-mini-h${lvl}`;
-      appendInlineFormatted(h, heading[2]);
+      appendInlineFormatted(h, heading[2], view);
       container.appendChild(h);
       continue;
     }
@@ -122,7 +189,7 @@ function renderMiniMarkdown(container: HTMLElement, raw: string) {
       box.disabled = true;
       li.appendChild(box);
       const span = document.createElement('span');
-      appendInlineFormatted(span, task[2]);
+      appendInlineFormatted(span, task[2], view);
       li.appendChild(span);
       listEl!.appendChild(li);
       continue;
@@ -161,7 +228,7 @@ function renderMiniMarkdown(container: HTMLElement, raw: string) {
     closeList();
     const p = document.createElement('p');
     p.className = 'cm-mini-p';
-    appendInlineFormatted(p, trimmed);
+    appendInlineFormatted(p, trimmed, view);
     container.appendChild(p);
   }
 }
@@ -211,6 +278,42 @@ class HrWidget extends WidgetType {
     hr.className = 'cm-live-hr';
     hr.setAttribute('aria-hidden', 'true');
     return hr;
+  }
+}
+
+class WikiLinkWidget extends WidgetType {
+  constructor(
+    readonly target: string,
+    readonly alias: string | undefined,
+    readonly isEmbed: boolean,
+    readonly editPos: number,
+  ) {
+    super();
+  }
+
+  eq(other: WikiLinkWidget) {
+    return (
+      this.target === other.target &&
+      this.alias === other.alias &&
+      this.isEmbed === other.isEmbed &&
+      this.editPos === other.editPos
+    );
+  }
+
+  toDOM(view: EditorView) {
+    const el = createWikiChipEl(this.target, this.alias, this.isEmbed, view);
+    el.addEventListener('mousedown', (e) => {
+      if (e.altKey) {
+        e.preventDefault();
+        e.stopPropagation();
+        focusBlockForEdit(view, this.editPos);
+      }
+    });
+    return el;
+  }
+
+  ignoreEvent() {
+    return true;
   }
 }
 
@@ -265,6 +368,7 @@ class MermaidLiveWidget extends WidgetType {
     }
 
     wrap.addEventListener('mousedown', (e) => {
+      if ((e.target as HTMLElement | null)?.closest('.md-wikilink-btn, .md-embed-chip')) return;
       e.preventDefault();
       focusBlockForEdit(view, this.editPos);
     });
@@ -390,6 +494,7 @@ class MathLiveWidget extends WidgetType {
       wrap.textContent = this.expr;
     }
     wrap.addEventListener('mousedown', (e) => {
+      if ((e.target as HTMLElement | null)?.closest('.md-wikilink-btn, .md-embed-chip')) return;
       e.preventDefault();
       focusBlockForEdit(view, this.editPos);
     });
@@ -447,7 +552,7 @@ class CalloutLiveWidget extends WidgetType {
 
       const body = document.createElement('div');
       body.className = 'cm-live-callout-body';
-      renderMiniMarkdown(body, this.content);
+      renderMiniMarkdown(body, this.content, view);
       body.addEventListener('mousedown', (e) => {
         e.preventDefault();
         focusBlockForEdit(view, this.editPos);
@@ -473,10 +578,11 @@ class CalloutLiveWidget extends WidgetType {
 
     const body = document.createElement('div');
     body.className = 'cm-live-callout-body';
-    renderMiniMarkdown(body, this.content);
+    renderMiniMarkdown(body, this.content, view);
     wrap.appendChild(body);
 
     wrap.addEventListener('mousedown', (e) => {
+      if ((e.target as HTMLElement | null)?.closest('.md-wikilink-btn, .md-embed-chip')) return;
       e.preventDefault();
       focusBlockForEdit(view, this.editPos);
     });
@@ -524,8 +630,9 @@ class ToggleLiveWidget extends WidgetType {
 
     const body = document.createElement('div');
     body.className = 'cm-live-toggle-body';
-    renderMiniMarkdown(body, this.content);
+    renderMiniMarkdown(body, this.content, view);
     body.addEventListener('mousedown', (e) => {
+      if ((e.target as HTMLElement | null)?.closest('.md-wikilink-btn, .md-embed-chip')) return;
       e.preventDefault();
       focusBlockForEdit(view, this.editPos);
     });
@@ -559,11 +666,12 @@ class ColumnsLiveWidget extends WidgetType {
     for (const col of this.columns) {
       const cell = document.createElement('div');
       cell.className = 'cm-live-column-card';
-      renderMiniMarkdown(cell, col);
+      renderMiniMarkdown(cell, col, view);
       wrap.appendChild(cell);
     }
 
     wrap.addEventListener('mousedown', (e) => {
+      if ((e.target as HTMLElement | null)?.closest('.md-wikilink-btn, .md-embed-chip')) return;
       e.preventDefault();
       focusBlockForEdit(view, this.editPos);
     });
@@ -601,7 +709,7 @@ class TableLiveWidget extends WidgetType {
     const htr = document.createElement('tr');
     for (const h of this.headers) {
       const th = document.createElement('th');
-      appendInlineFormatted(th, h);
+      appendInlineFormatted(th, h, view);
       htr.appendChild(th);
     }
     thead.appendChild(htr);
@@ -612,7 +720,7 @@ class TableLiveWidget extends WidgetType {
       const tr = document.createElement('tr');
       for (let i = 0; i < this.headers.length; i += 1) {
         const td = document.createElement('td');
-        appendInlineFormatted(td, r[i] ?? '');
+        appendInlineFormatted(td, r[i] ?? '', view);
         tr.appendChild(td);
       }
       tbody.appendChild(tr);
@@ -621,6 +729,7 @@ class TableLiveWidget extends WidgetType {
     wrap.appendChild(table);
 
     wrap.addEventListener('mousedown', (e) => {
+      if ((e.target as HTMLElement | null)?.closest('.md-wikilink-btn, .md-embed-chip')) return;
       e.preventDefault();
       focusBlockForEdit(view, this.editPos);
     });
@@ -635,8 +744,48 @@ class TableLiveWidget extends WidgetType {
 function splitTableRow(line: string): string[] {
   let trimmed = line.trim();
   if (trimmed.startsWith('|')) trimmed = trimmed.slice(1);
-  if (trimmed.endsWith('|')) trimmed = trimmed.slice(0, -1);
-  return trimmed.split('|').map((c) => c.trim());
+  if (trimmed.endsWith('|') && !trimmed.endsWith('\\|')) trimmed = trimmed.slice(0, -1);
+
+  const cells: string[] = [];
+  let cur = '';
+  let inCode = false;
+  let wikiDepth = 0;
+  for (let i = 0; i < trimmed.length; i += 1) {
+    const ch = trimmed[i];
+    const next = trimmed[i + 1];
+    if (ch === '\\' && next === '|') {
+      cur += '|';
+      i += 1;
+      continue;
+    }
+    if (ch === '`') {
+      inCode = !inCode;
+      cur += ch;
+      continue;
+    }
+    if (!inCode) {
+      if (ch === '[' && next === '[') {
+        wikiDepth += 1;
+        cur += '[[';
+        i += 1;
+        continue;
+      }
+      if (ch === ']' && next === ']' && wikiDepth > 0) {
+        wikiDepth -= 1;
+        cur += ']]';
+        i += 1;
+        continue;
+      }
+      if (ch === '|' && wikiDepth === 0) {
+        cells.push(cur.trim());
+        cur = '';
+        continue;
+      }
+    }
+    cur += ch;
+  }
+  cells.push(cur.trim());
+  return cells;
 }
 
 function isTableSeparator(line: string): boolean {
@@ -1044,17 +1193,22 @@ function renderInlineBlocks(view: EditorView) {
           }
         }
 
-        // Obsidian [[wikilink]]
-        const wlRe = /\[\[([^\]|\n]+?)(?:\|([^\]\n]+?))?\]\]/g;
+        // Obsidian ![[embed]] and [[target|alias]] wikilink
+        const wlRe = /(!?)\[\[([^\]|\n]+?)(?:\|([^\]\n]+?))?\]\]/g;
         while ((m = wlRe.exec(lineText)) !== null) {
           const mFrom = line.from + m.index;
           const mTo = mFrom + m[0].length;
+          const isEmbed = m[1] === '!';
+          const target = m[2].trim();
+          const alias = m[3]?.trim();
           if (!isCursorLine) {
-            ranges.push(Decoration.replace({}).range(mFrom, mFrom + 2));
-            ranges.push(Decoration.mark({ class: 'md-wikilink' }).range(mFrom + 2, mTo - 2));
-            ranges.push(Decoration.replace({}).range(mTo - 2, mTo));
+            ranges.push(
+              Decoration.replace({
+                widget: new WikiLinkWidget(target, alias, isEmbed, mFrom),
+              }).range(mFrom, mTo),
+            );
           } else {
-            ranges.push(Decoration.mark({ class: 'md-wikilink' }).range(mFrom, mTo));
+            ranges.push(Decoration.mark({ class: 'md-wikilink-raw' }).range(mFrom, mTo));
           }
         }
       }

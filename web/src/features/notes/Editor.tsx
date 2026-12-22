@@ -12,7 +12,18 @@ import {
   writingStyle,
   WritingPopup,
 } from './WritingTools';
-import { codeBlockLinesField, liveBlocks } from './liveBlocks';
+import {
+  codeBlockLinesField,
+  liveBlocks,
+  wikiLinkHandlerFacet,
+  wikiTargetExistsFacet,
+} from './liveBlocks';
+import {
+  buildWikiLookup,
+  isNonMarkdownAssetTarget,
+  resolveWikiTarget,
+  type WikiLookup,
+} from './wikiLinks';
 import { formatCodeLangLabel, tokenizeCode } from './codeHighlight';
 import { MermaidBlock } from './MermaidBlock';
 import { EditorContextMenu, type EditorContextMenuState } from './EditorContextMenu';
@@ -517,11 +528,12 @@ function preprocessWikiLinksForMarkdown(body: string): string {
         .map((seg) => {
           if (seg.startsWith('`') && seg.endsWith('`')) return seg;
           return seg
-            .replace(/\[\[([^\]|\n]+?)(?:\|([^\]\n]+?))?\]\]/g, (_m, rawTarget: string, rawLabel?: string) => {
-              const target = rawTarget.trim();
-              const label = (rawLabel ?? rawTarget).trim();
+            .replace(/(!?)\[\[([^\]|\n]+?)(?:\|([^\]\n]+?))?\]\]/g, (_m, bang: string, rawTarget: string, rawLabel?: string) => {
+              const target = rawTarget.replace(/\\$/, '').trim();
+              const label = (rawLabel?.trim() || target).trim();
               if (!target) return _m;
-              return `[${label}](#wikilink:${encodeURIComponent(target)})`;
+              const scheme = bang === '!' ? '#embed:' : '#wikilink:';
+              return `[${label}](${scheme}${encodeURIComponent(target)})`;
             })
             .replace(/==([^=\n]+)==/g, (_m, inner: string) => `[${inner}](#highlight)`);
         })
@@ -978,9 +990,8 @@ function moveBlockInView(view: EditorView, dir: 'up' | 'down'): boolean {
 
 interface RichPreviewProps {
   content: string;
-  notesByTitle: Map<string, Note>;
-  notesById: Map<string, Note>;
-  onNavigateWiki: (target: string) => void;
+  wikiLookup: WikiLookup<Note>;
+  onNavigateWiki: (target: string, isEmbed?: boolean) => void;
   onToggleCheckbox?: (taskIndex: number) => void;
 }
 
@@ -1047,8 +1058,7 @@ const CALLOUT_STYLES: Record<
 
 function RichPreview({
   content,
-  notesByTitle,
-  notesById,
+  wikiLookup,
   onNavigateWiki,
   onToggleCheckbox,
 }: RichPreviewProps) {
@@ -1114,8 +1124,7 @@ function RichPreview({
                 <div style={{ marginTop: '0.45rem' }}>
                   <RichPreview
                     content={block.content}
-                    notesByTitle={notesByTitle}
-                    notesById={notesById}
+                    wikiLookup={wikiLookup}
                     onNavigateWiki={onNavigateWiki}
                   />
                 </div>
@@ -1136,8 +1145,7 @@ function RichPreview({
               <div style={{ marginBottom: '0.35rem' }}>{headingNode}</div>
               <RichPreview
                 content={block.content}
-                notesByTitle={notesByTitle}
-                notesById={notesById}
+                wikiLookup={wikiLookup}
                 onNavigateWiki={onNavigateWiki}
               />
             </div>
@@ -1155,8 +1163,7 @@ function RichPreview({
               <div style={{ marginTop: '0.6rem' }}>
                 <RichPreview
                   content={block.content}
-                  notesByTitle={notesByTitle}
-                  notesById={notesById}
+                  wikiLookup={wikiLookup}
                   onNavigateWiki={onNavigateWiki}
                 />
               </div>
@@ -1182,8 +1189,7 @@ function RichPreview({
                 >
                   <RichPreview
                     content={col}
-                    notesByTitle={notesByTitle}
-                    notesById={notesById}
+                    wikiLookup={wikiLookup}
                     onNavigateWiki={onNavigateWiki}
                   />
                 </div>
@@ -1203,71 +1209,58 @@ function RichPreview({
                   if (href === '#highlight') {
                     return <mark className="md-highlight">{children}</mark>;
                   }
-                  if (href && href.startsWith('#wikilink:')) {
-                    const target = decodeURIComponent(href.slice('#wikilink:'.length));
-                    const exists =
-                      notesByTitle.has(target.toLowerCase()) || notesById.has(target);
+                  if (href && href.startsWith('#embed:')) {
+                    const target = decodeURIComponent(href.slice('#embed:'.length));
+                    const resolved = resolveWikiTarget(wikiLookup, target);
+                    const extMatch = target.match(/\.([a-zA-Z0-9]+)$/);
+                    const badge = extMatch ? extMatch[1].toUpperCase() : 'EMBED';
                     return (
                       <button
                         type="button"
-                        onClick={() => onNavigateWiki(target)}
+                        className={`md-embed-chip${resolved ? ' is-resolved' : ' is-external'}`}
+                        onClick={() => onNavigateWiki(target, true)}
                         title={
-                          exists
-                            ? `문서 열기: ${target}`
-                            : `없는 문서입니다. 클릭하여 "${target}" 새로 만들기`
+                          resolved
+                            ? `임베드 문서 열기: ${resolved.vault_path ?? resolved.title}`
+                            : `Obsidian 임베드: ${target}`
                         }
-                        style={{
-                          display: 'inline',
-                          padding: '0 0.25rem',
-                          margin: '0 0.1rem',
-                          border: 'none',
-                          borderBottom: exists ? '1px solid currentColor' : '1px dashed var(--syna-warning)',
-                          borderRadius: '3px',
-                          background: exists
-                            ? 'var(--syna-accent-soft)'
-                            : 'var(--syna-warning-bg)',
-                          color: exists ? 'var(--syna-accent-ink)' : 'var(--syna-warning)',
-                          cursor: 'pointer',
-                          font: 'inherit',
-                        }}
+                      >
+                        <span className="md-embed-badge">{badge}</span>
+                        <span className="md-embed-label">{children}</span>
+                      </button>
+                    );
+                  }
+                  if (href && href.startsWith('#wikilink:')) {
+                    const target = decodeURIComponent(href.slice('#wikilink:'.length));
+                    const resolved = resolveWikiTarget(wikiLookup, target);
+                    return (
+                      <button
+                        type="button"
+                        className={`md-wikilink-btn${resolved ? '' : ' is-unresolved'}`}
+                        onClick={() => onNavigateWiki(target, false)}
+                        title={
+                          resolved
+                            ? `노트 바로가기: ${resolved.vault_path ?? resolved.title}`
+                            : `볼트에서 "${target}" 문서를 찾지 못함`
+                        }
                       >
                         {children}
                       </button>
                     );
                   }
                   return (
-                    <a href={href} target="_blank" rel="noopener noreferrer">
+                    <a className="md-ext-link" href={href} target="_blank" rel="noopener noreferrer">
                       {children}
                     </a>
                   );
                 },
                 table: ({ children }) => (
-                  <div style={{ overflowX: 'auto', margin: '0.5rem 0' }}>
-                    <table style={{ borderCollapse: 'collapse', width: '100%' }}>{children}</table>
+                  <div className="md-table-wrap">
+                    <table className="md-preview-table">{children}</table>
                   </div>
                 ),
-                th: ({ children }) => (
-                  <th
-                    style={{
-                      border: '1px solid var(--syna-border-strong)',
-                      padding: '0.4rem 0.6rem',
-                      textAlign: 'left',
-                      background: 'var(--syna-bg-subtle)',
-                    }}
-                  >
-                    {children}
-                  </th>
-                ),
-                td: ({ children }) => (
-                  <td
-                    style={{
-                      border: '1px solid var(--syna-border-strong)',
-                      padding: '0.4rem 0.6rem',
-                    }}
-                  >
-                    {children}
-                  </td>
-                ),
+                th: ({ children }) => <th>{children}</th>,
+                td: ({ children }) => <td>{children}</td>,
                 pre: ({ children }) => {
                   const child = Array.isArray(children) ? children[0] : children;
                   if (React.isValidElement<{ className?: string; children?: React.ReactNode }>(child)) {
@@ -1617,23 +1610,9 @@ export default function Editor({ me }: { me: Me }) {
     selectedNote && (title !== selectedNote.title || body !== serverNormalizedBody),
   );
 
-  const notesByTitle = useMemo(() => {
-    const map = new Map<string, Note>();
-    for (const n of allNotes) {
-      if (!n.trashed) {
-        map.set(n.title.trim().toLowerCase(), n);
-      }
-    }
-    return map;
-  }, [allNotes]);
-
-  const notesById = useMemo(() => {
-    const map = new Map<string, Note>();
-    for (const n of allNotes) {
-      map.set(n.id, n);
-    }
-    return map;
-  }, [allNotes]);
+  const wikiLookup = useMemo(() => buildWikiLookup(allNotes), [allNotes]);
+  const wikiLookupRef = useRef(wikiLookup);
+  wikiLookupRef.current = wikiLookup;
 
   const outgoingLinks = useMemo(() => extractWikiLinks(body), [body]);
 
@@ -2564,6 +2543,10 @@ export default function Editor({ me }: { me: Me }) {
         drawSelection(),
         highlightActiveLine(),
         codeBlockLinesField,
+        wikiLinkHandlerFacet.of((target, isEmbed) => {
+          void navigateWikiRef.current(target, isEmbed);
+        }),
+        wikiTargetExistsFacet.of((target) => Boolean(resolveWikiTarget(wikiLookupRef.current, target))),
         liveBlocksCompRef.current.of(livePreviewEnabled ? liveBlocks : []),
         writingStyle,
         selectionWrapExtension,
@@ -2845,17 +2828,32 @@ export default function Editor({ me }: { me: Me }) {
   };
 
   const handleNavigateWiki = useCallback(
-    async (target: string) => {
-      const found = notesByTitle.get(target.trim().toLowerCase()) ?? notesById.get(target);
+    async (target: string, isEmbed = false) => {
+      const found = resolveWikiTarget(wikiLookupRef.current, target);
       if (found) {
         setSidebarTab(found.trashed ? 'trash' : 'active');
         setSelectedId(found.id);
+        if (found.vault_path) {
+          const parts = found.vault_path.split('/');
+          if (parts.length > 1) {
+            setExpandFolderTarget(parts.slice(0, -1).join('/'));
+          }
+        }
         return;
       }
-      await createNote(target, `# ${target}\n\n`, false);
+      if (isEmbed || isNonMarkdownAssetTarget(target)) {
+        setNotice(`"${target}"은(는) 옵시디언 전용 파일이거나 볼트에 없는 임베드입니다.`);
+        return;
+      }
+      const ok = window.confirm(`"${target}" 문서를 볼트에서 찾을 수 없습니다. 새 문서로 만들까요?`);
+      if (!ok) return;
+      const cleanName = target.split('/').pop()?.replace(/\.md$/i, '').trim() || target.trim();
+      await createNote(cleanName, `# ${cleanName}\n\n`, false);
     },
-    [notesByTitle, notesById, createNote],
+    [createNote],
   );
+  const navigateWikiRef = useRef(handleNavigateWiki);
+  navigateWikiRef.current = handleNavigateWiki;
 
   const handleApplyTemplate = async (tpl: TemplateItem, mode: 'new' | 'insert') => {
     setTemplatesOpen(false);
@@ -4098,23 +4096,30 @@ export default function Editor({ me }: { me: Me }) {
 
               {viewMode !== 'edit' && (
                 <div
-                  className="panel scroll md-preview"
+                  className={viewMode === 'split' ? 'panel scroll md-preview md-preview-split' : 'md-preview md-preview-flow'}
                   aria-label="마크다운 미리보기"
-                  style={{
-                    padding: '1rem',
-                    minHeight: '400px',
-                    maxHeight: '72vh',
-                    minWidth: 0,
-                  }}
+                  style={
+                    viewMode === 'split'
+                      ? {
+                          padding: '1rem',
+                          minHeight: '400px',
+                          maxHeight: '72vh',
+                          minWidth: 0,
+                        }
+                      : {
+                          padding: '0.25rem 0 4rem',
+                          minHeight: 'max(22rem, 48vh)',
+                          minWidth: 0,
+                        }
+                  }
                 >
-                  <h2 style={{ marginTop: 0, marginBottom: '0.75rem' }}>
+                  <h1 className="writing-preview-title">
                     {title || '(제목 없음)'}
-                  </h2>
+                  </h1>
                   <RichPreview
                     content={body}
-                    notesByTitle={notesByTitle}
-                    notesById={notesById}
-                    onNavigateWiki={(target) => void handleNavigateWiki(target)}
+                    wikiLookup={wikiLookup}
+                    onNavigateWiki={(target, isEmbed) => void handleNavigateWiki(target, isEmbed)}
                     onToggleCheckbox={editorEditable ? togglePreviewTaskAtIndex : undefined}
                   />
                 </div>
@@ -4156,9 +4161,7 @@ export default function Editor({ me }: { me: Me }) {
                     ) : (
                       <div className="row" style={{ gap: '0.35rem' }}>
                         {outgoingLinks.map((lnk) => {
-                          const exists =
-                            notesByTitle.has(lnk.target.toLowerCase()) ||
-                            notesById.has(lnk.target);
+                          const exists = Boolean(resolveWikiTarget(wikiLookup, lnk.target));
                           return (
                             <button
                               key={lnk.target}
