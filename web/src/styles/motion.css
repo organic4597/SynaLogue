@@ -63,8 +63,5 @@
     .editor-context-menu {
       animation: syna-dialog-enter var(--syna-dur, 150ms) var(--syna-ease) both;
     }
-    dialog.creation-dialog[open] {
-      animation: syna-dialog-enter var(--syna-dur-slow, 200ms) var(--syna-ease) both;
-    }
   }
 }
