@@ -117,3 +117,4 @@
 - 새 Playwright 테스트 5건 통과: 라우트 모션, reduced motion, 탭 모션, 지연 알림 스켈레톤, 모바일 390px overflow.
 - 기존 `navigation`, `ui-ux-craft`, `cursor-position` 4건 통과. 전체 Playwright 스위트는 05:30 통합 전에 재실행한다.
 - `npm run build`(tsc + Vite) 통과. Impeccable detector는 변경 UI 파일에서 findings 없음.
+- 네이티브 `dialog.creation-dialog`는 탭 전환 시 위치가 흔들리는 회귀가 있어 transform 진입을 제거하고, 서버 설정 탭 패널은 opacity-only `syna-enter-fade`로 조정했다.
