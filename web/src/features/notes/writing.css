@@ -230,18 +230,18 @@ mark.md-highlight {
 }
 
 .cm-live-hr {
-  display: inline-block;
+  display: block;
   width: 100%;
   height: 1px;
   vertical-align: middle;
   background: var(--syna-border-strong);
-  margin: 0.65em 0;
+  margin: 0;
 }
 
 /* Live Mermaid Widget inside CodeMirror */
 .cm-live-mermaid {
   display: block;
-  margin: 0.6rem 0;
+  margin: 0;
   border: 1px solid var(--syna-border-strong);
   border-radius: 10px;
   background: var(--syna-bg-surface);
@@ -613,7 +613,7 @@ mark.md-highlight {
 /* Live Callout Widget (:::callout & Obsidian > [!TYPE]) */
 .cm-live-callout {
   display: block;
-  margin: 0.55rem 0;
+  margin: 0;
   padding: 0.78rem 1rem;
   border-radius: 10px;
   border: 1px solid var(--syna-border-strong);
@@ -691,7 +691,7 @@ mark.md-highlight {
 /* Live Toggle Widget (:::toggle) */
 .cm-live-toggle {
   display: block;
-  margin: 0.55rem 0;
+  margin: 0;
   padding: 0.65rem 0.95rem;
   border-radius: 10px;
   border: 1px solid var(--syna-border-strong);
@@ -720,7 +720,7 @@ mark.md-highlight {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
   gap: 12px;
-  margin: 0.65rem 0;
+  margin: 0;
   cursor: pointer;
 }
 
@@ -739,7 +739,7 @@ mark.md-highlight {
 
 /* Live GFM Table Widget */
 .cm-live-table-wrap {
-  margin: 0.65rem 0;
+  margin: 0;
   overflow-x: auto;
   border-radius: 10px;
   border: 1px solid var(--syna-border-strong);
@@ -776,7 +776,7 @@ mark.md-highlight {
 /* Live LaTeX Math Block Widget */
 .cm-live-math {
   display: block;
-  margin: 0.6rem 0;
+  margin: 0;
   padding: 0.8rem 1rem;
   border-radius: 10px;
   border: 1px solid var(--syna-border);
@@ -1136,7 +1136,7 @@ mark.md-highlight {
    ========================================================================== */
 .cm-live-code {
   display: block;
-  margin: 0.65rem 0;
+  margin: 0;
   border: 1px solid var(--syna-border-strong);
   border-radius: 10px;
   background: var(--syna-bg-code);
