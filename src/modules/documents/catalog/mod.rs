@@ -1,5 +1,5 @@
 use axum::Router;
-use axum::routing::{get, put};
+use axum::routing::{get, post, put};
 
 use crate::platform::App;
 
@@ -17,6 +17,8 @@ pub(crate) fn routes() -> Router<App> {
                 .patch(items::upsert_note_catalog)
                 .delete(items::reset_note_catalog),
         )
+        .route("/catalog/notes/{id}/move", post(items::move_note_path))
+        .route("/catalog/folders/rename", post(items::rename_folder))
         .route(
             "/catalog/views",
             get(views::list_views).post(views::create_view),

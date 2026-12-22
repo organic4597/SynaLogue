@@ -788,3 +788,89 @@ test('v0.9.2: 옵시디언 임베드·위키링크 바로가기·중복 생성 �
   ).length;
   expect(finalCount).toBe(initialCount);
 });
+
+test('v0.9.3: 2번째 사이드바 드래그 너비 조절 및 정리 탭 넓은 폴더 트리·드래그 이동·우클릭 수정 검증', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await signup(page.request, '정리테스터');
+
+  const n1 = (await post(page.request, 'notes', {
+    title: '기획초안',
+    body: '# 기획초안\n본문입니다.',
+  })) as { id: string };
+  const n2 = (await post(page.request, 'notes', {
+    title: '회의메모',
+    body: '# 회의메모\n본문입니다.',
+  })) as { id: string };
+
+  // Move n2 into a folder via API so the folder exists in tree
+  const mvRes = await page.request.post(`${API}/catalog/notes/${n2.id}/move`, {
+    headers: HEADERS,
+    data: { vault_path: '01-프로젝트/회의메모.md' },
+  });
+  expect(mvRes.ok(), await mvRes.text()).toBeTruthy();
+
+  await page.goto(`${BASE}/#정리`);
+  await expect(page.getByRole('heading', { name: '정리', level: 1 })).toBeVisible();
+
+  // 1. 2nd sidebar drag-to-resize handle widens sidebar & double-click resets
+  const sidebar = page.locator('.context-sidebar');
+  const sbHandle = sidebar.locator('.sidebar-resize-handle');
+  await expect(sbHandle).toBeVisible();
+  const sbBefore = await sidebar.boundingBox();
+  const hBox = await sbHandle.boundingBox();
+  expect(sbBefore).not.toBeNull();
+  expect(hBox).not.toBeNull();
+
+  await page.mouse.move(hBox!.x + hBox!.width / 2, hBox!.y + 120);
+  await page.mouse.down();
+  await page.mouse.move(hBox!.x + hBox!.width / 2 + 80, hBox!.y + 120, { steps: 6 });
+  await page.mouse.up();
+  const sbAfter = await sidebar.boundingBox();
+  expect(sbAfter!.width).toBeGreaterThan(sbBefore!.width + 50);
+
+  await sbHandle.dblclick();
+  await expect
+    .poll(async () => {
+      const box = await sidebar.boundingBox();
+      return box ? Math.abs(box.width - 240) : 999;
+    })
+    .toBeLessThan(8);
+
+  // 2. 정리 tab renders borderless wide folder tree (no individual boxes)
+  const fileRow = page.locator(`.cat-tree-row[data-cat-note-id="${n1.id}"]`);
+  const folderRow = page.locator('.cat-tree-row[data-cat-folder-path="01-프로젝트"]');
+  await expect(fileRow).toBeVisible();
+  await expect(folderRow).toBeVisible();
+  const rowBorder = await fileRow.evaluate((el) => getComputedStyle(el).borderTopWidth);
+  expect(rowBorder).toBe('0px');
+
+  // 3. Drag-and-drop file onto folder moves vault_path cleanly
+  await fileRow.dragTo(folderRow);
+  await expect(page.getByText(/"01-프로젝트"로 이동했습니다/)).toBeVisible({ timeout: 5000 });
+
+  // Verify moved note is inside 01-프로젝트 via API
+  const afterItems = (await (await page.request.get(`${API}/catalog/items`, { headers: HEADERS })).json()) as {
+    items: Array<{ id: string; vault_path?: string | null }>;
+  };
+  const movedN1 = afterItems.items.find((x) => x.id === n1.id);
+  expect(movedN1?.vault_path).toBe('01-프로젝트/기획초안.md');
+
+  // 4. Right-click context menu on file renames note cleanly
+  await expect(fileRow).toBeVisible();
+  await fileRow.click({ button: 'right' });
+  const ctx = page.locator('.cat-ctx-menu');
+  await expect(ctx).toBeVisible();
+  await ctx.getByRole('menuitem', { name: '이름 변경' }).click();
+  const modalInput = page.locator('.cat-modal input');
+  await expect(modalInput).toBeVisible();
+  await modalInput.fill('기획최종안');
+  await page.locator('.cat-modal button[type="submit"]').click();
+  await expect(page.getByText(/"기획최종안"\(으\)로 변경했습니다/)).toBeVisible({ timeout: 5000 });
+
+  // 5. Right-click folder rename moves subtree cleanly
+  await folderRow.click({ button: 'right' });
+  await page.locator('.cat-ctx-menu').getByRole('menuitem', { name: '폴더 이름 / 경로 변경' }).click();
+  await page.locator('.cat-modal input').fill('01-핵심프로젝트');
+  await page.locator('.cat-modal button[type="submit"]').click();
+  await expect(page.locator('.cat-tree-row[data-cat-folder-path="01-핵심프로젝트"]')).toBeVisible({ timeout: 5000 });
+});
