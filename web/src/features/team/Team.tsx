@@ -3,6 +3,7 @@ import { Badge } from '@astryxdesign/core/Badge';
 import { Bot, CalendarRange, Trash2, Undo2 } from 'lucide-react';
 import { ServerAgentsPanel, type ServerAgent } from '../agents/ServerAgentsPanel';
 import { TeamSkeleton } from './TeamSkeleton';
+import { SkeletonList } from '../../app/Skeleton';
 import { TaskHandoffBox, type HandoffItem } from '../agents/TaskHandoffBox';
 import Teamfiles from "./Teamfiles";
 import Threads from "./Threads";
@@ -1729,7 +1730,7 @@ export default function Team({ me }: { me: Me }) {
             </header>
 
             {activeTab === 'chat' && (
-              <div className="channel-conversation">
+              <div className="channel-conversation syna-enter">
                 {!selectedChannel ? (
                   <div className="panel">
                     <p className="muted">접근 가능한 채널을 선택하세요.</p>
@@ -1782,7 +1783,7 @@ export default function Team({ me }: { me: Me }) {
                     </div>
                     <div className="message-log stack" aria-label="메시지 목록" aria-live="polite">
                       {loadingMessages && messages.length === 0 ? (
-                        <p className="muted">메시지를 불러오는 중...</p>
+                        <SkeletonList rows={4} label="메시지를 불러오는 중…" />
                       ) : messages.length === 0 ? (
                         <p className="muted">
                           {appliedQuery
@@ -2043,7 +2044,7 @@ export default function Team({ me }: { me: Me }) {
             )}
 
             {activeTab === 'timeline' && selectedServer && detail && (
-              <div className="scroll">
+              <div className="scroll syna-enter">
                 <TimelineDashboard
                   displayName={me.display_name || me.username}
                   members={detail.members}
@@ -2062,7 +2063,7 @@ export default function Team({ me }: { me: Me }) {
             )}
 
             {activeTab === 'tasks' && selectedServer && detail && (
-              <div className="scroll">
+              <div className="scroll syna-enter">
                 <TasksWorkspace
                   serverId={selectedServer.id}
                   members={detail.members}
@@ -2087,7 +2088,7 @@ export default function Team({ me }: { me: Me }) {
             )}
 
             {activeTab === 'agents' && selectedServer && detail && (
-              <div className="panel scroll">
+              <div className="panel scroll syna-enter">
                 <ServerAgentsPanel
                   serverId={selectedServer.id}
                   uid={me.id}
@@ -2099,7 +2100,7 @@ export default function Team({ me }: { me: Me }) {
             )}
 
             {activeTab === 'projects' && selectedServer && detail && (
-              <div className="scroll">
+              <div className="scroll syna-enter">
                 {(() => {
                   const activeProjIdx = selectedProjectId
                     ? detail.projects.findIndex((p) => p.id === selectedProjectId)
@@ -2300,7 +2301,7 @@ export default function Team({ me }: { me: Me }) {
             )}
 
             {activeTab === 'members' && selectedServer && detail && (
-              <div className="scroll">
+              <div className="scroll syna-enter">
                 <TeamWorkloadView
                   meId={me.id}
                   isOwner={isOwner}

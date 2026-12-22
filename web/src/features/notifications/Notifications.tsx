@@ -1,4 +1,5 @@
 import { ContextTray } from '../../app/InspectorContext';
+import { SkeletonList } from '../../app/Skeleton';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
@@ -691,8 +692,8 @@ export default function Notifications({ me }: { me: Me }) {
         )}
 
         {loading ? (
-          <div className="panel muted" role="status">
-            알림을 불러오는 중입니다...
+          <div className="panel">
+            <SkeletonList rows={5} label="알림을 불러오는 중…" />
           </div>
         ) : items.length === 0 ? (
           <div className="panel stack muted" role="status" style={{ alignItems: 'flex-start' }}>
@@ -704,7 +705,7 @@ export default function Notifications({ me }: { me: Me }) {
             </span>
           </div>
         ) : (
-          <div className="scroll stack" role="feed" aria-label="알림 목록">
+          <div className="scroll stack syna-enter" role="feed" aria-label="알림 목록">
             {items.map((item) => {
               const isBusyRead = busyKey === `read:${item.id}`;
               const isBusyMute =

@@ -24,6 +24,7 @@ import {
 import { Badge } from '@astryxdesign/core/Badge';
 import { api, type Me, type UserPreferences } from '../../lib/api';
 import { useColorMode } from '../../app/ThemeContext';
+import { SkeletonPanel } from '../../app/Skeleton';
 import './UserSettings.css';
 
 const AccountDelete = lazy(() => import('../security/AccountDelete'));
@@ -455,11 +456,11 @@ export default function UserSettings({ me }: { me: Me }) {
       {notice && <p role="status">{notice}</p>}
 
       {loading && !data ? (
-        <p className="muted">설정을 불러오는 중…</p>
+        <SkeletonPanel label="설정을 불러오는 중…" />
       ) : (
         <>
           {tab === 'profile' && (
-            <form className="panel stack user-settings-card" onSubmit={(e) => void saveProfile(e)}>
+            <form className="panel stack user-settings-card syna-enter" onSubmit={(e) => void saveProfile(e)}>
               <div className="settings-avatar-block">
                 <span
                   className="settings-avatar-preview"
@@ -564,7 +565,7 @@ export default function UserSettings({ me }: { me: Me }) {
 
           {tab === 'appearance' && (
             <form
-              className="panel stack user-settings-card"
+              className="panel stack user-settings-card syna-enter"
               onSubmit={(e) => void saveAppearancePreferences(e)}
             >
               <div>
@@ -707,7 +708,7 @@ export default function UserSettings({ me }: { me: Me }) {
 
           {tab === 'workspace' && (
             <form
-              className="panel stack user-settings-card"
+              className="panel stack user-settings-card syna-enter"
               onSubmit={(e) => void saveWorkspacePreferences(e)}
             >
               <div>
@@ -841,7 +842,7 @@ export default function UserSettings({ me }: { me: Me }) {
           )}
 
           {tab === 'security' && (
-            <div className="stack" style={{ gap: 16 }}>
+            <div className="stack syna-enter" style={{ gap: 16 }}>
               <section className="panel stack user-settings-card" aria-label="개인 저장 용량">
                 <div className="row" style={{ justifyContent: 'space-between' }}>
                   <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
@@ -906,8 +907,10 @@ export default function UserSettings({ me }: { me: Me }) {
           )}
 
           {tab === 'agents' && (
-            <Suspense fallback={<p className="muted">에이전트 화면을 여는 중…</p>}>
-              <MyAgentsPage me={me} />
+            <Suspense fallback={<SkeletonPanel label="에이전트 화면을 여는 중…" />}>
+              <div className="syna-enter">
+                <MyAgentsPage me={me} />
+              </div>
             </Suspense>
           )}
         </>

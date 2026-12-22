@@ -28,6 +28,7 @@ import {
   X,
 } from 'lucide-react';
 import { api, type Me } from '../../lib/api';
+import { SkeletonList } from '../../app/Skeleton';
 
 type NoteContext = {
   id: string;
@@ -890,9 +891,7 @@ export default function Extras({ me, note, refresh }: ExtrasProps) {
                 )}
 
                 {attLoading && attachments.length === 0 ? (
-                  <p className="muted" role="status" style={{ fontSize: '0.85rem', margin: 0 }}>
-                    첨부파일을 불러오는 중...
-                  </p>
+                  <SkeletonList rows={2} avatar={false} label="첨부파일을 불러오는 중…" />
                 ) : attachments.length === 0 ? (
                   <p className="muted" style={{ fontSize: '0.85rem', margin: 0 }}>
                     첨부된 파일이 없습니다.
@@ -1160,9 +1159,7 @@ export default function Extras({ me, note, refresh }: ExtrasProps) {
                 )}
 
                 {sharesLoading && shares.length === 0 ? (
-                  <p className="muted" role="status" style={{ fontSize: '0.85rem', margin: 0 }}>
-                    공유 목록을 불러오는 중...
-                  </p>
+                  <SkeletonList rows={2} label="공유 목록을 불러오는 중…" />
                 ) : shares.length === 0 ? (
                   <p className="muted" style={{ fontSize: '0.85rem', margin: 0 }}>
                     현재 공유 중인 사용자가 없습니다.
@@ -1292,9 +1289,7 @@ export default function Extras({ me, note, refresh }: ExtrasProps) {
                 )}
 
                 {proposalsLoading && proposals.length === 0 ? (
-                  <p className="muted" role="status" style={{ fontSize: '0.85rem', margin: 0 }}>
-                    수정 제안을 불러오는 중...
-                  </p>
+                  <SkeletonList rows={2} label="수정 제안을 불러오는 중…" />
                 ) : proposals.length === 0 ? (
                   <p className="muted" style={{ fontSize: '0.85rem', margin: 0 }}>
                     대기 중인 수정 제안이 없습니다.

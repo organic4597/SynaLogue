@@ -1,4 +1,5 @@
 import { ContextTray } from '../../app/InspectorContext';
+import { SkeletonList } from '../../app/Skeleton';
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   Bookmark,
@@ -475,10 +476,11 @@ export default function Search({ me }: { me: Me }) {
         )}
 
         {loading ? (
-          <div className="panel" role="status" aria-live="polite">
-            <span className="muted">
-              {tab === 'search' ? '검색 결과를 불러오는 중입니다...' : '북마크를 불러오는 중입니다...'}
-            </span>
+          <div className="panel">
+            <SkeletonList
+              rows={4}
+              label={tab === 'search' ? '검색 결과를 불러오는 중…' : '북마크를 불러오는 중…'}
+            />
           </div>
         ) : items.length === 0 ? (
           <div className="panel stack" role="status" aria-live="polite">
@@ -489,7 +491,7 @@ export default function Search({ me }: { me: Me }) {
             </p>
           </div>
         ) : (
-          <div className="stack" aria-live="polite">
+          <div key={tab} className="stack syna-enter" aria-live="polite">
             {items.map((item) => {
               const key = itemKey(item);
               const isDecision = item.kind === 'task' && item.decision === true;

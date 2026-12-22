@@ -1,4 +1,5 @@
 import { ContextTray, useWorkspaceShell } from '../../app/InspectorContext';
+import { SkeletonList } from '../../app/Skeleton';
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   AlertTriangle,
@@ -697,9 +698,9 @@ export default function Social({ me }: { me: Me }) {
               <Plus size={15} /> 새 그룹 대화 만들기
             </button>
 
-            <div className="scroll stack" role="group" aria-label="대화 목록">
+            <div className="scroll stack syna-enter" role="group" aria-label="대화 목록">
               {loading && conversations.length === 0 ? (
-                <p className="muted">대화 목록을 불러오는 중...</p>
+                <SkeletonList rows={5} label="대화 목록을 불러오는 중…" />
               ) : conversations.length === 0 ? (
                 <p className="muted">참여 중인 대화가 없습니다. 친구 탭에서 1:1 대화를 시작하거나 그룹 대화를 만들어 보세요.</p>
               ) : (
@@ -744,7 +745,7 @@ export default function Social({ me }: { me: Me }) {
         )}
 
         {tab === 'friends' && (
-          <div className="scroll stack" aria-label="친구 요약 목록">
+          <div className="scroll stack syna-enter" aria-label="친구 요약 목록">
             <p className="muted">
               친구 {friends.length}명 · 받은 요청 {incomingReqs.length}건 · 보낸 요청 {outgoingReqs.length}건
             </p>
@@ -766,7 +767,7 @@ export default function Social({ me }: { me: Me }) {
         )}
 
         {tab === 'blocks' && (
-          <div className="scroll stack" aria-label="차단 요약">
+          <div className="scroll stack syna-enter" aria-label="차단 요약">
             <p className="muted">차단한 사용자 {blocks.length}명</p>
             <p className="muted" style={{ fontSize: '0.85em' }}>
               차단하면 친구 관계와 대기 중인 친구 요청이 정리되며 1:1 대화 및 요청이 제한됩니다.
@@ -798,7 +799,7 @@ export default function Social({ me }: { me: Me }) {
         )}
 
         {tab === 'conversations' && showNewGroup && (
-          <form className="panel stack" onSubmit={handleCreateGroup}>
+          <form className="panel stack syna-enter" onSubmit={handleCreateGroup}>
             <h3>새 그룹 대화 만들기</h3>
             <label className="stack">
               <span>그룹 이름</span>
@@ -850,7 +851,7 @@ export default function Social({ me }: { me: Me }) {
         )}
 
         {tab === 'conversations' && !showNewGroup && !selectedConv && (
-          <div className="conversation-start stack">
+          <div className="conversation-start stack syna-enter">
             <h2>{conversations.length ? '최근 대화' : '누구와 이야기할까요?'}</h2>
             {conversations.slice(0, 8).map(conv => (
               <button key={conv.id} type="button" className="recent-conversation"
@@ -867,7 +868,7 @@ export default function Social({ me }: { me: Me }) {
         )}
 
         {tab === 'conversations' && !showNewGroup && selectedConv && (
-          <div className="stack" style={{ flex: 1, minHeight: 0 }}>
+          <div key={selectedConv.id} className="stack syna-enter" style={{ flex: 1, minHeight: 0 }}>
             <header className="panel stack">
               <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
                 <div className="row" style={{ alignItems: 'center' }}>
@@ -1020,7 +1021,7 @@ export default function Social({ me }: { me: Me }) {
 
                 <div className="panel scroll stack" aria-live="polite" aria-label="메시지 목록" style={{ minHeight: 260, maxHeight: 460 }}>
                   {messagesLoading && messages.length === 0 ? (
-                    <p className="muted">메시지를 불러오는 중...</p>
+                    <SkeletonList rows={4} label="메시지를 불러오는 중…" />
                   ) : messages.length === 0 ? (
                     <p className="muted">아직 표시할 메시지가 없습니다. 첫 메시지를 보내 보세요.</p>
                   ) : (
@@ -1114,7 +1115,7 @@ export default function Social({ me }: { me: Me }) {
         )}
 
         {tab === 'friends' && (
-          <div className="stack">
+          <div className="stack syna-enter">
             <form
               className="panel stack"
               onSubmit={(e) => {
@@ -1282,7 +1283,7 @@ export default function Social({ me }: { me: Me }) {
         )}
 
         {tab === 'blocks' && (
-          <div className="stack">
+          <div className="stack syna-enter">
             <form
               className="panel stack"
               onSubmit={(e) => {

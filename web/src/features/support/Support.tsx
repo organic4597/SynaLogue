@@ -1,4 +1,5 @@
 import { ContextTray } from '../../app/InspectorContext';
+import { SkeletonList } from '../../app/Skeleton';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Ban, Clock, Eye, FileText, RefreshCw, Search, Shield } from 'lucide-react';
 import { api, type Me } from '../../lib/api';
@@ -138,7 +139,7 @@ export default function Support({ me }: { me: Me }) {
             <button type="button" role="tab" aria-selected={tab === 'requester'} className={tab === 'requester' ? 'primary' : ''} onClick={() => { setTab('requester'); setSelectedId(null); setNoteView(null); }}>내 요청</button>
           </div>
         )}
-        {loading && <p className="muted" aria-busy="true">권한 목록 불러오는 중...</p>}
+        {loading && <SkeletonList rows={4} label="권한 목록을 불러오는 중…" />}
         {!loading && visibleGrants.length === 0 && (
           <p className="muted">{tab === 'operator' ? '부여받은 지원 권한이 없습니다.' : '부여한 지원 권한이 없습니다.'}</p>
         )}
@@ -156,12 +157,12 @@ export default function Support({ me }: { me: Me }) {
       </aside>
       </ContextTray>
 
-      <section className="stack scroll" aria-label="지원 권한 상세 및 작업">
+      <section key={tab} className="stack scroll syna-enter" aria-label="지원 권한 상세 및 작업">
         {error && <div role="alert" className="panel danger">{error}</div>}
         {notice && <div role="status" className="panel">{notice}</div>}
 
         {tab === 'requester' && (
-          <form className="panel stack support-form" onSubmit={handleCreate}>
+          <form className="panel stack support-form syna-enter" onSubmit={handleCreate}>
             <h2>새 지원 열람 권한 부여</h2>
             <p className="muted">본인 소유의 개인 노트 1건에 대해 지정된 운영자만 현재 텍스트를 읽기 전용으로 열람할 수 있으며, 모든 열람이 감사 로그에 기록됩니다.</p>
             <div className="support-field">
@@ -207,7 +208,7 @@ export default function Support({ me }: { me: Me }) {
         )}
 
         {selected ? (
-          <div className="panel stack">
+          <div key={selected.id} className="panel stack syna-enter">
             <div className="row">
               <h3>{tab === 'requester' ? (selected.note_title || '(제목 없음)') : `${selected.requester_display_name} (@${selected.requester_username}) 요청`}</h3>
               <span className={selected.status === 'active' ? '' : 'muted'}>{STATUS_LABEL[selected.status]}</span>

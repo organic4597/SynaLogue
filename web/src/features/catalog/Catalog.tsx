@@ -33,6 +33,7 @@ import {
   X,
 } from 'lucide-react';
 import { api, type Me } from '../../lib/api';
+import { SkeletonList } from '../../app/Skeleton';
 import './catalog.css';
 
 type CatalogStatus = 'none' | 'todo' | 'in_progress' | 'done' | 'archived';
@@ -1089,11 +1090,11 @@ export default function Catalog({ me }: { me: Me }) {
             )}
           </div>
 
-          <div className="cat-tree-body" role="tree" aria-label="노트 폴더 계층">
+          <div className="cat-tree-body syna-enter" role="tree" aria-label="노트 폴더 계층">
             {loading && scopedItems.length === 0 ? (
-              <p className="muted" style={{ padding: '16px 12px' }}>
-                문서 트리를 불러오는 중입니다...
-              </p>
+              <div style={{ padding: '8px 12px' }}>
+                <SkeletonList rows={6} label="문서 트리를 불러오는 중…" />
+              </div>
             ) : treeRoot.folders.length === 0 && treeRoot.files.length === 0 ? (
               <p className="muted" style={{ padding: '16px 12px' }}>
                 조건에 맞는 문서나 폴더가 없습니다.

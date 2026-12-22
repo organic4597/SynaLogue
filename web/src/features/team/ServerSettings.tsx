@@ -102,7 +102,7 @@ export default function ServerSettings({ server, uid, detail, members, projects,
             }}>{label}</button>
         ))}
       </div>
-      <div key={tab} role="tabpanel" tabIndex={0} id="settings-panel" aria-labelledby={`settings-tab-${tab}`}>
+      <div key={tab} role="tabpanel" tabIndex={0} id="settings-panel" className="syna-enter-fade" aria-labelledby={`settings-tab-${tab}`}>
         {tab === 0 ? <div className="stack">
           <form className="stack" onSubmit={rename}>
             <label>서버 이름

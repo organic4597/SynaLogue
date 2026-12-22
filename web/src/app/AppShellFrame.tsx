@@ -33,6 +33,8 @@ import { StatusDot } from "@astryxdesign/core/StatusDot";
 import { api, type Me } from "../lib/api";
 import { Brand } from "./LoginView";
 import { CommandPalette } from "./CommandPalette";
+import { useSoftEnter } from "./useSoftEnter";
+import { SkeletonList } from "./Skeleton";
 import { useColorMode } from "./ThemeContext";
 import { useWorkspaceShell } from "./InspectorContext";
 import { MyAgentsSection } from "../features/agents/MyAgentsSection";
@@ -100,6 +102,7 @@ function serverInitials(name: string, allNames: string[]) {
 export function AppShellFrame({
   me,
   page,
+  routeKey,
   pageKeys,
   wsConnected,
   error,
@@ -108,12 +111,14 @@ export function AppShellFrame({
 }: {
   me: Me;
   page: string;
+  routeKey: string;
   pageKeys: string[];
   wsConnected: boolean;
   error: string;
   onLogout: () => Promise<void>;
   children: ReactNode;
 }) {
+  const canvasRef = useSoftEnter<HTMLDivElement>(routeKey);
   const {
     sidebarCollapsed,
     toggleSidebar,
@@ -386,7 +391,7 @@ export function AppShellFrame({
           gap: 8,
         }}
       >
-        <Suspense fallback={<small className="muted">불러오는 중…</small>}>
+        <Suspense fallback={<SkeletonList rows={2} avatar={false} label="계정 정보를 여는 중…" />}>
           <AccountDelete me={me} />
         </Suspense>
       </div>
@@ -763,7 +768,7 @@ export function AppShellFrame({
           </div>
         </div>
 
-        <div className="canvas">
+        <div className="canvas" ref={canvasRef}>
           {error && (
             <p role="alert" style={{ marginBottom: 14 }}>
               {error}

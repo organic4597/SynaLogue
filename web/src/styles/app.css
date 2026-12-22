@@ -215,6 +215,12 @@
     font-weight: 550;
     white-space: nowrap;
     box-shadow: var(--syna-shadow-xs);
+    transition:
+      background-color var(--syna-dur) var(--syna-ease),
+      border-color var(--syna-dur) var(--syna-ease),
+      color var(--syna-dur) var(--syna-ease),
+      box-shadow var(--syna-dur) var(--syna-ease),
+      transform 120ms var(--syna-ease);
   }
 
   button:hover:enabled {

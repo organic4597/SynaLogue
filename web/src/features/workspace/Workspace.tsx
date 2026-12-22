@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { ArrowDown, ArrowUp, Calendar, CheckSquare, ChevronDown, ChevronRight, ExternalLink, Folder, FolderPlus, Pencil, Plus, RefreshCw, Square, Trash2, X } from 'lucide-react';
 import { api, type Me } from '../../lib/api';
+import { SkeletonList } from '../../app/Skeleton';
 
 type ServerItem = { id: string; name: string; owner_id: string };
 type TeamTask = { id: string; title: string; assignee_id: string | null; status: string; due?: string | null };
@@ -161,7 +162,7 @@ export default function Workspace({ me }: { me: Me }) {
           <input value={newFolder} onChange={(e) => setNewFolder(e.target.value)} placeholder="새 폴더 이름" maxLength={80} aria-label="새 폴더 이름" style={{ flex: 1, minWidth: 0 }} />
           <button type="submit" className="primary" disabled={busy || !newFolder.trim()} aria-label="폴더 추가"><FolderPlus size={14} /></button>
         </form>
-        {loading && <p className="muted">폴더 불러오는 중...</p>}
+        {loading && <SkeletonList rows={2} avatar={false} label="폴더를 불러오는 중…" />}
         {!loading && folders.length === 0 && <p className="muted">폴더를 만들어 서버를 분류해 보세요.</p>}
         {folders.map((f, idx) => {
           const validIds = f.server_ids.filter((sid) => serverMap.has(sid));
@@ -222,7 +223,7 @@ export default function Workspace({ me }: { me: Me }) {
         {error && <div role="alert" className="panel danger">{error}</div>}
         <div className="panel stack">
           <h3>서버 바로가기 ({servers.length})</h3>
-          {loading ? <p className="muted">서버 불러오는 중...</p> : servers.length === 0 ? <p className="muted">참여 중인 팀 서버가 없습니다.</p> : (
+          {loading ? <SkeletonList rows={2} avatar={false} label="서버를 불러오는 중…" /> : servers.length === 0 ? <p className="muted">참여 중인 팀 서버가 없습니다.</p> : (
             <div className="row">
               {servers.map((s) => <a key={s.id} href={`#서버/${s.id}`} className="panel row" style={{ alignItems: 'center' }}><ExternalLink size={14} />{s.name}</a>)}
             </div>
@@ -230,7 +231,7 @@ export default function Workspace({ me }: { me: Me }) {
         </div>
         <div className="panel stack">
           <h3>내 담당 팀 할 일 ({assigned.length})</h3>
-          {loading ? <p className="muted">팀 할 일 불러오는 중...</p> : assigned.length === 0 ? <p className="muted">나에게 배정된 팀 할 일이 없습니다.</p> : assigned.map((t) => (
+          {loading ? <SkeletonList rows={2} avatar={false} label="팀 할 일을 불러오는 중…" /> : assigned.length === 0 ? <p className="muted">나에게 배정된 팀 할 일이 없습니다.</p> : assigned.map((t) => (
             <div key={`${t.server_id}-${t.id}`} className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
               <a href={`#서버/${t.server_id}`} className="row" style={{ alignItems: 'center' }}>
                 <ExternalLink size={14} /><span>{t.title}</span><span className="muted">[{t.server_name} · {t.status}]</span>
@@ -246,7 +247,7 @@ export default function Workspace({ me }: { me: Me }) {
             <input type="date" value={newDue} onChange={(e) => setNewDue(e.target.value)} aria-label="마감일" />
             <button type="submit" className="primary" disabled={busy || !newTitle.trim()}>추가</button>
           </form>
-          {loading ? <p className="muted">할 일 불러오는 중...</p> : tasks.length === 0 ? <p className="muted">등록된 개인 할 일이 없습니다.</p> : tasks.map((t) => (
+          {loading ? <SkeletonList rows={2} avatar={false} label="할 일을 불러오는 중…" /> : tasks.length === 0 ? <p className="muted">등록된 개인 할 일이 없습니다.</p> : tasks.map((t) => (
             <div key={t.id} className={`row panel${t.done ? ' muted' : ''}`} style={{ justifyContent: 'space-between', alignItems: 'center' }}>
               {editTaskId === t.id ? (
                 <div className="row" style={{ flex: 1 }}>
