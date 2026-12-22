@@ -377,7 +377,7 @@ test('프로필 이미지 보안 업로드·EXIF/폴리글롯 제거, 확장 사
   expect(Math.abs(b1!.width - b4!.width)).toBeLessThanOrEqual(2);
   await fontSel.selectOption('large');
   await startSel.selectOption('문서');
-  await page.getByRole('button', { name: '화면·알림 설정 저장' }).click();
+  await page.getByRole('button', { name: '환경설정 저장' }).click();
   await expect(page.locator('html')).toHaveAttribute('data-font-scale', 'large');
 
   await page.getByRole('tab', { name: /문서 · 협업/ }).click();

@@ -1672,6 +1672,29 @@ export default function Editor({ me }: { me: Me }) {
     }
   }, []);
 
+  // Release active edit lease immediately on tab close/reload using keepalive fetch
+  useEffect(() => {
+    const onPageHide = () => {
+      const held = leaseRef.current;
+      const nid = selectedIdRef.current;
+      if (!held || !nid) return;
+      leaseRef.current = null;
+      void fetch(
+        `/api/v1/notes/${encodeURIComponent(nid)}/edit-leases/${encodeURIComponent(held.id)}`,
+        {
+          method: 'DELETE',
+          keepalive: true,
+          headers: {
+            'X-SynaLogue': '1',
+            'X-Edit-Lease': `${held.id}:${held.fencing}`,
+          },
+        },
+      ).catch(() => {});
+    };
+    window.addEventListener('pagehide', onPageHide);
+    return () => window.removeEventListener('pagehide', onPageHide);
+  }, []);
+
   const saveConflictDraft = useCallback(
     async (noteId: string, draftTitle: string, draftBody: string, baseVersion: number) => {
       const target = `${CONFLICT_PREFIX}${noteId}`;
