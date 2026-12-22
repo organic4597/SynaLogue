@@ -642,9 +642,40 @@ export function AppShellFrame({
             >
               <Bell size={18} aria-hidden="true" />
               {unreadCount > 0 && (
-                <span className="topbar-bell-dot" aria-hidden="true" />
+                <span className="topbar-bell-badge tabular" aria-hidden="true">
+                  {unreadCount > 99 ? "99+" : unreadCount}
+                </span>
               )}
             </button>
+
+            <button
+              type="button"
+              className="ghost icon-btn topbar-theme-btn"
+              onClick={() => {
+                const next = mode === "dark" ? "light" : "dark";
+                toggleMode();
+                api("/me/preferences", "PATCH", { theme: next }).catch(() => {});
+              }}
+              aria-label={mode === "dark" ? "라이트 모드로 전환" : "다크 모드로 전환"}
+              title={mode === "dark" ? "라이트 모드" : "다크 모드"}
+            >
+              {mode === "dark" ? (
+                <Sun size={17} aria-hidden="true" />
+              ) : (
+                <Moon size={17} aria-hidden="true" />
+              )}
+            </button>
+
+            {isServerSpace && activeServerObj && (
+              <button
+                type="button"
+                className="topbar-new-task-btn"
+                onClick={() => window.dispatchEvent(new CustomEvent("synalogue:new-task"))}
+              >
+                <Plus size={14} aria-hidden="true" />
+                <span>새 작업</span>
+              </button>
+            )}
           </div>
         </div>
 
