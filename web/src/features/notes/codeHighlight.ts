@@ -14,6 +14,7 @@ const KEYWORDS = new Set([
   'SELECT', 'FROM', 'WHERE', 'JOIN', 'LEFT', 'RIGHT', 'INNER', 'ON', 'AND', 'OR', 'NOT',
   'INSERT', 'INTO', 'VALUES', 'UPDATE', 'SET', 'DELETE', 'CREATE', 'TABLE', 'ALTER', 'DROP',
   'ORDER', 'BY', 'GROUP', 'LIMIT', 'AS', 'CASE', 'WHEN', 'THEN', 'END', 'NULL', 'EXISTS',
+  'TASK', 'TABLE', 'LIST', 'CALENDAR', 'SORT', 'ASC', 'DESC', 'FLATTEN', 'WITHOUT', 'ID',
   'select', 'from', 'where', 'join', 'insert', 'into', 'values', 'update', 'set', 'delete',
   'create', 'table', 'order', 'group', 'limit', 'sudo', 'export', 'echo', 'cd', 'ls', 'curl',
   'git', 'docker', 'cargo', 'npm', 'npx', 'python3', 'systemctl', 'ssh', 'scp', 'fi', 'then',

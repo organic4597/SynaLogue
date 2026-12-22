@@ -646,3 +646,145 @@ test('v0.9.1: 옵시디언 파일 탐색기, 양끝 드래그 너비 조절, 더
   await expect(previewBlocks.first().locator('.md-code-lang')).toHaveText('TypeScript');
   await expect(previewBlocks.first().locator('.tok-keyword')).toHaveCount(1);
 });
+
+test('v0.9.2: 옵시디언 임베드·위키링크 바로가기·중복 생성 방지·표 100% 너비 및 HTML no-cache 검증', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1100 });
+  await signup(page.request, '링크테스터');
+
+  // Verify index.html sends Cache-Control: no-cache
+  const rootRes = await page.request.get(`${BASE}/`);
+  expect(rootRes.headers()['cache-control']).toBe('no-cache');
+
+  const todoNote = (await post(page.request, 'notes', {
+    title: '할 일',
+    body: '# 전체 할 일\n기존 할 일 문서 본문입니다.',
+  })) as { id: string };
+  const wakeNote = (await post(page.request, 'notes', {
+    title: '2026-07-16-전화AI-웨이크',
+    body: '# 전화 AI + 웨이크\n기존 계획서 본문입니다.',
+  })) as { id: string };
+  const startNote = (await post(page.request, 'notes', {
+    title: '시작하기',
+    body: '# 시작하기\n폴더 안내 문서입니다.',
+  })) as { id: string };
+  const layoutNote = (await post(page.request, 'notes', {
+    title: 'wiki-folder-layout',
+    body: '# 폴더 규약\n에이전트 폴더 규약입니다.',
+  })) as { id: string };
+
+  const homeBody = [
+    '# 🏠 Home',
+    '',
+    '## 🚧 프로젝트',
+    '![[Projects.base]]',
+    '',
+    '## ✅ 열린 할 일',
+    '[[00-홈/할 일|전체 할 일 모아보기]]',
+    '```dataview',
+    'TASK',
+    'WHERE !completed',
+    '  AND !contains(file.path, "99-관리/")',
+    'SORT file.mtime DESC',
+    'LIMIT 15',
+    '```',
+    '',
+    '## 표 테스트',
+    '| 무엇을 | 어디 |',
+    '|--------|------|',
+    '| **전화 AI + 웨이크 계획서** | [[01-프로젝트/입력·음성·기기/전화 AI/2026-07-16-전화AI-웨이크]] |',
+    '| 사람용 폴더 안내 | [[00-홈/기존안내/시작하기]] |',
+    '| 에이전트용 폴더 규약 (참고) | [[03-자료/지식/concepts/hermes-ops/wiki-folder-layout]] |',
+  ].join('\n');
+
+  const homeNote = (await post(page.request, 'notes', {
+    title: 'Home.md',
+    body: homeBody,
+  })) as { id: string };
+  void startNote;
+  void layoutNote;
+
+  const initialCount = (
+    (await (await page.request.get(`${API}/notes?summary=1`, { headers: HEADERS })).json()) as unknown[]
+  ).length;
+
+  await page.goto(`${BASE}/#문서`);
+  await page.locator(`.vault-tree-file[data-vault-note-id="${homeNote.id}"]`).click();
+  await expect(page.locator('.cm-content').first()).toContainText('프로젝트');
+
+  // 1. Edit mode: ![[Projects.base]] renders as clean .md-embed-chip (no dangling !), alias shows only label
+  const editEmbed = page.locator('.cm-content .md-embed-chip').first();
+  await expect(editEmbed).toBeVisible();
+  await expect(editEmbed.locator('.md-embed-badge')).toHaveText('BASE');
+  await expect(editEmbed.locator('.md-embed-label')).toHaveText('Projects.base');
+
+  const editWiki = page.locator('.cm-content .md-wikilink-btn', { hasText: '전체 할 일 모아보기' });
+  await expect(editWiki).toBeVisible();
+  await expect(editWiki).not.toContainText('00-홈/');
+
+  // 2. Edit mode table fills 100% of .cm-live-table-wrap (zero trailing right gap)
+  const liveTableGap = await page.evaluate(() => {
+    const wrap = document.querySelector('.cm-live-table-wrap') as HTMLElement | null;
+    const tbl = document.querySelector('.cm-live-table') as HTMLElement | null;
+    if (!wrap || !tbl) return 999;
+    return Math.abs(wrap.clientWidth - tbl.getBoundingClientRect().width);
+  });
+  expect(liveTableGap).toBeLessThanOrEqual(2);
+
+  // Capture AFTER Edit screenshot if requested
+  if (process.env.CAPTURE_AFTER_SHOTS === '1') {
+    await page.locator('.writing-page').first().screenshot({ path: '/tmp/home-edit-after.png' });
+  }
+
+  // 3. Clicking wikilink in Edit mode navigates directly to existing note without duplicating
+  await editWiki.click();
+  await expect(page.locator('.cm-content').first()).toContainText('기존 할 일 문서 본문입니다.');
+  await expect(page.locator(`.vault-tree-file[data-vault-note-id="${todoNote.id}"]`)).toHaveClass(/is-selected/);
+
+  // Navigate back to Home.md and click wikilink INSIDE the live table
+  await page.locator(`.vault-tree-file[data-vault-note-id="${homeNote.id}"]`).click();
+  await expect(page.locator('.cm-live-table')).toBeVisible();
+  await page.locator('.cm-live-table .md-wikilink-btn', { hasText: '2026-07-16-전화AI-웨이크' }).click();
+  await expect(page.locator('.cm-content').first()).toContainText('기존 계획서 본문입니다.');
+  await expect(page.locator(`.vault-tree-file[data-vault-note-id="${wakeNote.id}"]`)).toHaveClass(/is-selected/);
+
+  // 4. Preview mode checks: zero broken <img>, full-width table, compact link height, no duplicate on click
+  await page.locator(`.vault-tree-file[data-vault-note-id="${homeNote.id}"]`).click();
+  await page.getByRole('button', { name: '미리보기', exact: true }).click();
+  await expect(page.locator('.md-preview')).toBeVisible();
+  const previewOverflow = await page.locator('.md-preview').evaluate((el) => {
+    const cs = getComputedStyle(el);
+    return { overflowY: cs.overflowY, maxHeight: cs.maxHeight };
+  });
+  expect(previewOverflow.overflowY).toBe('visible');
+  expect(previewOverflow.maxHeight).toBe('none');
+  await expect(page.locator('.md-preview img')).toHaveCount(0);
+  await expect(page.locator('.md-preview .md-embed-chip').first()).toContainText('Projects.base');
+
+  const previewTableGap = await page.evaluate(() => {
+    const wrap = document.querySelector('.md-preview .md-table-wrap') as HTMLElement | null;
+    const tbl = document.querySelector('.md-preview .md-preview-table') as HTMLElement | null;
+    if (!wrap || !tbl) return 999;
+    return Math.abs(wrap.clientWidth - tbl.getBoundingClientRect().width);
+  });
+  expect(previewTableGap).toBeLessThanOrEqual(2);
+
+  const previewWiki = page.locator('.md-preview .md-wikilink-btn', { hasText: '전체 할 일 모아보기' });
+  const linkBox = await previewWiki.boundingBox();
+  expect(linkBox).not.toBeNull();
+  expect(linkBox!.height).toBeLessThan(34);
+
+  if (process.env.CAPTURE_AFTER_SHOTS === '1') {
+    await page.locator('.writing-page').first().screenshot({ path: '/tmp/home-preview-after.png' });
+  }
+
+  // Clicking ![[Projects.base]] must NOT create a duplicate note
+  await page.locator('.md-preview .md-embed-chip').first().click();
+  // Clicking wikilink in Preview must open existing note, NOT create a duplicate
+  await previewWiki.click();
+  await expect(page.locator('.md-preview')).toContainText('기존 할 일 문서 본문입니다.');
+
+  const finalCount = (
+    (await (await page.request.get(`${API}/notes?summary=1`, { headers: HEADERS })).json()) as unknown[]
+  ).length;
+  expect(finalCount).toBe(initialCount);
+});

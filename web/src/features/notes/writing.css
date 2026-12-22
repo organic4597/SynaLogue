@@ -748,8 +748,11 @@ mark.md-highlight {
 }
 
 .cm-live-table {
+  display: table !important;
   width: 100%;
+  table-layout: auto;
   border-collapse: collapse;
+  overflow: visible !important;
   font-size: 0.92rem;
 }
 
@@ -1295,3 +1298,235 @@ mark.md-highlight {
 [data-theme="dark"] .tok-fn      { color: #c4b5fd; }
 [data-theme="dark"] .tok-prop    { color: #5eead4; }
 [data-theme="dark"] .tok-flag    { color: #fcd34d; }
+
+/* ==========================================================================
+   Obsidian WikiLink, Embed Chips & Full-Width Tables (v0.9.2)
+   ========================================================================== */
+.md-table-wrap {
+  margin: 0.65rem 0;
+  overflow-x: auto;
+  border: 1px solid var(--syna-border-strong);
+  border-radius: 10px;
+  background: var(--syna-bg-surface);
+}
+
+.md-preview table,
+.md-preview-table {
+  display: table !important;
+  width: 100% !important;
+  table-layout: auto;
+  border-collapse: collapse;
+  overflow: visible !important;
+  margin: 0;
+  font-size: 0.92rem;
+}
+
+.md-preview-table th,
+.md-preview-table td {
+  padding: 0.55rem 0.8rem;
+  text-align: left;
+  vertical-align: middle;
+  border: 0;
+  border-bottom: 1px solid var(--syna-border);
+  border-right: 1px solid var(--syna-border);
+}
+
+.md-preview-table th:last-child,
+.md-preview-table td:last-child {
+  border-right: 0;
+}
+
+.md-preview-table th {
+  background: var(--syna-bg-subtle);
+  font-weight: 640;
+  color: var(--syna-ink);
+}
+
+.md-preview-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.cm-live-table th,
+.cm-live-table td {
+  border-left: 0;
+  border-top: 0;
+  border-right: 1px solid var(--syna-border);
+  vertical-align: middle;
+}
+
+.cm-live-table th:last-child,
+.cm-live-table td:last-child {
+  border-right: 0;
+}
+
+/* Crisp Notion/Obsidian-style clickable WikiLink (overrides global button min-height) */
+button.md-wikilink-btn {
+  display: inline;
+  min-width: 0;
+  min-height: 0 !important;
+  height: auto !important;
+  padding: 0.08em 0.36em !important;
+  margin: 0 0.06em;
+  border: 0 !important;
+  border-radius: 5px;
+  box-shadow: none !important;
+  background: color-mix(in srgb, #3b6fd8 9%, transparent) !important;
+  color: #1f4ea8 !important;
+  font: inherit;
+  font-size: 0.95em;
+  font-weight: 520;
+  line-height: 1.45;
+  text-align: left;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, #3b6fd8 36%, transparent);
+  text-underline-offset: 3px;
+  text-decoration-thickness: 1px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  transition: background 120ms ease, text-decoration-color 120ms ease, color 120ms ease;
+}
+
+button.md-wikilink-btn:hover {
+  background: color-mix(in srgb, #3b6fd8 16%, transparent) !important;
+  text-decoration-color: currentColor;
+}
+
+button.md-wikilink-btn.is-unresolved {
+  background: transparent !important;
+  color: var(--syna-ink-muted) !important;
+  text-decoration: underline dotted;
+  text-decoration-color: color-mix(in srgb, var(--syna-ink-muted) 55%, transparent);
+  font-weight: 480;
+}
+
+button.md-wikilink-btn.is-unresolved:hover {
+  background: var(--syna-bg-hover) !important;
+  color: var(--syna-ink-secondary) !important;
+}
+
+[data-theme="dark"] button.md-wikilink-btn {
+  background: color-mix(in srgb, #6ea8fe 13%, transparent) !important;
+  color: #93c5fd !important;
+  text-decoration-color: color-mix(in srgb, #93c5fd 38%, transparent);
+}
+
+[data-theme="dark"] button.md-wikilink-btn:hover {
+  background: color-mix(in srgb, #6ea8fe 22%, transparent) !important;
+  color: #bfdbfe !important;
+}
+
+[data-theme="dark"] button.md-wikilink-btn.is-unresolved {
+  background: transparent !important;
+  color: var(--syna-ink-muted) !important;
+}
+
+.md-wikilink-raw {
+  color: #1f4ea8;
+  background: color-mix(in srgb, #3b6fd8 8%, transparent);
+  border-radius: 4px;
+  padding: 0 2px;
+}
+
+[data-theme="dark"] .md-wikilink-raw {
+  color: #93c5fd;
+  background: color-mix(in srgb, #6ea8fe 12%, transparent);
+}
+
+/* Obsidian Embed Pill (![[Projects.base]], ![[Note]]) */
+button.md-embed-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 0 !important;
+  height: auto !important;
+  padding: 3px 9px 3px 6px !important;
+  margin: 2px 0;
+  border: 1px solid var(--syna-border-strong) !important;
+  border-radius: 7px;
+  box-shadow: none !important;
+  background: var(--syna-bg-subtle) !important;
+  color: var(--syna-ink-secondary) !important;
+  font: inherit;
+  font-size: 0.85em;
+  line-height: 1.35;
+  cursor: pointer;
+  vertical-align: middle;
+  transition: border-color 120ms ease, background 120ms ease, color 120ms ease;
+}
+
+button.md-embed-chip:hover {
+  border-color: var(--syna-border-input) !important;
+  background: var(--syna-bg-hover) !important;
+  color: var(--syna-ink) !important;
+}
+
+.md-embed-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--syna-bg-muted);
+  color: var(--syna-ink-muted);
+  font-family: var(--syna-font-mono);
+  font-size: 0.68rem;
+  font-weight: 650;
+  letter-spacing: 0.03em;
+}
+
+button.md-embed-chip.is-resolved .md-embed-badge {
+  background: color-mix(in srgb, #3b6fd8 14%, transparent);
+  color: #1f4ea8;
+}
+
+[data-theme="dark"] button.md-embed-chip.is-resolved .md-embed-badge {
+  background: color-mix(in srgb, #6ea8fe 18%, transparent);
+  color: #93c5fd;
+}
+
+.md-embed-label {
+  font-weight: 520;
+  overflow-wrap: anywhere;
+}
+
+/* Preview external links */
+.md-preview a.md-ext-link {
+  color: #1f4ea8;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, #3b6fd8 40%, transparent);
+  text-underline-offset: 3px;
+  text-decoration-thickness: 1px;
+}
+
+.md-preview a.md-ext-link:hover {
+  text-decoration-color: currentColor;
+}
+
+[data-theme="dark"] .md-preview a.md-ext-link {
+  color: #93c5fd;
+  text-decoration-color: color-mix(in srgb, #93c5fd 42%, transparent);
+}
+
+/* Standalone Preview mode flows with outer page scroll (no nested scrollbar) */
+.md-preview-flow {
+  overflow: visible !important;
+  max-height: none !important;
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+.writing-preview-title {
+  margin: 0 0 0.9rem;
+  padding: 0.25rem 0;
+  font: 750 2.25rem/1.35 var(--syna-font-sans);
+  letter-spacing: -0.03em;
+  color: var(--syna-ink);
+}
+
+@media (max-width: 700px) {
+  .writing-preview-title {
+    font-size: 1.8rem;
+  }
+}
