@@ -1,11 +1,32 @@
 import ServerSettings, { preferredChannel } from './ServerSettings';
 import { Badge } from '@astryxdesign/core/Badge';
-import { Bot } from 'lucide-react';
+import { Bot, CalendarRange, Undo2 } from 'lucide-react';
 import { ServerAgentsPanel, type ServerAgent } from '../agents/ServerAgentsPanel';
 import { TeamSkeleton } from './TeamSkeleton';
 import { TaskHandoffBox, type HandoffItem } from '../agents/TaskHandoffBox';
 import Teamfiles from "./Teamfiles";
 import Threads from "./Threads";
+import './planning/planning.css';
+import { TimelineDashboard } from './planning/TimelineDashboard';
+import { ProjectDetailView } from './planning/ProjectDetailView';
+import { TasksWorkspace } from './planning/TasksWorkspace';
+import { TeamWorkloadView } from './planning/TeamWorkloadView';
+import {
+  PROJECT_COLORS,
+  addDaysIso,
+  daysBetween,
+  formatMonthDay,
+  isTaskLate,
+  projectColor,
+  taskSpan,
+  todayIso,
+  type ActivityItem,
+  type ChecklistItem,
+  type PlanningMember,
+  type PlanningProject,
+  type PlanningTask,
+  type TaskPriority,
+} from './planning/types';
 import {
   useCallback,
   useEffect,
@@ -44,7 +65,7 @@ import { useWorkspaceShell } from '../../app/InspectorContext';
 
 type Visibility = 'restricted' | 'server_all';
 type TaskStatus = 'todo' | 'doing' | 'done';
-type ViewTab = 'chat' | 'tasks' | 'agents' | 'projects' | 'members';
+type ViewTab = 'timeline' | 'chat' | 'tasks' | 'agents' | 'projects' | 'members';
 
 export interface Server {
   id: string;
@@ -52,20 +73,8 @@ export interface Server {
   owner_id: string;
 }
 
-interface Member {
-  id: string;
-  username: string;
-  display_name: string;
-}
-
-interface Project {
-  id: string;
-  name: string;
-  visibility: Visibility;
-  quota: number;
-  member_ids: string[];
-  archived: boolean;
-}
+type Member = PlanningMember;
+type Project = PlanningProject;
 
 interface Channel {
   id: string;
@@ -73,22 +82,14 @@ interface Channel {
   project_id: string | null;
 }
 
-interface Task {
-  id: string;
-  title: string;
-  channel_id: string;
-  message_id: string;
-  assignee_id: string | null;
-  due: string | null;
-  status: TaskStatus;
-  decision: boolean;
-}
+type Task = PlanningTask;
 
 export interface ServerDetail {
   members: Member[];
   projects: Project[];
   channels: Channel[];
   tasks: Task[];
+  activity?: ActivityItem[];
 }
 
 interface MessageAgent {
@@ -217,8 +218,77 @@ export default function Team({ me }: { me: Me }) {
   const [newProjectName, setNewProjectName] = useState('');
   const [newProjectVis, setNewProjectVis] = useState<Visibility | ''>('');
   const [newProjectQuota, setNewProjectQuota] = useState('');
+  const [newProjectColor, setNewProjectColor] = useState<string>(PROJECT_COLORS[0].hex);
+  const [newProjectClient, setNewProjectClient] = useState('');
+  const [newProjectShipDate, setNewProjectShipDate] = useState('');
   const [editingProjectId, setEditingProjectId] = useState<string | null>(null);
   const [draftMemberIds, setDraftMemberIds] = useState<string[]>([]);
+
+  // Loadstar Planning Studio states
+  const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
+  const [timelineMemberId, setTimelineMemberId] = useState<string | null>(null);
+  const [editingProjectMeta, setEditingProjectMeta] = useState<{
+    id: string;
+    name: string;
+    client: string;
+    color: string;
+    lead_id: string;
+    start_date: string;
+    target_ship_date: string;
+  } | null>(null);
+  const [quickTaskModal, setQuickTaskModal] = useState<{
+    title: string;
+    project_id: string;
+    assignee_id: string;
+    start_date: string;
+    due: string;
+    priority: TaskPriority;
+    weekly_hours: string;
+    checklistText: string;
+  } | null>(null);
+  const [undoToast, setUndoToast] = useState<{
+    label: string;
+    onUndo: () => Promise<void>;
+  } | null>(null);
+  const undoTimerRef = useRef<number | null>(null);
+
+  const openQuickTaskModal = useCallback(
+    (projectId?: string) => {
+      if (!selectedServerId) return;
+      const today = todayIso();
+      setQuickTaskModal({
+        title: '',
+        project_id: projectId ?? selectedProjectId ?? '',
+        assignee_id: me.id,
+        start_date: today,
+        due: addDaysIso(today, 5),
+        priority: 'medium',
+        weekly_hours: '8',
+        checklistText: '',
+      });
+    },
+    [selectedServerId, selectedProjectId, me.id],
+  );
+
+  useEffect(() => {
+    const onGlobalNewTask = () => openQuickTaskModal();
+    window.addEventListener('synalogue:new-task', onGlobalNewTask);
+    return () => window.removeEventListener('synalogue:new-task', onGlobalNewTask);
+  }, [openQuickTaskModal]);
+
+  useEffect(() => {
+    setSelectedProjectId(null);
+    setTimelineMemberId(null);
+  }, [selectedServerId]);
+
+  const showUndoToast = useCallback((label: string, onUndo: () => Promise<void>) => {
+    if (undoTimerRef.current) window.clearTimeout(undoTimerRef.current);
+    setUndoToast({ label, onUndo });
+    undoTimerRef.current = window.setTimeout(() => {
+      setUndoToast(null);
+      undoTimerRef.current = null;
+    }, 8000);
+  }, []);
 
   const [searchInput, setSearchInput] = useState('');
   const [appliedQuery, setAppliedQuery] = useState('');
@@ -352,6 +422,7 @@ export default function Team({ me }: { me: Me }) {
   const tasksByMessage = useMemo(() => {
     const map = new Map<string, Task[]>();
     for (const t of detail?.tasks ?? []) {
+      if (!t.message_id) continue;
       const list = map.get(t.message_id) ?? [];
       list.push(t);
       map.set(t.message_id, list);
@@ -729,9 +800,17 @@ export default function Team({ me }: { me: Me }) {
         name,
         visibility: newProjectVis,
         quota: quota * 1000000,
+        color: newProjectColor,
+        client: newProjectClient.trim(),
+        lead_id: me.id,
+        start_date: todayIso(),
+        target_ship_date: newProjectShipDate.trim() || null,
       });
       setNewProjectName('');
       setNewProjectQuota(''); setNewProjectVis('');
+      setNewProjectClient('');
+      setNewProjectShipDate('');
+      setNewProjectColor(PROJECT_COLORS[(detail?.projects.length ?? 0) % PROJECT_COLORS.length].hex);
       const updated = await loadDetail(selectedServerId, true);
       if (!updated) return;
       setCreation(null);
@@ -741,6 +820,71 @@ export default function Team({ me }: { me: Me }) {
       if (first) chooseChannel(first.id);
     } catch (err) {
       setError(errMsg(err, '프로젝트를 만들지 못했습니다.'));
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  async function handleSaveProjectMeta(e: FormEvent) {
+    e.preventDefault();
+    if (!selectedServerId || !editingProjectMeta) return;
+    const name = editingProjectMeta.name.trim();
+    if (!name) return;
+    setBusyKey('edit-project-meta');
+    setError(null);
+    try {
+      await api<Project>(
+        `/servers/${selectedServerId}/projects/${editingProjectMeta.id}`,
+        'PATCH',
+        {
+          name,
+          client: editingProjectMeta.client.trim(),
+          color: editingProjectMeta.color,
+          lead_id: editingProjectMeta.lead_id || null,
+          start_date: editingProjectMeta.start_date.trim() || null,
+          target_ship_date: editingProjectMeta.target_ship_date.trim() || null,
+        },
+      );
+      await loadDetail(selectedServerId, true);
+      setEditingProjectMeta(null);
+      setNotice(`프로젝트 "${name}" 정보를 업데이트했습니다.`);
+    } catch (err) {
+      setError(errMsg(err, '프로젝트 정보를 수정하지 못했습니다.'));
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  async function handleCreateQuickTask(e: FormEvent) {
+    e.preventDefault();
+    if (!selectedServerId || !quickTaskModal) return;
+    const title = quickTaskModal.title.trim();
+    if (!title) return;
+    setBusyKey('create-quick-task');
+    setError(null);
+    try {
+      const checklist: ChecklistItem[] = quickTaskModal.checklistText
+        .split('\n')
+        .map((line) => line.trim())
+        .filter(Boolean)
+        .map((text) => ({ id: makeUuid(), text, done: false }));
+      const weeklyHours = Number(quickTaskModal.weekly_hours);
+      await api<Task>(`/servers/${selectedServerId}/tasks`, 'POST', {
+        title,
+        project_id: quickTaskModal.project_id || null,
+        assignee_id: quickTaskModal.assignee_id || null,
+        start_date: quickTaskModal.start_date.trim() || null,
+        due: quickTaskModal.due.trim() || null,
+        priority: quickTaskModal.priority,
+        weekly_hours: Number.isFinite(weeklyHours) && weeklyHours >= 0 ? weeklyHours : 8,
+        checklist,
+        decision: false,
+      });
+      await loadDetail(selectedServerId, true);
+      setQuickTaskModal(null);
+      setNotice(`새 작업 "${title}"을(를) 추가했습니다.`);
+    } catch (err) {
+      setError(errMsg(err, '작업을 추가하지 못했습니다.'));
     } finally {
       setBusyKey(null);
     }
@@ -962,8 +1106,114 @@ export default function Team({ me }: { me: Me }) {
             }
           : prev
       );
+      void loadDetail(selectedServerId, true);
     } catch (err) {
       setError(errMsg(err, '작업 상태를 변경하지 못했습니다.'));
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  async function handleToggleChecklistItem(task: Task, itemId: string) {
+    if (!selectedServerId) return;
+    const nextChecklist = (task.checklist ?? []).map((item) =>
+      item.id === itemId ? { ...item, done: !item.done } : item,
+    );
+    setBusyKey(`task-${task.id}`);
+    setError(null);
+    try {
+      const updated = await api<Task>(`/servers/${selectedServerId}/tasks/${task.id}`, 'PATCH', {
+        checklist: nextChecklist,
+      });
+      setDetail((prev) =>
+        prev
+          ? {
+              ...prev,
+              tasks: prev.tasks.map((t) => (t.id === updated.id ? updated : t)),
+            }
+          : prev,
+      );
+    } catch (err) {
+      setError(errMsg(err, '체크리스트를 업데이트하지 못했습니다.'));
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  async function handleShiftTask(task: Task, deltaDays: number) {
+    if (!selectedServerId || deltaDays === 0) return;
+    const prevSpan = taskSpan(task);
+    const prevStart = task.start_date ?? prevSpan.start;
+    const prevDue = task.due ?? prevSpan.end;
+    const nextStart = addDaysIso(prevStart, deltaDays);
+    const nextDue = addDaysIso(prevDue, deltaDays);
+    setBusyKey(`task-${task.id}`);
+    setError(null);
+    try {
+      const updated = await api<Task>(`/servers/${selectedServerId}/tasks/${task.id}`, 'PATCH', {
+        start_date: nextStart,
+        due: nextDue,
+      });
+      setDetail((prev) =>
+        prev
+          ? {
+              ...prev,
+              tasks: prev.tasks.map((t) => (t.id === updated.id ? updated : t)),
+            }
+          : prev,
+      );
+      const dirLabel = deltaDays > 0 ? `+${deltaDays}일` : `${deltaDays}일`;
+      showUndoToast(`"${task.title}" 일정을 ${dirLabel} 이동했습니다`, async () => {
+        const reverted = await api<Task>(
+          `/servers/${selectedServerId}/tasks/${task.id}`,
+          'PATCH',
+          {
+            start_date: prevStart,
+            due: prevDue,
+          },
+        );
+        setDetail((prev) =>
+          prev
+            ? {
+                ...prev,
+                tasks: prev.tasks.map((t) => (t.id === reverted.id ? reverted : t)),
+              }
+            : prev,
+        );
+        void loadDetail(selectedServerId, true);
+      });
+      void loadDetail(selectedServerId, true);
+    } catch (err) {
+      setError(errMsg(err, '일정을 이동하지 못했습니다.'));
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  async function handleUpdateMemberProfile(userId: string, roleTitle: string, dailyHours: number) {
+    if (!selectedServerId) return;
+    setBusyKey(`member-${userId}`);
+    setError(null);
+    try {
+      const updated = await api<Member>(
+        `/servers/${selectedServerId}/members/${userId}`,
+        'PATCH',
+        {
+          role_title: roleTitle,
+          daily_capacity_hours: dailyHours,
+        },
+      );
+      setDetail((prev) =>
+        prev
+          ? {
+              ...prev,
+              members: prev.members.map((m) => (m.id === updated.id ? { ...m, ...updated } : m)),
+            }
+          : prev,
+      );
+      setNotice(`${updated.display_name}님의 기준 근무시간을 저장했습니다.`);
+    } catch (err) {
+      setError(errMsg(err, '팀원 정보를 저장하지 못했습니다.'));
     } finally {
       setBusyKey(null);
     }
@@ -1019,10 +1269,37 @@ export default function Team({ me }: { me: Me }) {
   }
 
   function isTaskArchived(task: Task): boolean {
-    const ch = channelMap.get(task.channel_id);
+    if (task.project_id && projectMap.get(task.project_id)?.archived) return true;
+    const ch = task.channel_id ? channelMap.get(task.channel_id) : undefined;
     if (!ch?.project_id) return false;
     return Boolean(projectMap.get(ch.project_id)?.archived);
   }
+
+  // Next-to-ship project summary for sidebar tray mini card
+  const nextToShip = useMemo(() => {
+    if (!detail) return null;
+    const today = todayIso();
+    const candidates = detail.projects
+      .map((p, idx) => ({ p, idx }))
+      .filter(({ p }) => !p.archived)
+      .sort((a, b) => {
+        const ad = a.p.target_ship_date ?? '9999-12-31';
+        const bd = b.p.target_ship_date ?? '9999-12-31';
+        return ad.localeCompare(bd);
+      });
+    if (candidates.length === 0) return null;
+    const chosen = candidates.find(({ p }) => Boolean(p.target_ship_date)) ?? candidates[0];
+    const pTasks = detail.tasks.filter((t) => t.project_id === chosen.p.id);
+    const doneCount = pTasks.filter((t) => t.status === 'done').length;
+    const pct = pTasks.length > 0 ? Math.round((doneCount / pTasks.length) * 100) : 0;
+    const dLeft = chosen.p.target_ship_date ? daysBetween(today, chosen.p.target_ship_date) : null;
+    return {
+      project: chosen.p,
+      color: projectColor(chosen.p, chosen.idx),
+      pct,
+      dLeft,
+    };
+  }, [detail]);
 
   const serverFormsNode = (
     <div className="stack" style={{ gap: 8 }}>
@@ -1134,24 +1411,68 @@ export default function Team({ me }: { me: Me }) {
             </div>
             {publicChannels.map(channelButton)}
             {!publicChannels.length && <small className="muted">공통 채널 없음</small>}
-            <div className="tree-heading">프로젝트</div>
-            {detail.projects.map(proj => {
+            <div className="tree-heading">
+              프로젝트
+              {isOwner && (
+                <button
+                  type="button"
+                  className="ghost icon-btn"
+                  aria-label="프로젝트 추가"
+                  title="프로젝트 추가"
+                  onClick={() => startCreation('project')}
+                >
+                  <Plus size={16} />
+                </button>
+              )}
+            </div>
+            {detail.projects.map((proj, pIdx) => {
               const channels = channelsByProject.get(proj.id) ?? [];
               const open = !!expanded[proj.id];
               const Icon = proj.archived ? Archive : open ? FolderOpen : Folder;
+              const pColor = projectColor(proj, pIdx);
+              const lateCnt = detail.tasks.filter(
+                (t) => t.project_id === proj.id && isTaskLate(t),
+              ).length;
               return (
                 <div key={proj.id} className="project-branch">
                   <div className="project-row">
                     <button type="button" className="project-toggle" aria-expanded={open}
                       aria-controls={`channels-${proj.id}`} title={proj.name}
                       aria-label={`${proj.name}${proj.archived ? ' (보관됨)' : ''}${proj.visibility === 'restricted' ? ' (제한됨)' : ''}`}
-                      data-active={selectedProject?.id === proj.id && activeTab === 'chat'}
+                      data-active={
+                        (selectedProject?.id === proj.id && activeTab === 'chat') ||
+                        (activeTab === 'projects' && selectedProjectId === proj.id)
+                      }
                       onClick={() => setExpanded(prev => ({ ...prev, [proj.id]: !open }))}>
                       <ChevronRight size={14} aria-hidden="true" />
-                      <Icon size={16} aria-hidden="true" />
+                      <span
+                        className="ls-dot"
+                        style={{ background: pColor }}
+                        aria-hidden="true"
+                      />
+                      <Icon size={15} aria-hidden="true" />
                       <span className="tray-channel-name">{proj.name}</span>
                       {proj.visibility === 'restricted' && <Lock size={12} aria-hidden="true" />}
-                      <small>{proj.archived ? '보관됨' : channels.length}</small>
+                      {lateCnt > 0 ? (
+                        <span className="ls-tray-late-badge tabular" title={`지연 작업 ${lateCnt}건`}>
+                          {lateCnt}
+                        </span>
+                      ) : (
+                        <small>{proj.archived ? '보관됨' : channels.length}</small>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      className="ghost icon-btn"
+                      aria-label={`${proj.name} 대시보드 열기`}
+                      title={`${proj.name} 대시보드 열기`}
+                      onClick={() => {
+                        setSelectedProjectId(proj.id);
+                        setActiveTab('projects');
+                        closeMobileDrawer();
+                      }}
+                    >
+                      <CalendarRange size={13} aria-hidden="true" />
                     </button>
                     {isOwner && !proj.archived && <button type="button" className="ghost icon-btn"
                       aria-label={`${proj.name}에 채널 추가`} title={`${proj.name}에 채널 추가`}
@@ -1168,6 +1489,52 @@ export default function Team({ me }: { me: Me }) {
               onClick={() => startCreation('project')}><Plus size={15} /> 프로젝트 만들기</button>}
             {!isOwner && !detail.projects.length && <small className="muted">참여 중인 프로젝트 없음</small>}
           </nav>
+
+          {nextToShip && (
+            <button
+              type="button"
+              className="ls-next-ship-card"
+              onClick={() => {
+                setSelectedProjectId(nextToShip.project.id);
+                setActiveTab('projects');
+                closeMobileDrawer();
+              }}
+            >
+              <div className="ls-next-ship-ring" aria-hidden="true">
+                <svg viewBox="0 0 40 40" width="40" height="40">
+                  <circle cx="20" cy="20" r="16" className="ls-ring-bg" />
+                  <circle
+                    cx="20"
+                    cy="20"
+                    r="16"
+                    className="ls-ring-fg"
+                    style={{
+                      stroke: nextToShip.color,
+                      strokeDasharray: `${(nextToShip.pct / 100) * 100.5} 100.5`,
+                    }}
+                  />
+                </svg>
+                <span className="ls-ring-pct tabular">{nextToShip.pct}%</span>
+              </div>
+              <div className="ls-next-ship-meta">
+                <span className="ls-next-ship-kicker">다음 출시</span>
+                <strong className="ls-next-ship-name">{nextToShip.project.name}</strong>
+                <span className="ls-next-ship-sub tabular">
+                  {nextToShip.project.target_ship_date
+                    ? `${formatMonthDay(nextToShip.project.target_ship_date)} · ${
+                        nextToShip.dLeft !== null
+                          ? nextToShip.dLeft < 0
+                            ? `D+${Math.abs(nextToShip.dLeft)}`
+                            : nextToShip.dLeft === 0
+                              ? 'D-Day'
+                              : `D-${nextToShip.dLeft}`
+                          : ''
+                      }`
+                    : '출시일 미정'}
+                </span>
+              </div>
+            </button>
+          )}
         </div>
       )}
     </div>
@@ -1202,6 +1569,26 @@ export default function Team({ me }: { me: Me }) {
               </select></label>
               <label>프로젝트 저장 한도 (MB)<input type="number" min={1} max={9007199254} required
                 value={newProjectQuota} onChange={e => setNewProjectQuota(e.target.value)} /></label>
+              <label>클라이언트 / 구분 (선택)<input type="text" placeholder="예: 내부 제품, 고객사명"
+                value={newProjectClient} onChange={e => setNewProjectClient(e.target.value)} /></label>
+              <label>목표 출시일 (선택)<input type="date"
+                value={newProjectShipDate} onChange={e => setNewProjectShipDate(e.target.value)} /></label>
+              <div className="stack" style={{ gap: 6 }}>
+                <span style={{ fontSize: 13, fontWeight: 600 }}>프로젝트 테마 컬러</span>
+                <div className="row" style={{ gap: 8 }}>
+                  {PROJECT_COLORS.map((c) => (
+                    <button
+                      key={c.hex}
+                      type="button"
+                      className={`ls-color-swatch${newProjectColor === c.hex ? ' is-selected' : ''}`}
+                      style={{ background: c.hex }}
+                      aria-label={`${c.label} 컬러`}
+                      title={c.label}
+                      onClick={() => setNewProjectColor(c.hex)}
+                    />
+                  ))}
+                </div>
+              </div>
               <small className="muted">프로젝트 안에 기본 채널이 함께 만들어집니다.</small>
             </> : <>
               <label>새 채널 이름<input autoFocus required value={newChannelName}
@@ -1242,11 +1629,32 @@ export default function Team({ me }: { me: Me }) {
                 <button
                   type="button"
                   role="tab"
+                  aria-selected={activeTab === 'timeline'}
+                  className={activeTab === 'timeline' ? 'selected' : undefined}
+                  onClick={() => setActiveTab('timeline')}
+                >
+                  <CalendarRange size={14} /> 타임라인
+                </button>
+                <button
+                  type="button"
+                  role="tab"
                   aria-selected={activeTab === 'chat'}
                   className={activeTab === 'chat' ? 'selected' : undefined}
                   onClick={() => setActiveTab('chat')}
                 >
                   <Hash size={14} /> 채팅
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === 'projects'}
+                  className={activeTab === 'projects' ? 'selected' : undefined}
+                  onClick={() => {
+                    setSelectedProjectId(null);
+                    setActiveTab('projects');
+                  }}
+                >
+                  <Folder size={14} /> 프로젝트 ({detail?.projects.length ?? 0})
                 </button>
                 <button
                   type="button"
@@ -1260,29 +1668,20 @@ export default function Team({ me }: { me: Me }) {
                 <button
                   type="button"
                   role="tab"
+                  aria-selected={activeTab === 'members'}
+                  className={activeTab === 'members' ? 'selected' : undefined}
+                  onClick={() => setActiveTab('members')}
+                >
+                  <Users size={14} /> 팀 리소스 ({detail?.members.length ?? 0})
+                </button>
+                <button
+                  type="button"
+                  role="tab"
                   aria-selected={activeTab === 'agents'}
                   className={activeTab === 'agents' ? 'selected' : undefined}
                   onClick={() => setActiveTab('agents')}
                 >
                   <Bot size={14} /> 에이전트 ({serverAgents.length})
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={activeTab === 'projects'}
-                  className={activeTab === 'projects' ? 'selected' : undefined}
-                  onClick={() => setActiveTab('projects')}
-                >
-                  <Folder size={14} /> {isOwner ? '프로젝트 관리' : '프로젝트 목록'}
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={activeTab === 'members'}
-                  className={activeTab === 'members' ? 'selected' : undefined}
-                  onClick={() => setActiveTab('members')}
-                >
-                  <Users size={14} /> 멤버 · 초대 ({detail?.members.length ?? 0})
                 </button>
               </div>
 
@@ -1625,104 +2024,47 @@ export default function Team({ me }: { me: Me }) {
               </div>
             )}
 
-            {activeTab === 'tasks' && (
-              <div className="stack">
-                <div className="panel row">
-                  <select
-                    value={taskFilterType}
-                    onChange={(e) =>
-                      setTaskFilterType(e.target.value as 'all' | 'task' | 'decision')
-                    }
-                    aria-label="유형 필터"
-                  >
-                    <option value="all">전체 유형</option>
-                    <option value="task">작업만</option>
-                    <option value="decision">결정만</option>
-                  </select>
-                  <select
-                    value={taskFilterStatus}
-                    onChange={(e) =>
-                      setTaskFilterStatus(e.target.value as 'all' | TaskStatus)
-                    }
-                    aria-label="상태 필터"
-                  >
-                    <option value="all">전체 상태</option>
-                    <option value="todo">할 일</option>
-                    <option value="doing">진행 중</option>
-                    <option value="done">완료</option>
-                  </select>
-                  <label className="row">
-                    <input
-                      type="checkbox"
-                      checked={taskFilterChannelOnly}
-                      onChange={(e) => setTaskFilterChannelOnly(e.target.checked)}
-                    />
-                    현재 채널만 보기
-                  </label>
-                </div>
+            {activeTab === 'timeline' && selectedServer && detail && (
+              <div className="scroll">
+                <TimelineDashboard
+                  displayName={me.display_name || me.username}
+                  members={detail.members}
+                  projects={detail.projects}
+                  tasks={detail.tasks}
+                  selectedMemberId={timelineMemberId}
+                  onSelectMemberId={setTimelineMemberId}
+                  onOpenProject={(pid) => {
+                    setSelectedProjectId(pid);
+                    setActiveTab('projects');
+                  }}
+                  onShiftTask={(task, delta) => void handleShiftTask(task, delta)}
+                  onOpenNewTask={(pid) => openQuickTaskModal(pid)}
+                />
+              </div>
+            )}
 
-                <div className="panel scroll stack" aria-label="작업 및 결정 목록">
-                  {filteredTasks.length === 0 ? (
-                    <p className="muted">
-                      표시할 작업이나 결정이 없습니다. 채팅 메시지에서 등록할 수 있습니다.
-                    </p>
-                  ) : (
-                    filteredTasks.map((t) => {
-                      const ch = channelMap.get(t.channel_id);
-                      const archived = isTaskArchived(t);
-                      return (
-                        <article key={t.id} className="panel stack">
-                          <div className="row">
-                            {t.decision ? <Flag size={14} /> : <CheckSquare size={14} />}
-                            <strong>{t.title}</strong>
-                            <small className="muted">{t.decision ? '결정' : '작업'}</small>
-                            {archived && <small className="danger">보관됨</small>}
-                          </div>
-                          <div className="row">
-                            <small className="muted">
-                              채널: #{ch?.name ?? '알 수 없음'} · 담당: {memberLabel(t.assignee_id)}
-                              {t.due ? ` · 마감: ${t.due}` : ''}
-                            </small>
-                            <select
-                              value={t.status}
-                              disabled={archived || busyKey === `task-${t.id}`}
-                              aria-label={`${t.title} 상태`}
-                              onChange={(e) =>
-                                void handleUpdateTaskStatus(t, e.target.value as TaskStatus)
-                              }
-                            >
-                              <option value="todo">할 일</option>
-                              <option value="doing">진행 중</option>
-                              <option value="done">완료</option>
-                            </select>
-                            <button
-                              type="button"
-                              onClick={() => jumpToMessage(t.channel_id, t.message_id)}
-                            >
-                              원본 메시지
-                            </button>
-                          </div>
-                          {selectedServer && (
-                            <TaskHandoffBox
-                              serverId={selectedServer.id}
-                              taskId={t.id}
-                              channelId={t.channel_id}
-                              disabled={archived}
-                              agents={serverAgents}
-                              handoffs={handoffs.filter((h) => h.task_id === t.id)}
-                              onChanged={() => {
-                                api<HandoffItem[]>(`/servers/${selectedServer.id}/handoffs`)
-                                  .then(setHandoffs)
-                                  .catch(() => {});
-                                window.dispatchEvent(new Event('sync'));
-                              }}
-                            />
-                          )}
-                        </article>
-                      );
-                    })
-                  )}
-                </div>
+            {activeTab === 'tasks' && selectedServer && detail && (
+              <div className="scroll">
+                <TasksWorkspace
+                  serverId={selectedServer.id}
+                  members={detail.members}
+                  projects={detail.projects}
+                  tasks={detail.tasks}
+                  serverAgents={serverAgents}
+                  handoffs={handoffs}
+                  busyKey={busyKey}
+                  onOpenNewTask={(pid) => openQuickTaskModal(pid)}
+                  onUpdateStatus={(task, status) => void handleUpdateTaskStatus(task, status)}
+                  onToggleChecklistItem={(task, itemId) =>
+                    void handleToggleChecklistItem(task, itemId)
+                  }
+                  onReloadHandoffs={() => {
+                    api<HandoffItem[]>(`/servers/${selectedServer.id}/handoffs`)
+                      .then(setHandoffs)
+                      .catch(() => {});
+                    window.dispatchEvent(new Event('sync'));
+                  }}
+                />
               </div>
             )}
 
@@ -1737,11 +2079,519 @@ export default function Team({ me }: { me: Me }) {
                 />
               </div>
             )}
-            {activeTab === 'projects' && projectsPanel()}
-            {activeTab === 'members' && membersPanel()}
+
+            {activeTab === 'projects' && selectedServer && detail && (
+              <div className="scroll">
+                {(() => {
+                  const activeProjIdx = selectedProjectId
+                    ? detail.projects.findIndex((p) => p.id === selectedProjectId)
+                    : -1;
+                  const activeProj = activeProjIdx >= 0 ? detail.projects[activeProjIdx] : null;
+                  if (activeProj) {
+                    return (
+                      <ProjectDetailView
+                        project={activeProj}
+                        projectIndex={activeProjIdx}
+                        members={detail.members}
+                        tasks={detail.tasks.filter((t) => t.project_id === activeProj.id)}
+                        activity={(detail.activity ?? []).filter(
+                          (a) => a.project_id === activeProj.id,
+                        )}
+                        isOwner={isOwner}
+                        onBack={() => setSelectedProjectId(null)}
+                        onEditProject={() =>
+                          setEditingProjectMeta({
+                            id: activeProj.id,
+                            name: activeProj.name,
+                            client: activeProj.client ?? '',
+                            color: projectColor(activeProj, activeProjIdx),
+                            lead_id: activeProj.lead_id ?? '',
+                            start_date: activeProj.start_date ?? '',
+                            target_ship_date: activeProj.target_ship_date ?? '',
+                          })
+                        }
+                        onOpenNewTask={() => openQuickTaskModal(activeProj.id)}
+                        onToggleTaskStatus={(task, next) =>
+                          void handleUpdateTaskStatus(task, next)
+                        }
+                        onToggleChecklistItem={(task, itemId) =>
+                          void handleToggleChecklistItem(task, itemId)
+                        }
+                        onShiftTask={(task, delta) => void handleShiftTask(task, delta)}
+                      />
+                    );
+                  }
+                  return (
+                    <div className="ls-page">
+                      <div className="ls-header">
+                        <div className="ls-header-left">
+                          <h2 className="ls-title">프로젝트</h2>
+                          <p className="ls-subtitle tabular">
+                            진행 중 {detail.projects.filter((p) => !p.archived).length}개 · 전체{' '}
+                            {detail.projects.length}개 프로젝트
+                          </p>
+                        </div>
+                        {isOwner && (
+                          <div className="ls-header-right">
+                            <button
+                              type="button"
+                              className="ls-btn-primary"
+                              onClick={() => startCreation('project')}
+                            >
+                              <Plus size={14} aria-hidden="true" /> 새 프로젝트
+                            </button>
+                          </div>
+                        )}
+                      </div>
+
+                      {detail.projects.length === 0 ? (
+                        <div className="ls-card ls-empty">
+                          등록된 프로젝트가 없습니다. 새 프로젝트를 만들어 일정과 리소스를 관리해 보세요.
+                        </div>
+                      ) : (
+                        <div className="ls-projects-hub-grid">
+                          {detail.projects.map((p, idx) => {
+                            const col = projectColor(p, idx);
+                            const pTasks = detail.tasks.filter((t) => t.project_id === p.id);
+                            const doneCnt = pTasks.filter((t) => t.status === 'done').length;
+                            const lateCnt = pTasks.filter((t) => isTaskLate(t)).length;
+                            const pct =
+                              pTasks.length > 0 ? Math.round((doneCnt / pTasks.length) * 100) : 0;
+                            const dLeft = p.target_ship_date
+                              ? daysBetween(todayIso(), p.target_ship_date)
+                              : null;
+                            return (
+                              <article key={p.id} className="ls-card ls-project-hub-card">
+                                <div className="ls-project-hub-top">
+                                  <div className="row" style={{ gap: 8 }}>
+                                    <span
+                                      className="ls-dot"
+                                      style={{ background: col }}
+                                      aria-hidden="true"
+                                    />
+                                    <span className="ls-client-pill" style={{ background: col }}>
+                                      {p.client || (p.visibility === 'restricted' ? '제한됨' : '전체')}
+                                    </span>
+                                    {p.archived && <span className="ls-late-badge">보관됨</span>}
+                                    {lateCnt > 0 && (
+                                      <span className="ls-late-badge tabular">{lateCnt} 지연</span>
+                                    )}
+                                  </div>
+                                  <span className="ls-hub-pct tabular">{pct}%</span>
+                                </div>
+
+                                <button
+                                  type="button"
+                                  className="ls-project-hub-title-btn"
+                                  onClick={() => setSelectedProjectId(p.id)}
+                                >
+                                  <h3>{p.name}</h3>
+                                </button>
+
+                                <div className="ls-progress-track">
+                                  <div
+                                    className="ls-progress-fill"
+                                    style={{ width: `${pct}%`, background: col }}
+                                  />
+                                </div>
+
+                                <div className="ls-project-hub-foot tabular">
+                                  <span>
+                                    작업 {doneCnt}/{pTasks.length} · 멤버 {p.member_ids.length}명
+                                  </span>
+                                  <span>
+                                    {p.target_ship_date
+                                      ? `${formatMonthDay(p.target_ship_date)} (${
+                                          dLeft !== null
+                                            ? dLeft < 0
+                                              ? `D+${Math.abs(dLeft)}`
+                                              : dLeft === 0
+                                                ? 'D-Day'
+                                                : `D-${dLeft}`
+                                            : ''
+                                        })`
+                                      : '출시일 미정'}
+                                  </span>
+                                </div>
+
+                                <div className="ls-project-hub-actions">
+                                  <button
+                                    type="button"
+                                    className="ls-quick-btn"
+                                    onClick={() => setSelectedProjectId(p.id)}
+                                  >
+                                    상세 대시보드 →
+                                  </button>
+                                  {isOwner && (
+                                    <button
+                                      type="button"
+                                      className="ls-quick-btn"
+                                      onClick={() =>
+                                        setEditingProjectMeta({
+                                          id: p.id,
+                                          name: p.name,
+                                          client: p.client ?? '',
+                                          color: col,
+                                          lead_id: p.lead_id ?? '',
+                                          start_date: p.start_date ?? '',
+                                          target_ship_date: p.target_ship_date ?? '',
+                                        })
+                                      }
+                                    >
+                                      편집
+                                    </button>
+                                  )}
+                                </div>
+                              </article>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+              </div>
+            )}
+
+            {activeTab === 'members' && selectedServer && detail && (
+              <div className="scroll">
+                <TeamWorkloadView
+                  meId={me.id}
+                  isOwner={isOwner}
+                  members={detail.members}
+                  projects={detail.projects}
+                  tasks={detail.tasks}
+                  inviteCode={inviteCode}
+                  copiedCode={copiedCode}
+                  busyKey={busyKey}
+                  onCreateInvite={() => void handleCreateInvite()}
+                  onCopyInvite={() => void handleCopyInvite()}
+                  onUpdateMemberProfile={handleUpdateMemberProfile}
+                  onShowOnTimeline={(memberId) => {
+                    setTimelineMemberId(memberId);
+                    setActiveTab('timeline');
+                  }}
+                />
+              </div>
+            )}
           </>
         )}
       </section>
+
+      {quickTaskModal && selectedServer && detail && createPortal(
+        <div
+          className="ls-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="quick-task-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !busyKey) setQuickTaskModal(null);
+          }}
+        >
+          <form className="ls-modal-card stack" onSubmit={(e) => void handleCreateQuickTask(e)}>
+            <div className="ls-modal-head">
+              <h3 id="quick-task-title">새 작업 추가</h3>
+              <button
+                type="button"
+                className="ghost icon-btn"
+                aria-label="닫기"
+                onClick={() => setQuickTaskModal(null)}
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <label>
+              작업 이름
+              <input
+                autoFocus
+                required
+                placeholder="예: 결제 웹훅 재시도 로직 구현"
+                value={quickTaskModal.title}
+                onChange={(e) =>
+                  setQuickTaskModal((prev) => (prev ? { ...prev, title: e.target.value } : prev))
+                }
+              />
+            </label>
+            <div className="ls-form-grid-2">
+              <label>
+                프로젝트
+                <select
+                  value={quickTaskModal.project_id}
+                  onChange={(e) =>
+                    setQuickTaskModal((prev) =>
+                      prev ? { ...prev, project_id: e.target.value } : prev,
+                    )
+                  }
+                >
+                  <option value="">서버 공통</option>
+                  {detail.projects
+                    .filter((p) => !p.archived)
+                    .map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                </select>
+              </label>
+              <label>
+                담당자
+                <select
+                  value={quickTaskModal.assignee_id}
+                  onChange={(e) =>
+                    setQuickTaskModal((prev) =>
+                      prev ? { ...prev, assignee_id: e.target.value } : prev,
+                    )
+                  }
+                >
+                  <option value="">미배정</option>
+                  {detail.members.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.display_name} (@{m.username})
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <div className="ls-form-grid-2">
+              <label>
+                시작일
+                <input
+                  type="date"
+                  value={quickTaskModal.start_date}
+                  onChange={(e) =>
+                    setQuickTaskModal((prev) =>
+                      prev ? { ...prev, start_date: e.target.value } : prev,
+                    )
+                  }
+                />
+              </label>
+              <label>
+                마감일
+                <input
+                  type="date"
+                  value={quickTaskModal.due}
+                  onChange={(e) =>
+                    setQuickTaskModal((prev) => (prev ? { ...prev, due: e.target.value } : prev))
+                  }
+                />
+              </label>
+            </div>
+            <div className="ls-form-grid-2">
+              <label>
+                우선순위
+                <select
+                  value={quickTaskModal.priority}
+                  onChange={(e) =>
+                    setQuickTaskModal((prev) =>
+                      prev ? { ...prev, priority: e.target.value as TaskPriority } : prev,
+                    )
+                  }
+                >
+                  <option value="high">높음 (HIGH)</option>
+                  <option value="medium">보통 (MID)</option>
+                  <option value="low">낮음 (LOW)</option>
+                </select>
+              </label>
+              <label>
+                주간 배정 공수 (시간/주)
+                <input
+                  type="number"
+                  min={0}
+                  max={80}
+                  step={0.5}
+                  value={quickTaskModal.weekly_hours}
+                  onChange={(e) =>
+                    setQuickTaskModal((prev) =>
+                      prev ? { ...prev, weekly_hours: e.target.value } : prev,
+                    )
+                  }
+                />
+              </label>
+            </div>
+            <label>
+              서브태스크 체크리스트 (줄바꿈으로 구분, 선택)
+              <textarea
+                rows={3}
+                placeholder={'API 스키마 정의\n단위 테스트 작성'}
+                value={quickTaskModal.checklistText}
+                onChange={(e) =>
+                  setQuickTaskModal((prev) =>
+                    prev ? { ...prev, checklistText: e.target.value } : prev,
+                  )
+                }
+              />
+            </label>
+            <div className="ls-modal-foot">
+              <button
+                type="button"
+                disabled={busyKey === 'create-quick-task'}
+                onClick={() => setQuickTaskModal(null)}
+              >
+                취소
+              </button>
+              <button
+                type="submit"
+                className="ls-btn-primary"
+                disabled={busyKey === 'create-quick-task' || !quickTaskModal.title.trim()}
+              >
+                작업 추가
+              </button>
+            </div>
+          </form>
+        </div>,
+        document.body,
+      )}
+
+      {editingProjectMeta && selectedServer && detail && createPortal(
+        <div
+          className="ls-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="edit-project-meta-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !busyKey) setEditingProjectMeta(null);
+          }}
+        >
+          <form className="ls-modal-card stack" onSubmit={(e) => void handleSaveProjectMeta(e)}>
+            <div className="ls-modal-head">
+              <h3 id="edit-project-meta-title">프로젝트 정보 편집</h3>
+              <button
+                type="button"
+                className="ghost icon-btn"
+                aria-label="닫기"
+                onClick={() => setEditingProjectMeta(null)}
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <label>
+              프로젝트 이름
+              <input
+                autoFocus
+                required
+                value={editingProjectMeta.name}
+                onChange={(e) =>
+                  setEditingProjectMeta((prev) =>
+                    prev ? { ...prev, name: e.target.value } : prev,
+                  )
+                }
+              />
+            </label>
+            <div className="ls-form-grid-2">
+              <label>
+                클라이언트 / 구분
+                <input
+                  value={editingProjectMeta.client}
+                  onChange={(e) =>
+                    setEditingProjectMeta((prev) =>
+                      prev ? { ...prev, client: e.target.value } : prev,
+                    )
+                  }
+                />
+              </label>
+              <label>
+                리드 담당자
+                <select
+                  value={editingProjectMeta.lead_id}
+                  onChange={(e) =>
+                    setEditingProjectMeta((prev) =>
+                      prev ? { ...prev, lead_id: e.target.value } : prev,
+                    )
+                  }
+                >
+                  <option value="">미지정</option>
+                  {detail.members.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.display_name} (@{m.username})
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <div className="ls-form-grid-2">
+              <label>
+                시작일
+                <input
+                  type="date"
+                  value={editingProjectMeta.start_date}
+                  onChange={(e) =>
+                    setEditingProjectMeta((prev) =>
+                      prev ? { ...prev, start_date: e.target.value } : prev,
+                    )
+                  }
+                />
+              </label>
+              <label>
+                목표 출시일
+                <input
+                  type="date"
+                  value={editingProjectMeta.target_ship_date}
+                  onChange={(e) =>
+                    setEditingProjectMeta((prev) =>
+                      prev ? { ...prev, target_ship_date: e.target.value } : prev,
+                    )
+                  }
+                />
+              </label>
+            </div>
+            <div className="stack" style={{ gap: 6 }}>
+              <span style={{ fontSize: 13, fontWeight: 600 }}>테마 컬러</span>
+              <div className="row" style={{ gap: 8 }}>
+                {PROJECT_COLORS.map((c) => (
+                  <button
+                    key={c.hex}
+                    type="button"
+                    className={`ls-color-swatch${editingProjectMeta.color === c.hex ? ' is-selected' : ''}`}
+                    style={{ background: c.hex }}
+                    aria-label={`${c.label} 컬러`}
+                    title={c.label}
+                    onClick={() =>
+                      setEditingProjectMeta((prev) =>
+                        prev ? { ...prev, color: c.hex } : prev,
+                      )
+                    }
+                  />
+                ))}
+              </div>
+            </div>
+            <div className="ls-modal-foot">
+              <button
+                type="button"
+                disabled={busyKey === 'edit-project-meta'}
+                onClick={() => setEditingProjectMeta(null)}
+              >
+                취소
+              </button>
+              <button
+                type="submit"
+                className="ls-btn-primary"
+                disabled={busyKey === 'edit-project-meta' || !editingProjectMeta.name.trim()}
+              >
+                저장
+              </button>
+            </div>
+          </form>
+        </div>,
+        document.body,
+      )}
+
+      {undoToast && createPortal(
+        <div className="ls-undo-toast" role="status" aria-live="polite">
+          <span>{undoToast.label}</span>
+          <button
+            type="button"
+            className="ls-undo-btn"
+            onClick={() => {
+              const fn = undoToast.onUndo;
+              setUndoToast(null);
+              void fn();
+            }}
+          >
+            <Undo2 size={13} aria-hidden="true" /> 실행 취소
+          </button>
+        </div>,
+        document.body,
+      )}
     </div>
   );
 
