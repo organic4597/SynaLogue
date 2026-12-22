@@ -576,3 +576,247 @@ mark.md-highlight {
   color: var(--syna-ink-subtle);
   text-align: center;
 }
+
+/* ==========================================================================
+   v0.7.2 Unmistakable Caret, Active-Line Guide & Live Template Block Widgets
+   ========================================================================== */
+.writing-body {
+  cursor: text;
+}
+
+.writing-body .cm-cursor,
+.writing-body .cm-dropCursor {
+  border-left: 2.2px solid var(--syna-ink) !important;
+  margin-left: -1px;
+}
+
+[data-theme="dark"] .writing-body .cm-cursor,
+[data-theme="dark"] .writing-body .cm-dropCursor {
+  border-left: 2.2px solid #f5f5f2 !important;
+}
+
+.writing-body .cm-editor .cm-activeLine {
+  background: color-mix(in srgb, var(--syna-ink) 4.2%, transparent);
+  border-radius: 5px;
+  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--syna-ink) 32%, transparent);
+  padding-inline: 8px !important;
+  margin-inline: -8px;
+}
+
+[data-theme="dark"] .writing-body .cm-editor .cm-activeLine {
+  background: rgb(255 255 255 / 0.05);
+  box-shadow: inset 2px 0 0 rgb(255 255 255 / 0.36);
+}
+
+/* Live Callout Widget (:::callout & Obsidian > [!TYPE]) */
+.cm-live-callout {
+  display: block;
+  margin: 0.55rem 0;
+  padding: 0.78rem 1rem;
+  border-radius: 10px;
+  border: 1px solid var(--syna-border-strong);
+  background: var(--syna-bg-subtle);
+  cursor: pointer;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.cm-live-callout:hover {
+  box-shadow: var(--syna-shadow-xs);
+}
+
+.cm-live-callout.is-info {
+  background: var(--syna-bg-subtle);
+  border-color: var(--syna-border-strong);
+}
+
+.cm-live-callout.is-tip {
+  background: var(--syna-success-bg);
+  border-color: var(--syna-success-border);
+}
+
+.cm-live-callout.is-warn {
+  background: var(--syna-warning-bg);
+  border-color: var(--syna-warning-border);
+}
+
+.cm-live-callout.is-danger {
+  background: var(--syna-danger-bg);
+  border-color: var(--syna-danger-border);
+}
+
+.cm-live-callout-head-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 0.3rem;
+  font-size: 0.92rem;
+}
+
+.cm-live-callout.is-info .cm-live-callout-head-row strong { color: var(--syna-ink); }
+.cm-live-callout.is-tip .cm-live-callout-head-row strong { color: var(--syna-success); }
+.cm-live-callout.is-warn .cm-live-callout-head-row strong { color: var(--syna-warning); }
+.cm-live-callout.is-danger .cm-live-callout-head-row strong { color: var(--syna-danger); }
+
+.cm-live-edit-hint {
+  font-size: 0.72rem;
+  color: var(--syna-ink-subtle);
+  opacity: 0;
+  transition: opacity 130ms ease;
+}
+
+.cm-live-callout:hover .cm-live-edit-hint {
+  opacity: 1;
+}
+
+.cm-live-edit-chip {
+  padding: 2px 8px;
+  min-height: 24px;
+  border-radius: 999px;
+  border: 1px solid var(--syna-border-strong);
+  background: var(--syna-bg-surface);
+  color: var(--syna-ink-secondary);
+  font-size: 0.72rem;
+  font-weight: 560;
+  cursor: pointer;
+}
+
+.cm-live-edit-chip:hover {
+  background: var(--syna-bg-hover);
+  color: var(--syna-ink);
+}
+
+/* Live Toggle Widget (:::toggle) */
+.cm-live-toggle {
+  display: block;
+  margin: 0.55rem 0;
+  padding: 0.65rem 0.95rem;
+  border-radius: 10px;
+  border: 1px solid var(--syna-border-strong);
+  background: var(--syna-bg-surface);
+}
+
+.cm-live-toggle-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-weight: 620;
+  font-size: 0.94rem;
+  cursor: pointer;
+}
+
+.cm-live-toggle-body {
+  margin-top: 0.5rem;
+  padding-top: 0.45rem;
+  border-top: 1px solid var(--syna-border);
+  cursor: pointer;
+}
+
+/* Live 2-Column Layout Widget (:::columns / :::col) */
+.cm-live-columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 12px;
+  margin: 0.65rem 0;
+  cursor: pointer;
+}
+
+.cm-live-column-card {
+  padding: 0.85rem 1rem;
+  border-radius: 10px;
+  border: 1px solid var(--syna-border-strong);
+  background: var(--syna-bg-subtle);
+  min-width: 0;
+  transition: border-color 140ms ease;
+}
+
+.cm-live-columns:hover .cm-live-column-card {
+  border-color: var(--syna-border-input);
+}
+
+/* Live GFM Table Widget */
+.cm-live-table-wrap {
+  margin: 0.65rem 0;
+  overflow-x: auto;
+  border-radius: 10px;
+  border: 1px solid var(--syna-border-strong);
+  background: var(--syna-bg-surface);
+  cursor: pointer;
+}
+
+.cm-live-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.92rem;
+}
+
+.cm-live-table th,
+.cm-live-table td {
+  padding: 0.5rem 0.75rem;
+  text-align: left;
+  border-bottom: 1px solid var(--syna-border);
+}
+
+.cm-live-table th {
+  background: var(--syna-bg-subtle);
+  font-weight: 650;
+  color: var(--syna-ink);
+}
+
+.cm-live-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+/* Live LaTeX Math Block Widget */
+.cm-live-math {
+  display: block;
+  margin: 0.6rem 0;
+  padding: 0.8rem 1rem;
+  border-radius: 10px;
+  border: 1px solid var(--syna-border);
+  background: var(--syna-bg-subtle);
+  text-align: center;
+  overflow-x: auto;
+  cursor: pointer;
+}
+
+.cm-live-math:hover {
+  border-color: var(--syna-border-input);
+}
+
+/* Mini Markdown Typography inside Live Widgets */
+.cm-mini-h1, .cm-mini-h2, .cm-mini-h3, .cm-mini-h4 {
+  margin: 0.15rem 0 0.4rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.4;
+}
+.cm-mini-h1 { font-size: 1.25rem; }
+.cm-mini-h2 { font-size: 1.08rem; }
+.cm-mini-h3 { font-size: 0.98rem; }
+.cm-mini-h4 { font-size: 0.92rem; }
+
+.cm-mini-p {
+  margin: 0.2rem 0;
+  line-height: 1.6;
+  font-size: 0.93rem;
+}
+
+.cm-mini-list {
+  margin: 0.2rem 0 0.3rem;
+  padding-left: 1.2rem;
+  line-height: 1.6;
+  font-size: 0.93rem;
+}
+
+.cm-mini-tasks {
+  list-style: none;
+  padding-left: 0;
+}
+
+.cm-mini-tasks li {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}

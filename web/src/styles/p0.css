@@ -1573,4 +1573,253 @@
       min-width: 196px;
     }
   }
+
+  /* ==========================================================================
+     v0.7.2 Authentic Moneta-for-Mac Gallery White + Impressionist Hero Craft
+     ========================================================================== */
+
+  /* Team Server Space: Monet Water Lilies Mist Slate & Deep Pond Teal */
+  .shell[data-space="server"] {
+    --syna-bg-canvas: #f8faf9;
+    --syna-bg-sidebar: #eef3f2;
+    --syna-bg-surface: #ffffff;
+    --syna-bg-subtle: #eff4f3;
+    --syna-bg-muted: #e2ecea;
+    --syna-bg-hover: #dde8e5;
+    --syna-bg-active: #dcebe8;
+    --syna-border: #d5e2df;
+    --syna-border-strong: #c5d6d2;
+    --syna-border-focus: var(--syna-server-accent);
+    --syna-accent: var(--syna-server-accent);
+    --syna-accent-hover: var(--syna-server-accent-hover);
+    --syna-accent-soft: var(--syna-server-accent-soft);
+    --syna-accent-ink: var(--syna-server-accent-ink);
+    --brand: var(--syna-server-accent);
+    --brand-button: var(--syna-server-accent);
+    --brand-hover: var(--syna-server-accent-hover);
+    --brand-soft: var(--syna-server-accent-soft);
+  }
+
+  [data-theme="dark"] .shell[data-space="server"] {
+    --syna-bg-canvas: #101616;
+    --syna-bg-sidebar: #151d1d;
+    --syna-bg-surface: #1a2424;
+    --syna-bg-subtle: #151d1d;
+    --syna-bg-muted: #1f2d2c;
+    --syna-bg-hover: #243534;
+    --syna-bg-active: #173330;
+    --syna-border: #283a38;
+    --syna-border-strong: #334a48;
+    --syna-border-focus: #8cd4cb;
+    --syna-accent: var(--syna-server-accent);
+    --syna-accent-hover: var(--syna-server-accent-hover);
+    --syna-accent-soft: var(--syna-server-accent-soft);
+    --syna-accent-ink: var(--syna-server-accent-ink);
+    --brand: #8cd4cb;
+  }
+
+  /* Moneta Impressionist Painterly Hero Card inside HomeView */
+  .home-launch.home-moneta-hero {
+    position: relative;
+    overflow: hidden;
+    padding: 30px 30px 26px;
+    border-radius: 16px;
+    border: 1px solid rgb(21 35 34 / 0.25);
+    background:
+      radial-gradient(110% 130% at 88% 18%, rgb(118 148 112 / 0.42) 0%, transparent 55%),
+      radial-gradient(95% 120% at 14% 86%, rgb(146 116 82 / 0.34) 0%, transparent 58%),
+      radial-gradient(85% 95% at 54% 48%, rgb(58 98 114 / 0.52) 0%, transparent 64%),
+      linear-gradient(125deg, #1b2d2b 0%, #243940 52%, #1d2a23 100%);
+    color: #ffffff;
+    box-shadow: 0 12px 32px rgb(15 24 23 / 0.14), inset 0 1px 0 rgb(255 255 255 / 0.14);
+    align-items: flex-end;
+    gap: 20px;
+  }
+
+  .home-moneta-hero .home-launch-meta {
+    color: rgb(255 255 255 / 0.78);
+    font-size: 0.84rem;
+    margin-bottom: 12px;
+  }
+
+  .home-moneta-hero .home-launch-avatar {
+    background: rgb(255 255 255 / 0.16);
+    color: #ffffff;
+    border: 1px solid rgb(255 255 255 / 0.28);
+  }
+
+  .home-serif-title {
+    margin: 0 !important;
+    font-family: var(--syna-font-serif);
+    font-weight: 500 !important;
+    font-size: clamp(1.55rem, 2.5vw, 2.05rem) !important;
+    line-height: 1.28 !important;
+    letter-spacing: -0.025em !important;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+
+  .home-serif-primary {
+    color: #ffffff;
+  }
+
+  .home-serif-secondary {
+    color: rgb(255 255 255 / 0.72);
+    font-size: 0.82em;
+  }
+
+  /* Moneta Signature Crisp Pure-White Pill CTA floating over Hero Banner */
+  .home-moneta-hero .home-launch-cta {
+    background: #ffffff;
+    color: #151515;
+    border-radius: 999px;
+    padding: 9px 18px;
+    min-height: 40px;
+    font-weight: 620;
+    box-shadow: 0 4px 14px rgb(0 0 0 / 0.18);
+  }
+
+  .home-moneta-hero .home-launch-cta:hover {
+    background: #f5f5f2;
+    color: #151515;
+    transform: translateY(-1px);
+  }
+
+  .home-moneta-hero .home-launch-secondary {
+    background: rgb(255 255 255 / 0.14);
+    color: #ffffff;
+    border-color: rgb(255 255 255 / 0.26);
+    border-radius: 999px;
+    padding: 9px 15px;
+    min-height: 40px;
+    backdrop-filter: blur(8px);
+  }
+
+  .home-moneta-hero .home-launch-secondary:hover {
+    background: rgb(255 255 255 / 0.22);
+    border-color: rgb(255 255 255 / 0.4);
+    color: #ffffff;
+  }
+
+  /* Moneta Soft Alabaster Grouped Cards ("Talk to Claude" pattern) */
+  .home-card-surface {
+    padding: 20px 22px;
+    border-radius: 16px;
+    background: var(--syna-bg-subtle);
+    border: 1px solid var(--syna-border);
+    box-shadow: var(--syna-shadow-xs);
+  }
+
+  .home-section-desc {
+    margin: 3px 0 0;
+    font-size: 0.83rem;
+    color: var(--syna-ink-muted);
+  }
+
+  .home-grouped-list {
+    display: flex;
+    flex-direction: column;
+    margin-top: 4px;
+  }
+
+  .home-grouped-list .home-entry {
+    border-radius: 0;
+    padding: 12px 6px;
+    border-top: 1px solid var(--syna-border);
+  }
+
+  .home-grouped-list .home-entry:first-child {
+    border-top: 1px solid var(--syna-border);
+  }
+
+  .home-grouped-list .home-entry:hover {
+    background: color-mix(in srgb, var(--syna-bg-surface) 75%, transparent);
+    border-radius: 8px;
+  }
+
+  /* Right-aligned Moneta crisp white pill action button */
+  .home-entry-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 4px 10px;
+    border-radius: 7px;
+    border: 1px solid var(--syna-border-strong);
+    background: var(--syna-bg-surface);
+    color: var(--syna-ink);
+    font-size: 0.78rem;
+    font-weight: 560;
+    box-shadow: 0 1px 2px rgb(0 0 0 / 0.04);
+    flex: none;
+    transition: border-color 130ms ease, background-color 130ms ease;
+  }
+
+  .home-entry:hover .home-entry-pill {
+    border-color: var(--syna-border-input);
+    background: var(--syna-bg-surface);
+  }
+
+  .home-empty-cta {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 16px;
+    border-radius: 999px;
+    background: var(--syna-accent);
+    color: var(--syna-ink-on-accent);
+    font-size: 0.86rem;
+    font-weight: 600;
+    text-decoration: none;
+  }
+
+  .home-empty-cta:hover {
+    background: var(--syna-accent-hover);
+    color: var(--syna-ink-on-accent);
+    text-decoration: none;
+  }
+
+  /* Moneta Segmented Pill Switcher for Editor View Mode (편집 / 분할 / 미리보기) */
+  [role="group"][aria-label="보기 모드"] {
+    padding: 3px;
+    border-radius: 10px;
+    background: var(--syna-bg-muted);
+    border: 1px solid var(--syna-border);
+    gap: 2px !important;
+  }
+
+  [role="group"][aria-label="보기 모드"] button {
+    border: 0 !important;
+    border-radius: 7px !important;
+    background: transparent;
+    color: var(--syna-ink-muted);
+    font-weight: 540;
+    box-shadow: none;
+  }
+
+  [role="group"][aria-label="보기 모드"] button.selected,
+  [role="group"][aria-label="보기 모드"] button[aria-pressed="true"] {
+    background: var(--syna-bg-surface) !important;
+    color: var(--syna-ink) !important;
+    font-weight: 650;
+    box-shadow: 0 1px 3px rgb(0 0 0 / 0.08);
+  }
+
+  /* Refined Moneta pill buttons for primary CTAs */
+  button.primary {
+    border-radius: 9px;
+  }
+
+  @media (max-width: 740px) {
+    .home-launch.home-moneta-hero {
+      padding: 20px 18px;
+      border-radius: 14px;
+    }
+    .home-serif-title {
+      font-size: 1.35rem !important;
+    }
+    .home-entry-pill {
+      display: none;
+    }
+  }
 }

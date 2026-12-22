@@ -1,7 +1,7 @@
 import { createPortal } from 'react-dom';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { minimalSetup } from 'codemirror';
-import { EditorView, keymap, placeholder, type ViewUpdate } from '@codemirror/view';
+import { drawSelection, EditorView, highlightActiveLine, keymap, placeholder, type ViewUpdate } from '@codemirror/view';
 import { Compartment, EditorSelection, EditorState, Prec, Transaction } from '@codemirror/state';
 import {
   FormatButtons,
@@ -2291,6 +2291,8 @@ export default function Editor({ me }: { me: Me }) {
       extensions: [
         Prec.highest(customKeymap),
         minimalSetup,
+        drawSelection(),
+        highlightActiveLine(),
         liveBlocksCompRef.current.of(livePreviewEnabled ? liveBlocks : []),
         writingStyle,
         selectionWrapExtension,
@@ -3721,6 +3723,12 @@ export default function Editor({ me }: { me: Me }) {
                     ref={editorHostRef}
                     aria-label="마크다운 편집기"
                     className="writing-body"
+                    onClick={(e) => {
+                      const view = viewRef.current;
+                      if (!view || e.target !== e.currentTarget) return;
+                      view.dispatch({ selection: { anchor: view.state.doc.length } });
+                      view.focus();
+                    }}
                     onContextMenu={(e) => {
                       if (e.shiftKey || !viewRef.current) return;
                       e.preventDefault();
