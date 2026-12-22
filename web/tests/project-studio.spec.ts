@@ -544,3 +544,105 @@ test('v0.8.2: 문서 열람 시 잠금 미발생, 첫 수정 시 지연 잠금, 
   await page2.close();
   void browser;
 });
+
+test('v0.9.1: 옵시디언 파일 탐색기, 양끝 드래그 너비 조절, 더보기 간소화, 코드 블록 스타일 검증', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await signup(page.request, '트리테스터');
+  const noteA = (await post(page.request, 'notes', {
+    title: '루트문서A',
+    body: [
+      '# 루트 본문',
+      '내용이 지연 로드되어야 합니다.',
+      '',
+      '```ts',
+      'const greeting = "hello";',
+      'console.log(greeting);',
+      '```',
+      '',
+      '```',
+      'plain block line',
+      '```',
+    ].join('\n'),
+  })) as { id: string; title: string; body: string; version: number };
+
+  // 1. ?summary=1 omits body and sets body_loaded=false; full GET returns body
+  const sumRes = await page.request.get(`${API}/notes?summary=1`, { headers: HEADERS });
+  expect(sumRes.ok(), await sumRes.text()).toBeTruthy();
+  const sumList = (await sumRes.json()) as Array<{ id: string; body: string; body_loaded: boolean }>;
+  const sumA = sumList.find((n) => n.id === noteA.id);
+  expect(sumA).toBeDefined();
+  expect(sumA!.body).toBe('');
+  expect(sumA!.body_loaded).toBe(false);
+
+  const fullRes = await page.request.get(`${API}/notes/${noteA.id}`, { headers: HEADERS });
+  expect(fullRes.ok(), await fullRes.text()).toBeTruthy();
+  const fullA = (await fullRes.json()) as { body: string; body_loaded: boolean };
+  expect(fullA.body).toContain('지연 로드되어야 합니다.');
+  expect(fullA.body_loaded).toBe(true);
+
+  // 2. UI renders borderless .vault-tree-row items and lazy-loads body cleanly
+  await page.goto(`${BASE}/#문서`);
+  const row = page.locator(`.vault-tree-file[data-vault-note-id="${noteA.id}"]`);
+  await expect(row).toBeVisible();
+  const borderWidth = await row.evaluate((el) => getComputedStyle(el).borderTopWidth);
+  expect(borderWidth).toBe('0px');
+  await row.click();
+  await expect(page.locator('.cm-content').first()).toContainText('지연 로드되어야 합니다.');
+
+  // 3. 더보기 menu must NOT contain 글꼴 or 넓은 너비
+  const moreSummary = page.locator('.document-options > summary');
+  await moreSummary.click();
+  const menu = page.locator('.document-options-menu');
+  await expect(menu).toBeVisible();
+  await expect(menu).not.toContainText('글꼴');
+  await expect(menu).not.toContainText('넓은 너비');
+  await expect(menu).not.toContainText('표준 너비');
+  await moreSummary.click();
+
+  // 4. Left & right edge drag handles resize .writing-page width
+  const writingPage = page.locator('.writing-page').first();
+  const rightHandle = writingPage.locator('.doc-resize-handle.is-right');
+  const leftHandle = writingPage.locator('.doc-resize-handle.is-left');
+  await expect(leftHandle).toBeVisible();
+  await expect(rightHandle).toBeVisible();
+
+  const beforeBox = await writingPage.boundingBox();
+  const handleBox = await rightHandle.boundingBox();
+  expect(beforeBox).not.toBeNull();
+  expect(handleBox).not.toBeNull();
+
+  await page.mouse.move(handleBox!.x + handleBox!.width / 2, handleBox!.y + 80);
+  await page.mouse.down();
+  await page.mouse.move(handleBox!.x + handleBox!.width / 2 + 60, handleBox!.y + 80, { steps: 6 });
+  await page.mouse.up();
+
+  const afterBox = await writingPage.boundingBox();
+  expect(afterBox!.width).toBeGreaterThan(beforeBox!.width + 40);
+
+  // Double-click resets back to default width
+  await rightHandle.dblclick();
+  await expect
+    .poll(async () => {
+      const box = await writingPage.boundingBox();
+      return box ? Math.abs(box.width - beforeBox!.width) : 999;
+    })
+    .toBeLessThan(8);
+
+  // 5. Fenced code blocks are styled in BOTH Edit mode (Live Preview) and Preview mode
+  const liveCodeBlocks = page.locator('.cm-live-code');
+  await expect(liveCodeBlocks).toHaveCount(2);
+  await expect(liveCodeBlocks.first().locator('.cm-live-code-lang')).toHaveText('TypeScript');
+  await expect(liveCodeBlocks.nth(1).locator('.cm-live-code-lang')).toHaveText('TEXT');
+  const liveBg = await liveCodeBlocks
+    .first()
+    .locator('.cm-live-code-pre')
+    .evaluate((el) => getComputedStyle(el).backgroundColor);
+  expect(liveBg).not.toBe('rgba(0, 0, 0, 0)');
+
+  // Preview mode code block styling
+  await page.getByRole('button', { name: '미리보기', exact: true }).click();
+  const previewBlocks = page.locator('.md-preview .md-code-block');
+  await expect(previewBlocks).toHaveCount(2);
+  await expect(previewBlocks.first().locator('.md-code-lang')).toHaveText('TypeScript');
+  await expect(previewBlocks.first().locator('.tok-keyword')).toHaveCount(1);
+});

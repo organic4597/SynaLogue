@@ -17,6 +17,7 @@ pub(super) const MAX_SHARE_HOURS: i32 = 8_760;
 #[derive(Deserialize)]
 pub(super) struct ListNotesQuery {
     q: Option<String>,
+    summary: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -327,11 +328,55 @@ pub(super) async fn list_notes(
             .filter(|s| !s.is_empty())
             .map(|s| format!("%{}%", escape_like(s)));
 
-    let notes: Vec<Value> = sqlx::query_scalar::<_, Value>(
+    let has_links: bool =
+        sqlx::query_scalar("SELECT to_regclass('app.couch_note_links') IS NOT NULL")
+            .fetch_one(&mut *tx)
+            .await?;
+
+    let list_sql = if has_links {
         r#"SELECT jsonb_build_object(
                'id', n.id,
                'title', n.title,
-               'body', n.body,
+               'body', CASE WHEN $3 THEN '' ELSE n.body END,
+               'body_loaded', (NOT $3),
+               'vault_path', l.path,
+               'updated_at', n.updated_at,
+               'version', n.version,
+               'trashed', (n.trashed_at IS NOT NULL),
+               'owner', (n.owner_id = $1),
+               'approval_required', n.approval_required,
+               'can_edit', (
+                   n.trashed_at IS NULL
+                   AND (
+                       n.owner_id = $1
+                       OR EXISTS (
+                           SELECT 1
+                           FROM app.note_shares s
+                           WHERE s.note_id = n.id
+                             AND s.grantee_user_id = $1
+                             AND s.can_edit = true
+                             AND s.revoked_at IS NULL
+                             AND (s.expires_at IS NULL OR s.expires_at > now())
+                       )
+                   )
+               )
+           )
+           FROM app.notes n
+           LEFT JOIN app.couch_note_links l
+             ON l.note_id = n.id AND l.owner_id = n.owner_id
+           WHERE ($2::text IS NULL
+                  OR n.title ILIKE $2 ESCAPE '\'
+                  OR n.body ILIKE $2 ESCAPE '\'
+                  OR l.path ILIKE $2 ESCAPE '\')
+           ORDER BY n.updated_at DESC, n.id DESC"#
+    } else {
+        r#"SELECT jsonb_build_object(
+               'id', n.id,
+               'title', n.title,
+               'body', CASE WHEN $3 THEN '' ELSE n.body END,
+               'body_loaded', (NOT $3),
+               'vault_path', NULL,
+               'updated_at', n.updated_at,
                'version', n.version,
                'trashed', (n.trashed_at IS NOT NULL),
                'owner', (n.owner_id = $1),
@@ -354,12 +399,20 @@ pub(super) async fn list_notes(
            )
            FROM app.notes n
            WHERE ($2::text IS NULL OR n.title ILIKE $2 ESCAPE '\' OR n.body ILIKE $2 ESCAPE '\')
-           ORDER BY n.updated_at DESC, n.id DESC"#,
-    )
-    .bind(uid)
-    .bind(pattern)
-    .fetch_all(&mut *tx)
-    .await?;
+           ORDER BY n.updated_at DESC, n.id DESC"#
+    };
+
+    let summary = matches!(
+        q.summary.as_deref().map(str::trim),
+        Some("1" | "true" | "TRUE" | "yes" | "YES")
+    );
+
+    let notes: Vec<Value> = sqlx::query_scalar::<_, Value>(list_sql)
+        .bind(uid)
+        .bind(pattern)
+        .bind(summary)
+        .fetch_all(&mut *tx)
+        .await?;
 
     tx.commit().await?;
     Ok(Json(json!(notes)))
@@ -372,39 +425,81 @@ pub(super) async fn get_note(
 ) -> Result<Json<Value>, Error> {
     let (mut tx, uid) = auth(&a, &h).await?;
 
-    let note: Value = sqlx::query_scalar::<_, Value>(
-        "SELECT jsonb_build_object( \
-             'id', n.id, \
-             'title', n.title, \
-             'body', n.body, \
-             'version', n.version, \
-             'trashed', (n.trashed_at IS NOT NULL), \
-             'owner', (n.owner_id = $1), \
-             'approval_required', n.approval_required, \
-             'can_edit', ( \
-                 n.trashed_at IS NULL \
-                 AND ( \
-                     n.owner_id = $1 \
-                     OR EXISTS ( \
-                         SELECT 1 \
-                         FROM app.note_shares s \
-                         WHERE s.note_id = n.id \
-                           AND s.grantee_user_id = $1 \
-                           AND s.can_edit = true \
-                           AND s.revoked_at IS NULL \
-                           AND (s.expires_at IS NULL OR s.expires_at > now()) \
-                     ) \
-                 ) \
-             ) \
-         ) \
-         FROM app.notes n \
-         WHERE n.id = $2",
-    )
-    .bind(uid)
-    .bind(note_id)
-    .fetch_optional(&mut *tx)
-    .await?
-    .ok_or_else(missing)?;
+    let has_links: bool =
+        sqlx::query_scalar("SELECT to_regclass('app.couch_note_links') IS NOT NULL")
+            .fetch_one(&mut *tx)
+            .await?;
+
+    let get_sql = if has_links {
+        r#"SELECT jsonb_build_object(
+               'id', n.id,
+               'title', n.title,
+               'body', n.body,
+               'body_loaded', true,
+               'vault_path', l.path,
+               'updated_at', n.updated_at,
+               'version', n.version,
+               'trashed', (n.trashed_at IS NOT NULL),
+               'owner', (n.owner_id = $1),
+               'approval_required', n.approval_required,
+               'can_edit', (
+                   n.trashed_at IS NULL
+                   AND (
+                       n.owner_id = $1
+                       OR EXISTS (
+                           SELECT 1
+                           FROM app.note_shares s
+                           WHERE s.note_id = n.id
+                             AND s.grantee_user_id = $1
+                             AND s.can_edit = true
+                             AND s.revoked_at IS NULL
+                             AND (s.expires_at IS NULL OR s.expires_at > now())
+                       )
+                   )
+               )
+           )
+           FROM app.notes n
+           LEFT JOIN app.couch_note_links l
+             ON l.note_id = n.id AND l.owner_id = n.owner_id
+           WHERE n.id = $2"#
+    } else {
+        r#"SELECT jsonb_build_object(
+               'id', n.id,
+               'title', n.title,
+               'body', n.body,
+               'body_loaded', true,
+               'vault_path', NULL,
+               'updated_at', n.updated_at,
+               'version', n.version,
+               'trashed', (n.trashed_at IS NOT NULL),
+               'owner', (n.owner_id = $1),
+               'approval_required', n.approval_required,
+               'can_edit', (
+                   n.trashed_at IS NULL
+                   AND (
+                       n.owner_id = $1
+                       OR EXISTS (
+                           SELECT 1
+                           FROM app.note_shares s
+                           WHERE s.note_id = n.id
+                             AND s.grantee_user_id = $1
+                             AND s.can_edit = true
+                             AND s.revoked_at IS NULL
+                             AND (s.expires_at IS NULL OR s.expires_at > now())
+                       )
+                   )
+               )
+           )
+           FROM app.notes n
+           WHERE n.id = $2"#
+    };
+
+    let note: Value = sqlx::query_scalar::<_, Value>(get_sql)
+        .bind(uid)
+        .bind(note_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(missing)?;
 
     tx.commit().await?;
     Ok(Json(note))

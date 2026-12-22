@@ -12,9 +12,11 @@ import {
   writingStyle,
   WritingPopup,
 } from './WritingTools';
-import { liveBlocks } from './liveBlocks';
+import { codeBlockLinesField, liveBlocks } from './liveBlocks';
+import { formatCodeLangLabel, tokenizeCode } from './codeHighlight';
 import { MermaidBlock } from './MermaidBlock';
 import { EditorContextMenu, type EditorContextMenuState } from './EditorContextMenu';
+import { VaultFolderTree } from './VaultFolderTree';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -62,6 +64,9 @@ export interface Note {
   id: string;
   title: string;
   body: string;
+  body_loaded?: boolean;
+  vault_path?: string | null;
+  updated_at?: string;
   version: number;
   trashed: boolean;
   owner: boolean;
@@ -979,12 +984,23 @@ interface RichPreviewProps {
   onToggleCheckbox?: (taskIndex: number) => void;
 }
 
+function extractReactText(node: React.ReactNode): string {
+  if (node == null || typeof node === 'boolean') return '';
+  if (typeof node === 'string' || typeof node === 'number') return String(node);
+  if (Array.isArray(node)) return node.map(extractReactText).join('');
+  if (React.isValidElement<{ children?: React.ReactNode }>(node)) {
+    return extractReactText(node.props?.children);
+  }
+  return '';
+}
+
 function PreviewCodeBlock({ lang, code }: { lang: string; code: string }) {
   const [copied, setCopied] = useState(false);
+  const tokens = useMemo(() => tokenizeCode(code, lang), [code, lang]);
   return (
-    <div className="md-code-block">
+    <div className="md-code-block" data-lang={lang || 'text'}>
       <div className="md-code-block-head">
-        <span className="md-code-lang">{lang || 'text'}</span>
+        <span className="md-code-lang">{formatCodeLangLabel(lang)}</span>
         <button
           type="button"
           className="md-code-action"
@@ -1003,7 +1019,17 @@ function PreviewCodeBlock({ lang, code }: { lang: string; code: string }) {
         </button>
       </div>
       <pre>
-        <code>{code}</code>
+        <code>
+          {tokens.map((tok, idx) =>
+            tok.type === 'plain' ? (
+              <React.Fragment key={idx}>{tok.text}</React.Fragment>
+            ) : (
+              <span key={idx} className={`tok-${tok.type}`}>
+                {tok.text}
+              </span>
+            ),
+          )}
+        </code>
       </pre>
     </div>
   );
@@ -1248,7 +1274,7 @@ function RichPreview({
                     const cls = child.props?.className ?? '';
                     const langMatch = cls.match(/language-([a-zA-Z0-9_+-]+)/);
                     const lang = langMatch ? langMatch[1].toLowerCase() : '';
-                    const rawCode = String(child.props?.children ?? '').replace(/\n$/, '');
+                    const rawCode = extractReactText(child.props?.children).replace(/\n$/, '');
                     if (lang === 'mermaid') {
                       return <MermaidBlock code={rawCode} />;
                     }
@@ -1305,6 +1331,9 @@ export default function Editor({ me }: { me: Me }) {
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
   const [loadingList, setLoadingList] = useState(true);
+  const [loadingBody, setLoadingBody] = useState(false);
+  const [expandFolderTarget, setExpandFolderTarget] = useState<string | null>(null);
+  const loadedBodiesRef = useRef<Map<string, { version: number; body: string }>>(new Map());
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -1356,15 +1385,73 @@ export default function Editor({ me }: { me: Me }) {
   const readOnlyCompRef = useRef<Compartment>(new Compartment());
   const editableCompRef = useRef<Compartment>(new Compartment());
   const liveBlocksCompRef = useRef<Compartment>(new Compartment());
-  const [pageWide, setPageWide] = useState<boolean>(() => {
-    try { return localStorage.getItem('syna:editor:wide') === '1'; } catch { return false; }
-  });
-  const [pageFont, setPageFont] = useState<'sans' | 'serif' | 'mono'>(() => {
+  const DEFAULT_DOC_WIDTH = 760;
+  const MIN_DOC_WIDTH = 520;
+  const MAX_DOC_WIDTH = 1600;
+  const [docWidth, setDocWidth] = useState<number>(() => {
     try {
-      const v = localStorage.getItem('syna:editor:font');
-      return v === 'serif' || v === 'mono' ? v : 'sans';
-    } catch { return 'sans'; }
+      const raw = Number(localStorage.getItem('syna:editor:width'));
+      if (Number.isFinite(raw) && raw >= MIN_DOC_WIDTH && raw <= MAX_DOC_WIDTH) {
+        return Math.round(raw);
+      }
+    } catch {}
+    return DEFAULT_DOC_WIDTH;
   });
+  const [resizingWidth, setResizingWidth] = useState(false);
+  const writingPageRef = useRef<HTMLDivElement | null>(null);
+  const docWidthRef = useRef(docWidth);
+  docWidthRef.current = docWidth;
+
+  const resetDocWidth = useCallback(() => {
+    setDocWidth(DEFAULT_DOC_WIDTH);
+    try { localStorage.setItem('syna:editor:width', String(DEFAULT_DOC_WIDTH)); } catch {}
+  }, []);
+
+  const startWidthResize = useCallback(
+    (side: 'left' | 'right', event: React.PointerEvent<HTMLDivElement>) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.detail >= 2) {
+        resetDocWidth();
+        return;
+      }
+      const pageEl = writingPageRef.current;
+      const startX = event.clientX;
+      const startWidth = pageEl ? Math.round(pageEl.getBoundingClientRect().width) : docWidthRef.current;
+      const parentEl = pageEl?.parentElement;
+      const parentMax = parentEl
+        ? Math.max(MIN_DOC_WIDTH, Math.floor(parentEl.clientWidth - 16))
+        : MAX_DOC_WIDTH;
+      const maxAllowed = Math.min(MAX_DOC_WIDTH, parentMax);
+
+      setResizingWidth(true);
+      const prevCursor = document.body.style.cursor;
+      const prevSelect = document.body.style.userSelect;
+      document.body.style.cursor = 'ew-resize';
+      document.body.style.userSelect = 'none';
+
+      let latest = startWidth;
+      const onMove = (e: PointerEvent) => {
+        const dx = e.clientX - startX;
+        const delta = side === 'right' ? dx * 2 : -dx * 2;
+        latest = Math.round(Math.max(MIN_DOC_WIDTH, Math.min(maxAllowed, startWidth + delta)));
+        setDocWidth(latest);
+      };
+      const onUp = () => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onUp);
+        document.body.style.cursor = prevCursor;
+        document.body.style.userSelect = prevSelect;
+        setResizingWidth(false);
+        try { localStorage.setItem('syna:editor:width', String(latest)); } catch {}
+      };
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onUp);
+    },
+    [],
+  );
   const [livePreviewEnabled, setLivePreviewEnabled] = useState<boolean>(() => {
     try { return localStorage.getItem('syna:editor:live') !== '0'; } catch { return true; }
   });
@@ -1467,6 +1554,8 @@ export default function Editor({ me }: { me: Me }) {
   );
   const editorEditable = Boolean(
     canModifyCurrent &&
+      selectedNote?.body_loaded !== false &&
+      !loadingBody &&
       (selectedNote?.approval_required ||
         leaseStatus === 'active' ||
         leaseStatus === 'idle_released' ||
@@ -1757,17 +1846,30 @@ export default function Editor({ me }: { me: Me }) {
       const query = qOverride !== undefined ? qOverride : searchQ;
       setLoadingList(true);
       setError(null);
+      const hydrateCached = (items: Note[]): Note[] =>
+        items.map((item) => {
+          if (item.body_loaded !== false) {
+            loadedBodiesRef.current.set(item.id, { version: item.version, body: item.body });
+            return item;
+          }
+          const cached = loadedBodiesRef.current.get(item.id);
+          if (cached && cached.version === item.version) {
+            return { ...item, body: cached.body, body_loaded: true };
+          }
+          return item;
+        });
+
       try {
-        const fetched = await api<Note[]>(`/notes?q=${encodeURIComponent(query)}`);
-        const safeList = Array.isArray(fetched) ? fetched : [];
+        const fetched = await api<Note[]>(`/notes?summary=1&q=${encodeURIComponent(query)}`);
+        const safeList = hydrateCached(Array.isArray(fetched) ? fetched : []);
         setNotes(safeList);
 
         if (query.trim() === '') {
           setAllNotes(safeList);
         } else {
           try {
-            const full = await api<Note[]>('/notes?q=');
-            if (Array.isArray(full)) setAllNotes(full);
+            const full = await api<Note[]>('/notes?summary=1&q=');
+            if (Array.isArray(full)) setAllNotes(hydrateCached(full));
           } catch {
             // Keep prior allNotes if full fetch fails
           }
@@ -1971,9 +2073,19 @@ export default function Editor({ me }: { me: Me }) {
           },
         );
 
-        setNotes((prev) => prev.map((n) => (n.id === updated.id ? updated : n)));
-        setAllNotes((prev) => prev.map((n) => (n.id === updated.id ? updated : n)));
-        selectedNoteRef.current = updated;
+        const mergedUpdated: Note = {
+          ...note,
+          ...updated,
+          body_loaded: true,
+          vault_path: updated.vault_path ?? note.vault_path ?? null,
+        };
+        loadedBodiesRef.current.set(mergedUpdated.id, {
+          version: mergedUpdated.version,
+          body: mergedUpdated.body,
+        });
+        setNotes((prev) => prev.map((n) => (n.id === mergedUpdated.id ? mergedUpdated : n)));
+        setAllNotes((prev) => prev.map((n) => (n.id === mergedUpdated.id ? mergedUpdated : n)));
+        selectedNoteRef.current = mergedUpdated;
 
         setByteMetaMap((prev) => {
           const existing = prev[updated.id];
@@ -2060,6 +2172,68 @@ export default function Editor({ me }: { me: Me }) {
       return;
     }
 
+    if (note.body_loaded === false) {
+      setTitle(note.title);
+      setBody('');
+      syncEditorContent('');
+      setLoadingBody(true);
+      setSaveStatus('saved');
+      setLastSavedAt(null);
+      let cancelled = false;
+      void api<Note>(`/notes/${encodeURIComponent(note.id)}`)
+        .then((fullNote) => {
+          if (cancelled || selectedIdRef.current !== note.id) return;
+          const hydrated: Note = { ...note, ...fullNote, body_loaded: true };
+          loadedBodiesRef.current.set(hydrated.id, {
+            version: hydrated.version,
+            body: hydrated.body,
+          });
+          selectedNoteRef.current = hydrated;
+          setNotes((prev) => prev.map((n) => (n.id === hydrated.id ? hydrated : n)));
+          setAllNotes((prev) => prev.map((n) => (n.id === hydrated.id ? hydrated : n)));
+          const fullAnalyzed = analyzeTextFormat(hydrated.body);
+          titleRef.current = hydrated.title;
+          bodyRef.current = fullAnalyzed.text;
+          setTitle(hydrated.title);
+          setBody(fullAnalyzed.text);
+          syncEditorContent(fullAnalyzed.text);
+          setByteMetaMap((prev) => ({
+            ...prev,
+            [hydrated.id]: {
+              rawBytes: new TextEncoder().encode(hydrated.body),
+              originalNormalized: fullAnalyzed.text,
+              hasBom: fullAnalyzed.hasBom,
+              lineEnding: fullAnalyzed.lineEnding,
+            },
+          }));
+        })
+        .catch((err) => {
+          if (!cancelled && selectedIdRef.current === note.id) {
+            setError(err instanceof Error ? err.message : '문서 본문을 불러오지 못했습니다.');
+          }
+        })
+        .finally(() => {
+          if (!cancelled) setLoadingBody(false);
+        });
+      leaseRef.current = null;
+      setLease(null);
+      setLeaseStatus(
+        note.can_edit && !note.trashed && note.approval_required ? 'proposal_mode' : 'none',
+      );
+      const noteIdForCleanup = note.id;
+      return () => {
+        cancelled = true;
+        setLoadingBody(false);
+        clearLeaseTimers();
+        const held = leaseRef.current;
+        if (held) {
+          leaseRef.current = null;
+          void releaseLeaseApi(noteIdForCleanup, held);
+        }
+      };
+    }
+
+    setLoadingBody(false);
     const analyzed = analyzeTextFormat(note.body);
     setTitle(note.title);
     setBody(analyzed.text);
@@ -2389,6 +2563,7 @@ export default function Editor({ me }: { me: Me }) {
         minimalSetup,
         drawSelection(),
         highlightActiveLine(),
+        codeBlockLinesField,
         liveBlocksCompRef.current.of(livePreviewEnabled ? liveBlocks : []),
         writingStyle,
         selectionWrapExtension,
@@ -2975,72 +3150,34 @@ export default function Editor({ me }: { me: Me }) {
           ))}
         </div>
 
-        {/* Note list */}
-        <div className="stack scroll" style={{ gap: '0.35rem', flex: 1 }} role="group">
-          {loadingList && notes.length === 0 ? (
-            <p className="muted" style={{ fontSize: '0.85rem' }}>
-              문서 목록을 불러오는 중...
-            </p>
-          ) : visibleSidebarNotes.length === 0 ? (
-            <p className="muted" style={{ fontSize: '0.85rem' }}>
-              {sidebarTab === 'trash'
-                ? '휴지통이 비어 있습니다.'
-                : searchQ.trim()
-                  ? '검색 결과가 없습니다.'
-                  : '문서가 없습니다. 새 문서를 만들어보세요.'}
-            </p>
-          ) : (
-            visibleSidebarNotes.map((n) => {
-              const isSelected = n.id === selectedId;
-              const hasConflictDraft = Boolean(drafts[`${CONFLICT_PREFIX}${n.id}`]);
-              return (
-                <button
-                  key={n.id}
-                  type="button"
-
-                  className={`stack ${isSelected ? 'selected' : ''}`}
-                  onClick={() => { location.hash = `문서/${n.id}`; setSelectedId(n.id); closeMobileDrawer(); }}
-                  style={{
-                    textAlign: 'left',
-                    padding: '0.5rem 0.6rem',
-                    borderRadius: '6px',
-                    gap: '0.2rem',
-                    width: '100%',
-                  }}
-                >
-                  <div
-                    className="row"
-                    style={{ justifyContent: 'space-between', alignItems: 'center', width: '100%' }}
-                  >
-                    <span
-                      style={{
-                        fontWeight: isSelected ? 600 : 500,
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                        whiteSpace: 'nowrap',
-                        maxWidth: '165px',
-                      }}
-                    >
-                      {n.title || '(제목 없음)'}
-                    </span>
-                    <span className="muted" style={{ fontSize: '0.72rem' }}>
-                      v{n.version}
-                    </span>
-                  </div>
-                  <div className="row" style={{ gap: '0.3rem', fontSize: '0.72rem' }}>
-                    {!n.owner && <span className="muted">공유됨</span>}
-                    {n.approval_required && <span style={{ color: 'var(--syna-warning)' }}>승인필요</span>}
-                    {!n.can_edit && <span className="muted">읽기전용</span>}
-                    {n.trashed && <span className="danger">휴지통</span>}
-                    {hasConflictDraft && (
-                      <span style={{ color: 'var(--syna-danger)', fontWeight: 600 }}>복구초안</span>
-                    )}
-                  </div>
-                </button>
-              );
-            })
-          )}
-        </div>
+        {/* Obsidian-style Borderless Folder & File Explorer */}
+        {loadingList && notes.length === 0 ? (
+          <p className="muted" style={{ fontSize: '0.84rem', padding: '0.4rem 0.2rem' }}>
+            문서 목록을 불러오는 중...
+          </p>
+        ) : visibleSidebarNotes.length === 0 ? (
+          <p className="muted" style={{ fontSize: '0.84rem', padding: '0.4rem 0.2rem' }}>
+            {sidebarTab === 'trash'
+              ? '휴지통이 비어 있습니다.'
+              : searchQ.trim()
+                ? '검색 결과가 없습니다.'
+                : '문서가 없습니다. 새 문서를 만들어보세요.'}
+          </p>
+        ) : (
+          <VaultFolderTree
+            notes={visibleSidebarNotes}
+            selectedId={selectedId}
+            searchQuery={searchQ}
+            drafts={drafts}
+            conflictPrefix={CONFLICT_PREFIX}
+            externalExpandFolder={expandFolderTarget}
+            onSelectNote={(n) => {
+              location.hash = `문서/${n.id}`;
+              setSelectedId(n.id);
+              closeMobileDrawer();
+            }}
+          />
+        )}
       </aside>, traySlot)}
 
       {/* Main Workspace */}
@@ -3329,7 +3466,40 @@ export default function Editor({ me }: { me: Me }) {
               </div>
             )}
 
-            <div className="stack document-heading" style={{ gap: '0.6rem' }}>
+            <div className="stack document-heading" style={{ gap: '0.5rem' }}>
+              {/* Obsidian-style Vault Path Breadcrumb */}
+              {selectedNote.vault_path && selectedNote.vault_path.includes('/') && (
+                <nav className="vault-breadcrumb" aria-label="문서 폴더 경로">
+                  {selectedNote.vault_path
+                    .split('/')
+                    .filter(Boolean)
+                    .map((seg, idx, arr) => {
+                      const isLast = idx === arr.length - 1;
+                      const folderKey = arr.slice(0, idx + 1).join('/');
+                      return (
+                        <React.Fragment key={folderKey}>
+                          {idx > 0 && <span className="vault-breadcrumb-sep" aria-hidden="true">/</span>}
+                          {isLast ? (
+                            <span className="vault-breadcrumb-leaf">{seg.replace(/\.[Mm][Dd]$/, '')}</span>
+                          ) : (
+                            <button
+                              type="button"
+                              className="vault-breadcrumb-btn"
+                              onClick={() => setExpandFolderTarget(folderKey)}
+                            >
+                              {seg}
+                            </button>
+                          )}
+                        </React.Fragment>
+                      );
+                    })}
+                </nav>
+              )}
+              {loadingBody && (
+                <span className="muted" style={{ fontSize: '0.78rem' }}>
+                  문서 본문을 불러오는 중...
+                </span>
+              )}
               {/* Status & View Mode Bar */}
               <div
                 className="row"
@@ -3472,37 +3642,6 @@ export default function Editor({ me }: { me: Me }) {
                       >
                         <BookOpen size={14} aria-hidden="true" />
                         <span>문서 목차 ({headings.length})</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        className={pageWide ? 'selected' : ''}
-                        onClick={() => {
-                          setPageWide((prev) => {
-                            const next = !prev;
-                            try { localStorage.setItem('syna:editor:wide', next ? '1' : '0'); } catch {}
-                            return next;
-                          });
-                        }}
-                      >
-                        <Maximize2 size={14} aria-hidden="true" />
-                        <span>{pageWide ? '표준 너비로 보기' : '넓은 너비로 보기'}</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setPageFont((prev) => {
-                            const next = prev === 'sans' ? 'serif' : prev === 'serif' ? 'mono' : 'sans';
-                            try { localStorage.setItem('syna:editor:font', next); } catch {}
-                            return next;
-                          });
-                        }}
-                      >
-                        <FileText size={14} aria-hidden="true" />
-                        <span>
-                          글꼴: {pageFont === 'sans' ? '고딕' : pageFont === 'serif' ? '명조' : '고정폭'}
-                        </span>
                       </button>
 
                       <button
@@ -3872,15 +4011,46 @@ export default function Editor({ me }: { me: Me }) {
             )}
 
             <div
-              className={`writing-page writing-${viewMode}${pageWide ? ' writing-wide' : ''} writing-font-${pageFont}`}
-              style={{
-                display: 'grid',
-                gridTemplateColumns:
-                  viewMode === 'split' ? 'repeat(auto-fit, minmax(min(100%, 300px), 1fr))' : '1fr',
-                gap: '0.75rem',
-                alignItems: 'stretch',
-              }}
+              ref={writingPageRef}
+              className={`writing-page writing-${viewMode}${resizingWidth ? ' is-resizing' : ''}`}
+              style={
+                {
+                  '--doc-width': `${docWidth}px`,
+                  display: 'grid',
+                  gridTemplateColumns:
+                    viewMode === 'split' ? 'repeat(auto-fit, minmax(min(100%, 300px), 1fr))' : '1fr',
+                  gap: '0.75rem',
+                  alignItems: 'stretch',
+                } as React.CSSProperties
+              }
             >
+              {viewMode !== 'split' && (
+                <>
+                  <div
+                    className="doc-resize-handle is-left"
+                    role="separator"
+                    aria-orientation="vertical"
+                    aria-label="문서 왼쪽 너비 조절"
+                    title="좌우로 드래그하여 문서 너비 조절 · 더블클릭 기본 너비"
+                    onPointerDown={(e) => startWidthResize('left', e)}
+                    onDoubleClick={resetDocWidth}
+                  />
+                  <div
+                    className="doc-resize-handle is-right"
+                    role="separator"
+                    aria-orientation="vertical"
+                    aria-label="문서 오른쪽 너비 조절"
+                    title="좌우로 드래그하여 문서 너비 조절 · 더블클릭 기본 너비"
+                    onPointerDown={(e) => startWidthResize('right', e)}
+                    onDoubleClick={resetDocWidth}
+                  />
+                  {resizingWidth && (
+                    <div className="doc-width-indicator" aria-live="polite">
+                      {docWidth}px
+                    </div>
+                  )}
+                </>
+              )}
               {viewMode !== 'preview' && (
                 <div className="stack" style={{ minWidth: 0, gap: '0.35rem' }}>
                   <input

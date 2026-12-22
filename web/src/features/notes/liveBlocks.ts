@@ -10,6 +10,7 @@ import {
 } from '@codemirror/view';
 import katex from 'katex';
 import { renderMermaidSvg } from './MermaidBlock';
+import { appendHighlightedCode, formatCodeLangLabel } from './codeHighlight';
 
 const mermaidLiveCache = new Map<string, string>();
 
@@ -264,6 +265,97 @@ class MermaidLiveWidget extends WidgetType {
     }
 
     wrap.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      focusBlockForEdit(view, this.editPos);
+    });
+
+    return wrap;
+  }
+
+  ignoreEvent() {
+    return true;
+  }
+}
+
+class CodeBlockLiveWidget extends WidgetType {
+  constructor(
+    readonly lang: string,
+    readonly code: string,
+    readonly editPos: number,
+  ) {
+    super();
+  }
+
+  eq(other: CodeBlockLiveWidget) {
+    return (
+      this.lang === other.lang &&
+      this.code === other.code &&
+      this.editPos === other.editPos
+    );
+  }
+
+  toDOM(view: EditorView) {
+    const wrap = document.createElement('div');
+    wrap.className = 'cm-live-code';
+    wrap.dataset.lang = this.lang || 'text';
+
+    const head = document.createElement('div');
+    head.className = 'cm-live-code-head';
+
+    const langEl = document.createElement('span');
+    langEl.className = 'cm-live-code-lang';
+    langEl.textContent = formatCodeLangLabel(this.lang);
+
+    const actions = document.createElement('div');
+    actions.className = 'cm-live-code-actions';
+
+    const hint = document.createElement('span');
+    hint.className = 'cm-live-edit-hint';
+    hint.textContent = '클릭하여 편집';
+
+    const copyBtn = document.createElement('button');
+    copyBtn.type = 'button';
+    copyBtn.className = 'cm-live-code-copy';
+    copyBtn.textContent = '복사';
+    copyBtn.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+    });
+    copyBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      navigator.clipboard
+        ?.writeText(this.code)
+        .then(() => {
+          copyBtn.textContent = '복사됨';
+          copyBtn.classList.add('is-copied');
+          window.setTimeout(() => {
+            if (copyBtn.isConnected) {
+              copyBtn.textContent = '복사';
+              copyBtn.classList.remove('is-copied');
+            }
+          }, 1500);
+        })
+        .catch(() => {});
+    });
+
+    actions.append(hint, copyBtn);
+    head.append(langEl, actions);
+    wrap.appendChild(head);
+
+    const pre = document.createElement('pre');
+    pre.className = 'cm-live-code-pre';
+    const codeEl = document.createElement('code');
+    if (this.code.length > 0) {
+      appendHighlightedCode(codeEl, this.code, this.lang);
+    } else {
+      codeEl.textContent = ' ';
+    }
+    pre.appendChild(codeEl);
+    wrap.appendChild(pre);
+
+    wrap.addEventListener('mousedown', (e) => {
+      if ((e.target as HTMLElement | null)?.closest('.cm-live-code-copy')) return;
       e.preventDefault();
       focusBlockForEdit(view, this.editPos);
     });
@@ -569,13 +661,18 @@ function buildRichBlockDecorations(state: EditorState): DecorationSet {
     const line = doc.line(ln);
     const text = line.text;
 
-    // 1. Fenced code block (Mermaid live rendering; skip other code blocks safely)
-    if (/^\s*```+/.test(text)) {
-      const isMermaid = /^\s*```+\s*mermaid\b/i.test(text);
+    // 1. Fenced code block (Mermaid live diagram + styled code blocks with syntax highlight)
+    const openFence = text.match(/^\s*(`{3,}|~{3,})\s*([^`~\s]*)/);
+    if (openFence) {
+      const fenceChar = openFence[1][0];
+      const fenceLen = openFence[1].length;
+      const lang = (openFence[2] ?? '').trim();
+      const isMermaid = lang.toLowerCase() === 'mermaid';
+      const closeRe = new RegExp(`^\\s*${fenceChar}{${fenceLen},}\\s*$`);
       let endLn = ln + 1;
       let foundClose = false;
       while (endLn <= doc.lines) {
-        if (/^\s*```+\s*$/.test(doc.line(endLn).text)) {
+        if (closeRe.test(doc.line(endLn).text)) {
           foundClose = true;
           break;
         }
@@ -583,12 +680,24 @@ function buildRichBlockDecorations(state: EditorState): DecorationSet {
       }
       if (foundClose) {
         const endLine = doc.line(endLn);
-        if (isMermaid && !cursorOverlaps(line.from, endLine.to)) {
-          const inner = state.sliceDoc(line.to + 1, endLine.from).trim();
-          if (inner) {
+        const overlaps = cursorOverlaps(line.from, endLine.to);
+        if (!overlaps) {
+          const innerRaw =
+            endLine.from > line.to + 1 ? state.sliceDoc(line.to + 1, endLine.from - 1) : '';
+          if (isMermaid) {
+            const innerTrimmed = innerRaw.trim();
+            if (innerTrimmed) {
+              ranges.push(
+                Decoration.replace({
+                  widget: new MermaidLiveWidget(innerTrimmed, line.to + 1, themeKey),
+                  block: true,
+                }).range(line.from, endLine.to),
+              );
+            }
+          } else {
             ranges.push(
               Decoration.replace({
-                widget: new MermaidLiveWidget(inner, line.to + 1, themeKey),
+                widget: new CodeBlockLiveWidget(lang, innerRaw, Math.min(line.to + 1, endLine.from)),
                 block: true,
               }).range(line.from, endLine.to),
             );
@@ -977,5 +1086,57 @@ const liveInlinePlugin = ViewPlugin.fromClass(
   },
   { decorations: (plugin) => plugin.decorations },
 );
+
+function buildCodeBlockLineDecorations(state: EditorState): DecorationSet {
+  const ranges: Range<Decoration>[] = [];
+  const doc = state.doc;
+  let ln = 1;
+  while (ln <= doc.lines) {
+    const line = doc.line(ln);
+    const openFence = line.text.match(/^\s*(`{3,}|~{3,})/);
+    if (openFence) {
+      const fenceChar = openFence[1][0];
+      const fenceLen = openFence[1].length;
+      const closeRe = new RegExp(`^\\s*${fenceChar}{${fenceLen},}\\s*$`);
+      let endLn = ln + 1;
+      let foundClose = false;
+      while (endLn <= doc.lines) {
+        if (closeRe.test(doc.line(endLn).text)) {
+          foundClose = true;
+          break;
+        }
+        endLn += 1;
+      }
+      const lastLn = foundClose ? endLn : doc.lines;
+      for (let k = ln; k <= lastLn; k += 1) {
+        const cur = doc.line(k);
+        const cls =
+          k === ln
+            ? 'cm-codeblock-line cm-codeblock-open'
+            : foundClose && k === lastLn
+              ? 'cm-codeblock-line cm-codeblock-close'
+              : 'cm-codeblock-line';
+        ranges.push(Decoration.line({ class: cls }).range(cur.from));
+      }
+      ln = lastLn + 1;
+      continue;
+    }
+    ln += 1;
+  }
+  return Decoration.set(ranges, true);
+}
+
+export const codeBlockLinesField = StateField.define<DecorationSet>({
+  create(state) {
+    return buildCodeBlockLineDecorations(state);
+  },
+  update(decos, tr) {
+    if (tr.docChanged) {
+      return buildCodeBlockLineDecorations(tr.state);
+    }
+    return decos;
+  },
+  provide: (field) => EditorView.decorations.from(field),
+});
 
 export const liveBlocks = [liveInlinePlugin, liveRichBlocksField];

@@ -61,7 +61,7 @@ export function HomeView({ me }: { me: Me }) {
   useEffect(() => {
     let alive = true;
     const loadAll = () => {
-      api<NoteItem[]>("/notes")
+      api<NoteItem[]>("/notes?summary=1")
         .then((list) => {
           if (alive) setNotes(list ?? []);
         })
