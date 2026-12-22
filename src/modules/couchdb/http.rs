@@ -82,6 +82,29 @@ fn map_err(err: Error) -> Response {
     couch_err(err.0, error, reason)
 }
 
+fn continuous_changes_response(value: Value) -> Response {
+    let mut body = String::new();
+    if let Some(results) = value.get("results").and_then(Value::as_array) {
+        for row in results {
+            if let Ok(line) = serde_json::to_string(row) {
+                body.push_str(&line);
+                body.push('\n');
+            }
+        }
+    }
+    let last_seq = value.get("last_seq").cloned().unwrap_or(json!(0));
+    let terminator = serde_json::to_string(&json!({ "last_seq": last_seq }))
+        .unwrap_or_else(|_| "{\"last_seq\":0}".to_string());
+    body.push_str(&terminator);
+    body.push('\n');
+    (
+        StatusCode::OK,
+        [(header::CONTENT_TYPE, "application/json")],
+        body,
+    )
+        .into_response()
+}
+
 async fn cors_guard(State(st): State<CouchState>, req: Request, next: Next) -> Response {
     let origin = req
         .headers()
@@ -608,11 +631,15 @@ struct ChangesParams {
     limit: Option<i64>,
     include_docs: Option<bool>,
     style: Option<String>,
+    revs: Option<bool>,
+    feed: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
 struct ChangesBody {
     doc_ids: Option<Vec<String>>,
+    revs: Option<bool>,
+    feed: Option<String>,
 }
 
 fn parse_since(raw: Option<&str>) -> i64 {
@@ -641,6 +668,7 @@ async fn get_changes(
         q.limit,
         q.include_docs.unwrap_or(false),
         style_all,
+        q.revs.unwrap_or(false),
         None,
     )
     .await
@@ -650,6 +678,9 @@ async fn get_changes(
     };
     if let Err(e) = tx.commit().await {
         return map_err(e.into());
+    }
+    if q.feed.as_deref() == Some("continuous") {
+        return continuous_changes_response(res);
     }
     Json(res).into_response()
 }
@@ -667,6 +698,11 @@ async fn post_changes(
     };
     let since = parse_since(q.since.as_deref());
     let style_all = q.style.as_deref() == Some("all_docs");
+    let feed = q
+        .feed
+        .as_deref()
+        .or(body.feed.as_deref())
+        .map(str::to_string);
     let res = match changes_feed(
         &mut tx,
         &p,
@@ -674,6 +710,7 @@ async fn post_changes(
         q.limit,
         q.include_docs.unwrap_or(false),
         style_all,
+        q.revs.or(body.revs).unwrap_or(false),
         body.doc_ids.as_deref(),
     )
     .await
@@ -683,6 +720,9 @@ async fn post_changes(
     };
     if let Err(e) = tx.commit().await {
         return map_err(e.into());
+    }
+    if feed.as_deref() == Some("continuous") {
+        return continuous_changes_response(res);
     }
     Json(res).into_response()
 }

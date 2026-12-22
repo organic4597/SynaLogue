@@ -61,6 +61,24 @@ def couch_req(method: str, path: str, body=None, auth_hdr=None, origin=None, ext
         return e.code, dict(e.headers), parsed
 
 
+def couch_raw(method: str, path: str, body=None, auth_hdr=None, origin=None):
+    headers = {}
+    if auth_hdr:
+        headers["Authorization"] = auth_hdr
+    if origin:
+        headers["Origin"] = origin
+    data = None
+    if body is not None:
+        data = json.dumps(body).encode("utf-8")
+        headers["Content-Type"] = "application/json"
+    r = urllib.request.Request(f"{COUCH_BASE}{path}", data=data, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(r, timeout=30) as resp:
+            return resp.status, dict(resp.headers), resp.read().decode("utf-8")
+    except urllib.error.HTTPError as e:
+        return e.code, dict(e.headers), e.read().decode("utf-8")
+
+
 def basic_auth(user: str, password: str) -> str:
     tok = base64.b64encode(f"{user}:{password}".encode("utf-8")).decode("ascii")
     return f"Basic {tok}"
@@ -224,6 +242,7 @@ def main():
     )
     assert st == 200 and len(bget["results"]) == 2
     assert bget["results"][0]["docs"][0]["ok"]["data"] == "side A"
+    assert bget["results"][0]["docs"][0]["ok"]["_revisions"]["start"] == 2
     assert bget["results"][1]["docs"][0]["error"]["error"] == "not_found"
 
     # 8. _local/* checkpoint durable CRUD & strict exclusion from _all_docs and _changes
@@ -250,6 +269,23 @@ def main():
     assert len(conf_row["changes"]) == 2, conf_row
     st, _, ch_restart = couch_req("GET", f"/{db_a}/_changes?since={ch['last_seq']}", auth_hdr=auth_basic_a)
     assert st == 200 and ch_restart["results"] == []
+
+    # LiveSync Fast Fetch reads a continuous NDJSON feed and requires revision ancestry.
+    st_raw, _, raw_feed = couch_raw(
+        "GET",
+        f"/{db_a}/_changes?feed=continuous&include_docs=true&style=all_docs&revs=true&since=0&limit=2",
+        auth_hdr=auth_basic_a,
+    )
+    assert st_raw == 200, st_raw
+    feed_lines = [json.loads(line) for line in raw_feed.splitlines() if line.strip()]
+    assert len(feed_lines) == 3, feed_lines
+    assert "last_seq" in feed_lines[-1] and "results" not in feed_lines[-1], feed_lines[-1]
+    feed_rows = feed_lines[:-1]
+    assert all("doc" in row and "_revisions" in row["doc"] for row in feed_rows), feed_rows
+    assert all(
+        row["doc"]["_revisions"]["ids"][0] == row["doc"]["_rev"].split("-", 1)[1]
+        for row in feed_rows
+    ), feed_rows
 
     # 9. DELETE doc creates tombstone -> GET without rev returns 404 deleted
     st, _, del_res = couch_req("DELETE", f"/{db_a}/{doc_path}?rev={urllib.parse.quote(p1['rev'])}", auth_hdr=auth_basic_a)

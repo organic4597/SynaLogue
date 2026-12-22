@@ -860,6 +860,7 @@ pub(crate) async fn changes_feed(
     limit: Option<i64>,
     include_docs: bool,
     style_all_docs: bool,
+    revs: bool,
     doc_ids: Option<&[String]>,
 ) -> Result<Value, Error> {
     let base = changes(tx, p, since, limit).await?;
@@ -893,7 +894,12 @@ pub(crate) async fn changes_feed(
         }
         if include_docs {
             let rec = get_doc(tx, p, &row.id, Some(&row.rev)).await?;
-            item["doc"] = format_wire_doc(&rec, None);
+            let wire_revs = if revs {
+                Some(revisions_for_rev(tx, p, &row.id, &row.rev).await?)
+            } else {
+                None
+            };
+            item["doc"] = format_wire_doc(&rec, wire_revs);
         }
         results.push(item);
     }
