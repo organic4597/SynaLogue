@@ -37,6 +37,18 @@ pub(super) struct TreeQuery {
 }
 
 #[derive(Deserialize)]
+pub(super) struct MoveNoteInput {
+    pub(super) vault_path: Option<String>,
+    pub(super) title: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct RenameFolderInput {
+    pub(super) from_folder: String,
+    pub(super) to_folder: String,
+}
+
+#[derive(Deserialize)]
 pub(super) struct CatalogUpdateInput {
     #[serde(default, deserialize_with = "de_opt_field")]
     parent_note_id: Option<Option<Uuid>>,
@@ -192,15 +204,24 @@ async fn lock_owner_catalog(
     Ok(())
 }
 
+async fn has_couch_links_table(tx: &mut Transaction<'static, Postgres>) -> Result<bool, Error> {
+    let exists: bool = sqlx::query_scalar("SELECT to_regclass('app.couch_note_links') IS NOT NULL")
+        .fetch_one(&mut **tx)
+        .await?;
+    Ok(exists)
+}
+
 async fn fetch_catalog_item(
     tx: &mut Transaction<'static, Postgres>,
     note_id: Uuid,
     uid: Uuid,
 ) -> Result<Value, Error> {
-    sqlx::query_scalar::<_, Value>(
+    let has_links = has_couch_links_table(tx).await?;
+    let sql = if has_links {
         "SELECT jsonb_build_object(
              'id', n.id,
              'title', n.title,
+             'vault_path', l.path,
              'trashed', n.trashed_at IS NOT NULL,
              'parent_note_id', c.parent_note_id,
              'parent_title', p.title,
@@ -216,13 +237,37 @@ async fn fetch_catalog_item(
            ON c.note_id = n.id AND c.owner_id = $2
          LEFT JOIN app.notes p
            ON p.id = c.parent_note_id AND p.owner_id = $2
-         WHERE n.id = $1 AND n.owner_id = $2",
-    )
-    .bind(note_id)
-    .bind(uid)
-    .fetch_optional(&mut **tx)
-    .await?
-    .ok_or_else(missing)
+         LEFT JOIN app.couch_note_links l
+           ON l.note_id = n.id AND l.owner_id = $2
+         WHERE n.id = $1 AND n.owner_id = $2"
+    } else {
+        "SELECT jsonb_build_object(
+             'id', n.id,
+             'title', n.title,
+             'vault_path', NULL,
+             'trashed', n.trashed_at IS NOT NULL,
+             'parent_note_id', c.parent_note_id,
+             'parent_title', p.title,
+             'position', COALESCE(c.position, 0),
+             'status', COALESCE(c.status, 'none'),
+             'due_date', to_char(c.due_date, 'YYYY-MM-DD'),
+             'tags', to_jsonb(COALESCE(c.tags, '{}'::text[])),
+             'created_at', to_jsonb(n.created_at),
+             'updated_at', to_jsonb(n.updated_at)
+         )
+         FROM app.notes n
+         LEFT JOIN app.note_catalog c
+           ON c.note_id = n.id AND c.owner_id = $2
+         LEFT JOIN app.notes p
+           ON p.id = c.parent_note_id AND p.owner_id = $2
+         WHERE n.id = $1 AND n.owner_id = $2"
+    };
+    sqlx::query_scalar::<_, Value>(sql)
+        .bind(note_id)
+        .bind(uid)
+        .fetch_optional(&mut **tx)
+        .await?
+        .ok_or_else(missing)
 }
 
 pub(super) async fn list_items(
@@ -266,6 +311,17 @@ pub(super) async fn list_items(
         }
     };
 
+    let has_links = has_couch_links_table(&mut tx).await?;
+    let (link_field, link_join, link_search) = if has_links {
+        (
+            "'vault_path', l.path,",
+            "LEFT JOIN app.couch_note_links l ON l.note_id = n.id AND l.owner_id = $1",
+            "OR position(lower($3) in lower(COALESCE(l.path, ''))) > 0",
+        )
+    } else {
+        ("'vault_path', NULL,", "", "")
+    };
+
     let sql = format!(
         "WITH RECURSIVE sub(id, depth) AS (
              SELECT $9::uuid, 0
@@ -281,6 +337,7 @@ pub(super) async fn list_items(
          SELECT jsonb_build_object(
              'id', n.id,
              'title', n.title,
+             {link_field}
              'trashed', n.trashed_at IS NOT NULL,
              'parent_note_id', c.parent_note_id,
              'parent_title', p.title,
@@ -296,11 +353,13 @@ pub(super) async fn list_items(
            ON c.note_id = n.id AND c.owner_id = $1
          LEFT JOIN app.notes p
            ON p.id = c.parent_note_id AND p.owner_id = $1
+         {link_join}
          WHERE n.owner_id = $1
            AND ($2::boolean OR n.trashed_at IS NULL)
            AND (
                $3 = ''
                OR position(lower($3) in lower(n.title)) > 0
+               {link_search}
                OR EXISTS (
                    SELECT 1
                    FROM unnest(COALESCE(c.tags, '{{}}'::text[])) t
@@ -378,10 +437,36 @@ pub(super) async fn get_tree(
 ) -> Result<Json<Value>, Error> {
     let (mut tx, uid) = auth(&a, &h).await?;
 
-    let items: Vec<Value> = sqlx::query_scalar::<_, Value>(
+    let has_links = has_couch_links_table(&mut tx).await?;
+    let tree_sql = if has_links {
         "SELECT jsonb_build_object(
              'id', n.id,
              'title', n.title,
+             'vault_path', l.path,
+             'trashed', n.trashed_at IS NOT NULL,
+             'parent_note_id', c.parent_note_id,
+             'position', COALESCE(c.position, 0),
+             'status', COALESCE(c.status, 'none'),
+             'due_date', to_char(c.due_date, 'YYYY-MM-DD'),
+             'tags', to_jsonb(COALESCE(c.tags, '{}'::text[])),
+             'updated_at', to_jsonb(n.updated_at)
+         )
+         FROM app.notes n
+         LEFT JOIN app.note_catalog c
+           ON c.note_id = n.id AND c.owner_id = $1
+         LEFT JOIN app.couch_note_links l
+           ON l.note_id = n.id AND l.owner_id = $1
+         WHERE n.owner_id = $1
+           AND ($2::boolean OR n.trashed_at IS NULL)
+         ORDER BY c.parent_note_id NULLS FIRST,
+                  COALESCE(c.position, 0) ASC,
+                  lower(n.title) ASC,
+                  n.id ASC"
+    } else {
+        "SELECT jsonb_build_object(
+             'id', n.id,
+             'title', n.title,
+             'vault_path', NULL,
              'trashed', n.trashed_at IS NOT NULL,
              'parent_note_id', c.parent_note_id,
              'position', COALESCE(c.position, 0),
@@ -398,12 +483,13 @@ pub(super) async fn get_tree(
          ORDER BY c.parent_note_id NULLS FIRST,
                   COALESCE(c.position, 0) ASC,
                   lower(n.title) ASC,
-                  n.id ASC",
-    )
-    .bind(uid)
-    .bind(q.include_trashed)
-    .fetch_all(&mut *tx)
-    .await?;
+                  n.id ASC"
+    };
+    let items: Vec<Value> = sqlx::query_scalar::<_, Value>(tree_sql)
+        .bind(uid)
+        .bind(q.include_trashed)
+        .fetch_all(&mut *tx)
+        .await?;
 
     tx.commit().await?;
     Ok(Json(json!({ "items": items })))
@@ -596,4 +682,241 @@ pub(super) async fn reset_note_catalog(
     let item = fetch_catalog_item(&mut tx, note_id, uid).await?;
     tx.commit().await?;
     Ok(Json(item))
+}
+
+fn validate_vault_rel_path(raw: &str, allow_empty: bool) -> Result<String, Error> {
+    let cleaned = raw.trim().replace('\\', "/").trim_matches('/').to_string();
+    if cleaned.is_empty() {
+        if allow_empty {
+            return Ok(String::new());
+        }
+        return Err(bad("경로를 입력하세요."));
+    }
+    if cleaned.len() > 1024 {
+        return Err(bad("경로 길이가 허용 한도(1024바이트)를 초과했습니다."));
+    }
+    if cleaned.chars().any(|c| c.is_control() || c == '\0') {
+        return Err(bad("경로에 허용되지 않는 제어 문자가 포함되어 있습니다."));
+    }
+    let mut parts = Vec::new();
+    for seg in cleaned.split('/') {
+        let s = seg.trim();
+        if s.is_empty() || s == "." || s == ".." {
+            return Err(bad("올바른 폴더/파일 경로 형식이 아닙니다."));
+        }
+        parts.push(s);
+    }
+    Ok(parts.join("/"))
+}
+
+pub(super) async fn move_note_path(
+    State(a): State<App>,
+    h: HeaderMap,
+    Path(note_id): Path<Uuid>,
+    Json(input): Json<MoveNoteInput>,
+) -> Result<Json<Value>, Error> {
+    let (mut tx, uid) = auth(&a, &h).await?;
+    let _ = ensure_owned_note(&mut tx, note_id, uid).await?;
+    lock_owner_catalog(&mut tx, uid).await?;
+
+    if let Some(ref raw_title) = input.title {
+        let trimmed = raw_title.trim();
+        if trimmed.is_empty() || trimmed.chars().count() > 200 {
+            return Err(bad("노트 제목은 1~200자 사이여야 합니다."));
+        }
+        sqlx::query(
+            "UPDATE app.notes
+             SET title = $1, updated_at = now()
+             WHERE id = $2 AND owner_id = $3",
+        )
+        .bind(trimmed)
+        .bind(note_id)
+        .bind(uid)
+        .execute(&mut *tx)
+        .await?;
+    }
+
+    if let Some(ref raw_path) = input.vault_path
+        && has_couch_links_table(&mut tx).await?
+    {
+        let normalized = validate_vault_rel_path(raw_path, true)?;
+        let vault_id: Option<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM app.vaults WHERE owner_user_id = $1 ORDER BY created_at ASC LIMIT 1",
+        )
+        .bind(uid)
+        .fetch_optional(&mut *tx)
+        .await?;
+
+        if normalized.is_empty() {
+            sqlx::query(
+                "DELETE FROM app.couch_note_links
+                 WHERE note_id = $1 AND owner_id = $2",
+            )
+            .bind(note_id)
+            .bind(uid)
+            .execute(&mut *tx)
+            .await?;
+        } else {
+            let final_path = if normalized.to_lowercase().ends_with(".md") {
+                normalized
+            } else {
+                format!("{normalized}.md")
+            };
+
+            let dup: Option<Uuid> = sqlx::query_scalar(
+                "SELECT l.note_id
+                 FROM app.couch_note_links l
+                 JOIN app.notes n ON n.id = l.note_id
+                 WHERE l.owner_id = $1
+                   AND l.note_id <> $2
+                   AND n.trashed_at IS NULL
+                   AND lower(l.path) = lower($3)
+                 LIMIT 1",
+            )
+            .bind(uid)
+            .bind(note_id)
+            .bind(&final_path)
+            .fetch_optional(&mut *tx)
+            .await?;
+
+            if dup.is_some() {
+                return Err(conflict("같은 경로에 이미 다른 문서가 있습니다."));
+            }
+
+            let Some(vid) = vault_id else {
+                return Err(bad("개인 보관함(Vault)이 초기화되지 않았습니다."));
+            };
+
+            let fallback_doc_id = format!("note:{note_id}");
+            sqlx::query(
+                "INSERT INTO app.couch_note_links (vault_id, owner_id, doc_id, note_id, path, updated_at)
+                 VALUES ($1, $2, $3, $4, $5, now())
+                 ON CONFLICT (vault_id, note_id) DO UPDATE SET
+                     path = EXCLUDED.path,
+                     updated_at = now()",
+            )
+            .bind(vid)
+            .bind(uid)
+            .bind(&fallback_doc_id)
+            .bind(note_id)
+            .bind(&final_path)
+            .execute(&mut *tx)
+            .await?;
+        }
+    }
+
+    sqlx::query(
+        "INSERT INTO app.audit_logs (actor_id, action, target_id)
+         VALUES ($1, 'catalog.move', $2)",
+    )
+    .bind(uid)
+    .bind(note_id)
+    .execute(&mut *tx)
+    .await?;
+
+    let item = fetch_catalog_item(&mut tx, note_id, uid).await?;
+    tx.commit().await?;
+    Ok(Json(item))
+}
+
+pub(super) async fn rename_folder(
+    State(a): State<App>,
+    h: HeaderMap,
+    Json(input): Json<RenameFolderInput>,
+) -> Result<Json<Value>, Error> {
+    let (mut tx, uid) = auth(&a, &h).await?;
+    lock_owner_catalog(&mut tx, uid).await?;
+
+    let from_folder = validate_vault_rel_path(&input.from_folder, false)?;
+    let to_folder = validate_vault_rel_path(&input.to_folder, true)?;
+
+    if from_folder == to_folder {
+        tx.commit().await?;
+        return Ok(Json(json!({ "moved_count": 0 })));
+    }
+    if !to_folder.is_empty()
+        && to_folder
+            .to_lowercase()
+            .starts_with(&format!("{}/", from_folder.to_lowercase()))
+    {
+        return Err(bad("폴더를 자기 자신의 하위 폴더로 이동할 수 없습니다."));
+    }
+
+    if !has_couch_links_table(&mut tx).await? {
+        tx.commit().await?;
+        return Ok(Json(json!({ "moved_count": 0 })));
+    }
+
+    let prefix = format!("{from_folder}/");
+    let rows = sqlx::query(
+        "SELECT note_id, path
+         FROM app.couch_note_links
+         WHERE owner_id = $1
+           AND left(path, char_length($2)) = $2",
+    )
+    .bind(uid)
+    .bind(&prefix)
+    .fetch_all(&mut *tx)
+    .await?;
+
+    let mut updates: Vec<(Uuid, String)> = Vec::with_capacity(rows.len());
+    for row in rows {
+        let note_id: Uuid = row.try_get("note_id")?;
+        let old_path: String = row.try_get("path")?;
+        let suffix = old_path.strip_prefix(&prefix).unwrap_or(&old_path);
+        let new_path = if to_folder.is_empty() {
+            suffix.to_string()
+        } else {
+            format!("{to_folder}/{suffix}")
+        };
+        updates.push((note_id, new_path));
+    }
+
+    // Check for collisions against notes outside the moved subtree
+    let moving_ids: HashSet<Uuid> = updates.iter().map(|(id, _)| *id).collect();
+    for (_, new_path) in &updates {
+        let dup: Option<Uuid> = sqlx::query_scalar(
+            "SELECT l.note_id
+             FROM app.couch_note_links l
+             JOIN app.notes n ON n.id = l.note_id
+             WHERE l.owner_id = $1
+               AND n.trashed_at IS NULL
+               AND lower(l.path) = lower($2)
+             LIMIT 1",
+        )
+        .bind(uid)
+        .bind(new_path)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if let Some(other_id) = dup
+            && !moving_ids.contains(&other_id)
+        {
+            return Err(conflict("대상 폴더에 같은 이름의 문서가 이미 존재합니다."));
+        }
+    }
+
+    for (note_id, new_path) in &updates {
+        sqlx::query(
+            "UPDATE app.couch_note_links
+             SET path = $1, updated_at = now()
+             WHERE note_id = $2 AND owner_id = $3",
+        )
+        .bind(new_path)
+        .bind(note_id)
+        .bind(uid)
+        .execute(&mut *tx)
+        .await?;
+    }
+
+    sqlx::query(
+        "INSERT INTO app.audit_logs (actor_id, action, target_id)
+         VALUES ($1, 'catalog.folder_rename', $1)",
+    )
+    .bind(uid)
+    .execute(&mut *tx)
+    .await?;
+
+    let moved_count = updates.len();
+    tx.commit().await?;
+    Ok(Json(json!({ "moved_count": moved_count })))
 }

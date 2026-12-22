@@ -1,14 +1,30 @@
-import { ContextTray } from '../../app/InspectorContext';
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type DragEvent,
+  type FormEvent,
+  type MouseEvent,
+} from 'react';
 import {
   Bookmark,
-  Calendar,
   ChevronDown,
   ChevronRight,
+  ChevronsDownUp,
+  ChevronsUpDown,
   ExternalLink,
+  FilePlus,
   FileText,
-  FolderTree,
-  Plus,
+  Folder,
+  FolderInput,
+  FolderOpen,
+  FolderPlus,
+  MoreHorizontal,
+  PanelRightClose,
+  PanelRightOpen,
+  Pencil,
   RefreshCw,
   RotateCcw,
   Search,
@@ -17,6 +33,7 @@ import {
   X,
 } from 'lucide-react';
 import { api, type Me } from '../../lib/api';
+import './catalog.css';
 
 type CatalogStatus = 'none' | 'todo' | 'in_progress' | 'done' | 'archived';
 type DueFilter = 'all' | 'overdue' | 'today' | 'upcoming' | 'has_due' | 'no_due';
@@ -32,6 +49,7 @@ type SortBy =
 interface CatalogItem {
   id: string;
   title: string;
+  vault_path?: string | null;
   trashed: boolean;
   parent_note_id: string | null;
   parent_title?: string | null;
@@ -60,17 +78,40 @@ interface FilterState {
   status: '' | CatalogStatus;
   tag: string;
   due: DueFilter;
-  parentScope: '' | 'root' | string;
+  folderScope: string;
   includeTrashed: boolean;
   sort: SortBy;
 }
+
+interface FolderNode {
+  name: string;
+  path: string;
+  folders: FolderNode[];
+  files: CatalogItem[];
+  totalCount: number;
+}
+
+type DragPayload =
+  | { kind: 'file'; id: string; title: string; currentFolder: string }
+  | { kind: 'folder'; path: string; name: string };
+
+type ContextMenuState =
+  | { kind: 'file'; x: number; y: number; item: CatalogItem }
+  | { kind: 'folder'; x: number; y: number; folderPath: string; folderName: string };
+
+type ModalState =
+  | { kind: 'rename-file'; item: CatalogItem; value: string }
+  | { kind: 'move-file'; item: CatalogItem; value: string }
+  | { kind: 'new-file'; folder: string; value: string }
+  | { kind: 'new-folder'; parentFolder: string; value: string }
+  | { kind: 'rename-folder'; fromFolder: string; value: string };
 
 const DEFAULT_FILTERS: FilterState = {
   q: '',
   status: '',
   tag: '',
   due: 'all',
-  parentScope: '',
+  folderScope: '',
   includeTrashed: false,
   sort: 'updated_desc',
 };
@@ -92,72 +133,136 @@ const DUE_LABELS: Record<DueFilter, string> = {
   no_due: '마감일 없음',
 };
 
-const SORT_LABELS: Record<SortBy, string> = {
-  updated_desc: '최근 수정순',
-  updated_asc: '오래된 수정순',
-  title_asc: '제목 오름차순',
-  title_desc: '제목 내림차순',
-  due_asc: '마감일 빠른순',
-  due_desc: '마감일 늦은순',
-  position_asc: '정렬 순서',
-};
+const COLLATOR = new Intl.Collator('ko', { numeric: true, sensitivity: 'base' });
+const EXPANDED_KEY = 'syna:catalog:expanded:v1';
 
-function todayIso(): string {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
+function loadExpanded(): Set<string> {
+  try {
+    const raw = localStorage.getItem(EXPANDED_KEY);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) return new Set(parsed.filter((v): v is string => typeof v === 'string'));
+  } catch {}
+  return new Set();
 }
 
-function getDescendants(items: CatalogItem[], rootId: string): Set<string> {
-  const childrenMap = new Map<string, string[]>();
-  for (const it of items) {
-    if (it.parent_note_id) {
-      const list = childrenMap.get(it.parent_note_id) ?? [];
-      list.push(it.id);
-      childrenMap.set(it.parent_note_id, list);
-    }
+function saveExpanded(set: Set<string>) {
+  try {
+    localStorage.setItem(EXPANDED_KEY, JSON.stringify(Array.from(set)));
+  } catch {}
+}
+
+function noteFolderOf(item: CatalogItem): string {
+  const vp = (item.vault_path ?? '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+  if (!vp) return '';
+  const idx = vp.lastIndexOf('/');
+  return idx >= 0 ? vp.slice(0, idx) : '';
+}
+
+function noteFileNameOf(item: CatalogItem): string {
+  const vp = (item.vault_path ?? '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+  if (vp) {
+    const seg = vp.split('/').pop() ?? '';
+    if (seg) return seg;
   }
-  const visited = new Set<string>([rootId]);
-  const stack = [rootId];
-  while (stack.length > 0) {
-    const cur = stack.pop()!;
-    for (const childId of childrenMap.get(cur) ?? []) {
-      if (!visited.has(childId)) {
-        visited.add(childId);
-        stack.push(childId);
+  const safeTitle = (item.title || '제목 없음').replace(/[\\/]/g, '_').trim() || '제목 없음';
+  return safeTitle.toLowerCase().endsWith('.md') ? safeTitle : `${safeTitle}.md`;
+}
+
+function formatShortDate(iso: string): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso.slice(0, 10);
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  return `${mm}-${dd}`;
+}
+
+function buildFolderTree(items: CatalogItem[], extraFolders: string[]): { root: FolderNode; allFolderPaths: string[] } {
+  interface MutableFolder {
+    name: string;
+    path: string;
+    children: Map<string, MutableFolder>;
+    files: CatalogItem[];
+  }
+  const rootMut: MutableFolder = { name: '', path: '', children: new Map(), files: [] };
+
+  const ensureFolder = (folderPath: string): MutableFolder => {
+    const clean = folderPath.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+    if (!clean) return rootMut;
+    const parts = clean.split('/').filter(Boolean);
+    let cur = rootMut;
+    let acc = '';
+    for (const seg of parts) {
+      acc = acc ? `${acc}/${seg}` : seg;
+      let next = cur.children.get(seg);
+      if (!next) {
+        next = { name: seg, path: acc, children: new Map(), files: [] };
+        cur.children.set(seg, next);
       }
+      cur = next;
     }
+    return cur;
+  };
+
+  for (const ef of extraFolders) {
+    ensureFolder(ef);
   }
-  return visited;
+  for (const it of items) {
+    const folder = ensureFolder(noteFolderOf(it));
+    folder.files.push(it);
+  }
+
+  const allFolderPaths: string[] = [];
+  const finalize = (m: MutableFolder): FolderNode => {
+    const folders = Array.from(m.children.values())
+      .map(finalize)
+      .sort((a, b) => COLLATOR.compare(a.name, b.name));
+    const files = [...m.files].sort((a, b) => COLLATOR.compare(a.title, b.title));
+    if (m.path) allFolderPaths.push(m.path);
+    const totalCount = files.length + folders.reduce((sum, f) => sum + f.totalCount, 0);
+    return { name: m.name, path: m.path, folders, files, totalCount };
+  };
+
+  const root = finalize(rootMut);
+  allFolderPaths.sort((a, b) => COLLATOR.compare(a, b));
+  return { root, allFolderPaths };
 }
 
 export default function Catalog({ me }: { me: Me }) {
+  void me;
   const [filters, setFilters] = useState<FilterState>(DEFAULT_FILTERS);
   const [items, setItems] = useState<CatalogItem[]>([]);
-  const [treeItems, setTreeItems] = useState<CatalogItem[]>([]);
   const [availableTags, setAvailableTags] = useState<string[]>([]);
   const [views, setViews] = useState<SavedView[]>([]);
   const [activeViewId, setActiveViewId] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const [expanded, setExpanded] = useState<Set<string>>(() => loadExpanded());
+  const [extraFolders, setExtraFolders] = useState<string[]>([]);
+  const [inspectorOpen, setInspectorOpen] = useState(true);
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const [newNoteTitle, setNewNoteTitle] = useState('');
-  const [createUnderSelected, setCreateUnderSelected] = useState(false);
-  const [newViewName, setNewViewName] = useState('');
+  // Drag & drop state
+  const [dragging, setDragging] = useState<DragPayload | null>(null);
+  const [dropTarget, setDropTarget] = useState<string | null>(null); // '' = root, folderPath = folder
 
-  const [editParentId, setEditParentId] = useState('');
-  const [editPosition, setEditPosition] = useState('0');
+  // Context menu & modal
+  const [ctxMenu, setCtxMenu] = useState<ContextMenuState | null>(null);
+  const [modal, setModal] = useState<ModalState | null>(null);
+  const modalInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Inspector edit fields
+  const [editTitle, setEditTitle] = useState('');
+  const [editFolder, setEditFolder] = useState('');
   const [editStatus, setEditStatus] = useState<CatalogStatus>('none');
   const [editDueDate, setEditDueDate] = useState('');
   const [editTags, setEditTags] = useState<string[]>([]);
   const [tagDraft, setTagDraft] = useState('');
+  const [newViewName, setNewViewName] = useState('');
 
   const loadAll = useCallback(async (f: FilterState) => {
     setLoading(true);
@@ -168,28 +273,18 @@ export default function Catalog({ me }: { me: Me }) {
       if (f.status) params.set('status', f.status);
       if (f.tag) params.set('tag', f.tag);
       if (f.due !== 'all') params.set('due', f.due);
-      if (f.parentScope === 'root') {
-        params.set('parent_id', 'root');
-      } else if (f.parentScope) {
-        params.set('subtree_id', f.parentScope);
-      }
       if (f.includeTrashed) params.set('include_trashed', 'true');
       params.set('sort', f.sort);
 
-      const treeParams = f.includeTrashed ? '?include_trashed=true' : '';
-      const [itemsRes, treeRes, viewsRes] = await Promise.all([
-        api<{ items: CatalogItem[]; tags: string[]; total: number }>(
-          `/catalog/items?${params.toString()}`,
-        ),
-        api<{ items: CatalogItem[] }>(`/catalog/tree${treeParams}`),
+      const [itemsRes, viewsRes] = await Promise.all([
+        api<{ items: CatalogItem[]; tags: string[]; total: number }>(`/catalog/items?${params.toString()}`),
         api<{ views: SavedView[] }>('/catalog/views'),
       ]);
       setItems(itemsRes.items);
       setAvailableTags(itemsRes.tags);
-      setTreeItems(treeRes.items);
       setViews(viewsRes.views);
     } catch (e) {
-      setError(e instanceof Error ? e.message : '카탈로그를 불러오지 못했습니다.');
+      setError(e instanceof Error ? e.message : '문서 목록을 불러오지 못했습니다.');
     } finally {
       setLoading(false);
     }
@@ -199,127 +294,228 @@ export default function Catalog({ me }: { me: Me }) {
     void loadAll(filters);
   }, [filters, loadAll]);
 
-  const treeById = useMemo(() => {
-    const map = new Map<string, CatalogItem>();
-    for (const it of treeItems) map.set(it.id, it);
-    return map;
-  }, [treeItems]);
+  // Close context menu on outside click or Escape
+  useEffect(() => {
+    if (!ctxMenu) return;
+    const onDown = (e: globalThis.MouseEvent) => {
+      if ((e.target as HTMLElement | null)?.closest('.cat-ctx-menu')) return;
+      setCtxMenu(null);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setCtxMenu(null);
+    };
+    window.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [ctxMenu]);
 
-  const childrenByParent = useMemo(() => {
-    const map = new Map<string | null, CatalogItem[]>();
-    for (const it of treeItems) {
-      const pid = it.parent_note_id && treeById.has(it.parent_note_id) ? it.parent_note_id : null;
-      const list = map.get(pid) ?? [];
-      list.push(it);
-      map.set(pid, list);
+  useEffect(() => {
+    if (modal) {
+      window.setTimeout(() => modalInputRef.current?.focus(), 20);
     }
-    return map;
-  }, [treeItems, treeById]);
+  }, [modal]);
+
+  const scopedItems = useMemo(() => {
+    if (!filters.folderScope) return items;
+    if (filters.folderScope === '__root__') {
+      return items.filter((it) => noteFolderOf(it) === '');
+    }
+    const prefix = `${filters.folderScope}/`;
+    return items.filter((it) => {
+      const f = noteFolderOf(it);
+      return f === filters.folderScope || f.startsWith(prefix);
+    });
+  }, [items, filters.folderScope]);
+
+  const { root: treeRoot, allFolderPaths } = useMemo(
+    () => buildFolderTree(scopedItems, filters.q.trim() || filters.folderScope ? [] : extraFolders),
+    [scopedItems, extraFolders, filters.q, filters.folderScope],
+  );
 
   const selectedItem = useMemo(
-    () => (selectedId ? treeById.get(selectedId) ?? items.find((i) => i.id === selectedId) ?? null : null),
-    [selectedId, treeById, items],
+    () => (selectedId ? items.find((i) => i.id === selectedId) ?? null : null),
+    [selectedId, items],
   );
 
   useEffect(() => {
     if (!selectedItem) return;
-    setEditParentId(selectedItem.parent_note_id ?? '');
-    setEditPosition(String(selectedItem.position ?? 0));
+    setEditTitle(selectedItem.title);
+    setEditFolder(noteFolderOf(selectedItem));
     setEditStatus(selectedItem.status);
     setEditDueDate(selectedItem.due_date ?? '');
     setEditTags(selectedItem.tags);
     setTagDraft('');
   }, [selectedItem]);
 
-  const disallowedParents = useMemo(() => {
-    if (!selectedItem) return new Set<string>();
-    return getDescendants(treeItems, selectedItem.id);
-  }, [selectedItem, treeItems]);
-
   const updateFilters = (patch: Partial<FilterState>) => {
     setActiveViewId(null);
     setFilters((prev) => ({ ...prev, ...patch }));
   };
 
-  const applySavedView = (view: SavedView) => {
-    setActiveViewId(view.id);
-    setFilters({
-      q: view.query_text,
-      status: view.status_filter ?? '',
-      tag: view.tag_filter ?? '',
-      due: view.due_filter,
-      parentScope: view.parent_note_id ?? '',
-      includeTrashed: view.include_trashed,
-      sort: view.sort_by,
+  const toggleFolder = (folderPath: string) => {
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      if (next.has(folderPath)) next.delete(folderPath);
+      else next.add(folderPath);
+      saveExpanded(next);
+      return next;
     });
-    setNotice(`보기 "${view.name}"을(를) 적용했습니다.`);
   };
 
-  const handleSaveView = async (e: FormEvent) => {
-    e.preventDefault();
-    const name = newViewName.trim();
-    if (!name) return;
+  const expandFolderSubtree = (folderPath: string, open: boolean) => {
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      const targets = [folderPath, ...allFolderPaths.filter((p) => p.startsWith(`${folderPath}/`))];
+      for (const p of targets) {
+        if (open) next.add(p);
+        else next.delete(p);
+      }
+      saveExpanded(next);
+      return next;
+    });
+  };
+
+  const expandAll = () => {
+    const next = new Set(allFolderPaths);
+    setExpanded(next);
+    saveExpanded(next);
+  };
+
+  const collapseAll = () => {
+    const next = new Set<string>();
+    setExpanded(next);
+    saveExpanded(next);
+  };
+
+  const openNoteInEditor = (noteId: string) => {
+    location.hash = `#문서/${noteId}`;
+  };
+
+  const moveNoteToFolder = async (item: CatalogItem, targetFolder: string, newTitle?: string) => {
+    const cleanFolder = targetFolder.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+    const titleToUse = newTitle !== undefined ? newTitle.trim() : item.title;
+    const baseName =
+      newTitle !== undefined
+        ? `${titleToUse.replace(/[\\/]/g, '_')}.md`
+        : noteFileNameOf(item);
+    const nextVaultPath = cleanFolder ? `${cleanFolder}/${baseName}` : baseName;
+
     setSaving(true);
     setError(null);
     setNotice(null);
     try {
-      const created = await api<SavedView>('/catalog/views', 'POST', {
-        name,
-        query_text: filters.q,
-        status_filter: filters.status || null,
-        tag_filter: filters.tag || null,
-        due_filter: filters.due,
-        parent_note_id:
-          filters.parentScope && filters.parentScope !== 'root' ? filters.parentScope : null,
-        include_trashed: filters.includeTrashed,
-        sort_by: filters.sort,
+      await api<CatalogItem>(`/catalog/notes/${item.id}/move`, 'POST', {
+        vault_path: nextVaultPath,
+        ...(newTitle !== undefined ? { title: titleToUse } : {}),
       });
-      setViews((prev) => [created, ...prev]);
-      setActiveViewId(created.id);
-      setNewViewName('');
-      setNotice(`보기 "${created.name}"을(를) 저장했습니다.`);
+      if (cleanFolder) {
+        setExpanded((prev) => {
+          const next = new Set(prev);
+          const parts = cleanFolder.split('/');
+          let acc = '';
+          for (const seg of parts) {
+            acc = acc ? `${acc}/${seg}` : seg;
+            next.add(acc);
+          }
+          saveExpanded(next);
+          return next;
+        });
+      }
+      setNotice(
+        newTitle !== undefined
+          ? `"${titleToUse}"(으)로 변경했습니다.`
+          : `"${item.title}"을(를) ${cleanFolder ? `"${cleanFolder}"` : '루트'}로 이동했습니다.`,
+      );
+      await loadAll(filters);
     } catch (err) {
-      setError(err instanceof Error ? err.message : '보기를 저장하지 못했습니다.');
+      setError(err instanceof Error ? err.message : '문서를 이동하지 못했습니다.');
     } finally {
       setSaving(false);
     }
   };
 
-  const handleDeleteView = async (view: SavedView) => {
+  const renameOrMoveFolder = async (fromFolder: string, toFolder: string) => {
+    const cleanFrom = fromFolder.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+    const cleanTo = toFolder.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+    if (!cleanFrom || cleanFrom === cleanTo) return;
+    if (cleanTo && cleanTo.toLowerCase().startsWith(`${cleanFrom.toLowerCase()}/`)) {
+      setError('폴더를 자기 자신의 하위 폴더로 이동할 수 없습니다.');
+      return;
+    }
+
     setSaving(true);
     setError(null);
     setNotice(null);
     try {
-      await api(`/catalog/views/${view.id}`, 'DELETE');
-      setViews((prev) => prev.filter((v) => v.id !== view.id));
-      if (activeViewId === view.id) setActiveViewId(null);
-      setNotice(`보기 "${view.name}"을(를) 삭제했습니다.`);
+      const res = await api<{ moved_count: number }>('/catalog/folders/rename', 'POST', {
+        from_folder: cleanFrom,
+        to_folder: cleanTo,
+      });
+      setExtraFolders((prev) =>
+        prev
+          .map((f) => {
+            if (f === cleanFrom) return cleanTo;
+            if (f.startsWith(`${cleanFrom}/`)) {
+              const tail = f.slice(cleanFrom.length + 1);
+              return cleanTo ? `${cleanTo}/${tail}` : tail;
+            }
+            return f;
+          })
+          .filter(Boolean),
+      );
+      if (cleanTo) {
+        setExpanded((prev) => {
+          const next = new Set(prev);
+          next.add(cleanTo);
+          saveExpanded(next);
+          return next;
+        });
+      }
+      setNotice(
+        cleanTo
+          ? `폴더 "${cleanFrom}" → "${cleanTo}" (${res.moved_count}개 문서 이동)`
+          : `폴더 "${cleanFrom}"의 문서 ${res.moved_count}개를 루트로 이동했습니다.`,
+      );
+      await loadAll(filters);
     } catch (err) {
-      setError(err instanceof Error ? err.message : '보기를 삭제하지 못했습니다.');
+      setError(err instanceof Error ? err.message : '폴더를 이동/변경하지 못했습니다.');
     } finally {
       setSaving(false);
     }
   };
 
-  const handleCreateNote = async (e: FormEvent) => {
-    e.preventDefault();
-    const title = newNoteTitle.trim();
+  const createNoteInFolder = async (folder: string, rawTitle: string) => {
+    const title = rawTitle.trim();
     if (!title) return;
+    const cleanFolder = folder.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
     setSaving(true);
     setError(null);
     setNotice(null);
     try {
       const created = await api<{ id: string }>('/notes', 'POST', {
         title,
-        body: '',
+        body: `# ${title}\n\n`,
         approval_required: false,
       });
-      if (createUnderSelected && selectedItem && !selectedItem.trashed) {
-        await api(`/catalog/notes/${created.id}`, 'PUT', {
-          parent_note_id: selectedItem.id,
+      if (cleanFolder) {
+        const safeName = title.replace(/[\\/]/g, '_');
+        await api(`/catalog/notes/${created.id}/move`, 'POST', {
+          vault_path: `${cleanFolder}/${safeName}.md`,
+        });
+        setExpanded((prev) => {
+          const next = new Set(prev);
+          let acc = '';
+          for (const seg of cleanFolder.split('/')) {
+            acc = acc ? `${acc}/${seg}` : seg;
+            next.add(acc);
+          }
+          saveExpanded(next);
+          return next;
         });
       }
-      setNewNoteTitle('');
       setSelectedId(created.id);
       setNotice(`노트 "${title}"을(를) 생성했습니다.`);
       await loadAll(filters);
@@ -330,25 +526,39 @@ export default function Catalog({ me }: { me: Me }) {
     }
   };
 
-  const addDraftTags = () => {
-    const parts = tagDraft
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean);
-    if (parts.length === 0) return;
-    const lowerSet = new Set(editTags.map((t) => t.toLowerCase()));
-    const next = [...editTags];
-    for (const p of parts) {
-      if (!lowerSet.has(p.toLowerCase()) && next.length < 20) {
-        lowerSet.add(p.toLowerCase());
-        next.push(p);
-      }
+  const quickUpdateStatus = async (item: CatalogItem, status: CatalogStatus) => {
+    setSaving(true);
+    setError(null);
+    try {
+      await api(`/catalog/notes/${item.id}`, 'PUT', { status });
+      setNotice(`"${item.title}" 상태를 "${STATUS_LABELS[status]}"(으)로 변경했습니다.`);
+      await loadAll(filters);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '상태를 변경하지 못했습니다.');
+    } finally {
+      setSaving(false);
     }
-    setEditTags(next);
-    setTagDraft('');
   };
 
-  const handleSaveProperties = async (e: FormEvent) => {
+  const toggleTrashNote = async (item: CatalogItem) => {
+    setSaving(true);
+    setError(null);
+    try {
+      await api(`/notes/${item.id}/trash`, 'POST', { trashed: !item.trashed });
+      setNotice(
+        item.trashed
+          ? `"${item.title}"을(를) 복원했습니다.`
+          : `"${item.title}"을(를) 휴지통으로 이동했습니다.`,
+      );
+      await loadAll(filters);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '휴지통 상태를 변경하지 못했습니다.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSaveInspector = async (e: FormEvent) => {
     e.preventDefault();
     if (!selectedItem) return;
     setSaving(true);
@@ -367,21 +577,32 @@ export default function Catalog({ me }: { me: Me }) {
           mergedTags.push(t);
         }
       }
-      const posNum = Number.parseInt(editPosition, 10);
-      if (Number.isNaN(posNum) || posNum < 0) {
-        setError('정렬 순서는 0 이상의 숫자여야 합니다.');
-        setSaving(false);
-        return;
+
+      const trimmedTitle = editTitle.trim();
+      const curFolder = noteFolderOf(selectedItem);
+      const nextFolder = editFolder.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+      const titleChanged = Boolean(trimmedTitle && trimmedTitle !== selectedItem.title);
+      const folderChanged = nextFolder !== curFolder;
+
+      if (titleChanged || folderChanged) {
+        const baseName = titleChanged
+          ? `${trimmedTitle.replace(/[\\/]/g, '_')}.md`
+          : noteFileNameOf(selectedItem);
+        const nextPath = nextFolder ? `${nextFolder}/${baseName}` : baseName;
+        await api(`/catalog/notes/${selectedItem.id}/move`, 'POST', {
+          vault_path: nextPath,
+          ...(titleChanged ? { title: trimmedTitle } : {}),
+        });
       }
-      await api<CatalogItem>(`/catalog/notes/${selectedItem.id}`, 'PUT', {
-        parent_note_id: editParentId || null,
-        position: posNum,
+
+      await api(`/catalog/notes/${selectedItem.id}`, 'PUT', {
         status: editStatus,
         due_date: editDueDate || null,
         tags: mergedTags,
       });
+
       setTagDraft('');
-      setNotice(`"${selectedItem.title}"의 계층 및 속성을 저장했습니다.`);
+      setNotice('문서 속성을 저장했습니다.');
       await loadAll(filters);
     } catch (err) {
       setError(err instanceof Error ? err.message : '속성을 저장하지 못했습니다.');
@@ -390,574 +611,906 @@ export default function Catalog({ me }: { me: Me }) {
     }
   };
 
-  const handleResetProperties = async () => {
+  const handleResetCatalog = async () => {
     if (!selectedItem) return;
     setSaving(true);
     setError(null);
-    setNotice(null);
     try {
       await api(`/catalog/notes/${selectedItem.id}`, 'DELETE');
-      setNotice(`"${selectedItem.title}"의 카탈로그 속성을 초기화했습니다.`);
+      setNotice('상태·태그·마감일을 초기화했습니다.');
       await loadAll(filters);
     } catch (err) {
-      setError(err instanceof Error ? err.message : '속성 초기화에 실패했습니다.');
+      setError(err instanceof Error ? err.message : '초기화에 실패했습니다.');
     } finally {
       setSaving(false);
     }
   };
 
-  const renderTree = (parentId: string | null, depth: number, visited: Set<string>) => {
-    const nodes = childrenByParent.get(parentId) ?? [];
-    return nodes.map((node) => {
-      if (visited.has(node.id)) return null;
-      const nextVisited = new Set(visited);
-      nextVisited.add(node.id);
-      const kids = childrenByParent.get(node.id) ?? [];
-      const isCollapsed = Boolean(collapsed[node.id]);
-      const isSelected = selectedId === node.id;
-      return (
-        <div key={node.id} role="treeitem" aria-selected={isSelected} aria-expanded={kids.length > 0 ? !isCollapsed : undefined}>
-          <div
-            className={`row${isSelected ? ' selected' : ''}`}
-            style={{
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              paddingLeft: `${depth * 14 + 4}px`,
-              paddingTop: 3,
-              paddingBottom: 3,
-              borderRadius: 6,
-            }}
-          >
-            <div className="row" style={{ alignItems: 'center', gap: 4, flex: 1, minWidth: 0 }}>
-              {kids.length > 0 ? (
-                <button
-                  type="button"
-                  aria-label={isCollapsed ? '하위 노트 펼치기' : '하위 노트 접기'}
-                  onClick={() => setCollapsed((prev) => ({ ...prev, [node.id]: !prev[node.id] }))}
-                  style={{ padding: 2 }}
-                >
-                  {isCollapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
-                </button>
-              ) : (
-                <span style={{ width: 18, display: 'inline-block' }} />
-              )}
-              <button
-                type="button"
-                onClick={() => setSelectedId(node.id)}
-                style={{
-                  textAlign: 'left',
-                  flex: 1,
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                  whiteSpace: 'nowrap',
-                }}
-              >
-                <FileText size={13} style={{ marginRight: 4, verticalAlign: 'middle' }} />
-                {node.title}
-                {node.trashed ? ' (휴지통)' : ''}
-              </button>
-            </div>
-            <button
-              type="button"
-              className="muted"
-              title="이 노드 하위만 필터링"
-              aria-label={`${node.title} 하위 필터링`}
-              onClick={() => updateFilters({ parentScope: node.id })}
-              style={{ fontSize: 11, padding: '2px 6px' }}
-            >
-              하위
-            </button>
-          </div>
-          {kids.length > 0 && !isCollapsed && (
-            <div role="group">{renderTree(node.id, depth + 1, nextVisited)}</div>
-          )}
-        </div>
-      );
-    });
+  const handleSaveView = async (e: FormEvent) => {
+    e.preventDefault();
+    const name = newViewName.trim();
+    if (!name) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const created = await api<SavedView>('/catalog/views', 'POST', {
+        name,
+        query_text: filters.q,
+        status_filter: filters.status || null,
+        tag_filter: filters.tag || null,
+        due_filter: filters.due,
+        parent_note_id: null,
+        include_trashed: filters.includeTrashed,
+        sort_by: filters.sort,
+      });
+      setViews((prev) => [created, ...prev]);
+      setActiveViewId(created.id);
+      setNewViewName('');
+      setNotice(`보기 "${created.name}"을(를) 저장했습니다.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '보기를 저장하지 못했습니다.');
+    } finally {
+      setSaving(false);
+    }
   };
 
-  const today = todayIso();
-  const scopedParentTitle =
-    filters.parentScope === 'root'
-      ? '최상위 노트만'
-      : filters.parentScope
-        ? treeById.get(filters.parentScope)?.title ?? '선택된 하위 트리'
-        : null;
+  const handleDeleteView = async (view: SavedView) => {
+    setSaving(true);
+    setError(null);
+    try {
+      await api(`/catalog/views/${view.id}`, 'DELETE');
+      setViews((prev) => prev.filter((v) => v.id !== view.id));
+      if (activeViewId === view.id) setActiveViewId(null);
+      setNotice(`보기 "${view.name}"을(를) 삭제했습니다.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '보기를 삭제하지 못했습니다.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleModalSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!modal) return;
+    const val = modal.value.trim();
+    const current = modal;
+    setModal(null);
+
+    if (current.kind === 'rename-file') {
+      if (!val || val === current.item.title) return;
+      await moveNoteToFolder(current.item, noteFolderOf(current.item), val);
+    } else if (current.kind === 'move-file') {
+      await moveNoteToFolder(current.item, val);
+    } else if (current.kind === 'new-file') {
+      if (!val) return;
+      await createNoteInFolder(current.folder, val);
+    } else if (current.kind === 'new-folder') {
+      if (!val) return;
+      const cleanSeg = val.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+      if (!cleanSeg) return;
+      const fullPath = current.parentFolder ? `${current.parentFolder}/${cleanSeg}` : cleanSeg;
+      setExtraFolders((prev) => (prev.includes(fullPath) ? prev : [...prev, fullPath]));
+      setExpanded((prev) => {
+        const next = new Set(prev);
+        let acc = '';
+        for (const seg of fullPath.split('/')) {
+          acc = acc ? `${acc}/${seg}` : seg;
+          next.add(acc);
+        }
+        saveExpanded(next);
+        return next;
+      });
+      setNotice(`폴더 "${fullPath}"을(를) 추가했습니다. 문서를 드래그해 넣거나 우클릭해 새 노트를 만드세요.`);
+    } else if (current.kind === 'rename-folder') {
+      await renameOrMoveFolder(current.fromFolder, val);
+    }
+  };
+
+  // Drag & Drop handlers
+  const handleFileDragStart = (e: DragEvent, item: CatalogItem) => {
+    const payload: DragPayload = {
+      kind: 'file',
+      id: item.id,
+      title: item.title,
+      currentFolder: noteFolderOf(item),
+    };
+    setDragging(payload);
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('application/x-synalogue-drag', JSON.stringify(payload));
+  };
+
+  const handleFolderDragStart = (e: DragEvent, folderPath: string, folderName: string) => {
+    const payload: DragPayload = { kind: 'folder', path: folderPath, name: folderName };
+    setDragging(payload);
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('application/x-synalogue-drag', JSON.stringify(payload));
+  };
+
+  const handleDragEnd = () => {
+    setDragging(null);
+    setDropTarget(null);
+  };
+
+  const handleDropOnFolder = async (e: DragEvent, targetFolder: string) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setDropTarget(null);
+    let payload = dragging;
+    if (!payload) {
+      try {
+        const raw = e.dataTransfer.getData('application/x-synalogue-drag');
+        if (raw) payload = JSON.parse(raw) as DragPayload;
+      } catch {}
+    }
+    setDragging(null);
+    if (!payload) return;
+
+    if (payload.kind === 'file') {
+      if (payload.currentFolder === targetFolder) return;
+      const item = items.find((i) => i.id === payload.id);
+      if (item) {
+        await moveNoteToFolder(item, targetFolder);
+      }
+    } else if (payload.kind === 'folder') {
+      const dest = targetFolder ? `${targetFolder}/${payload.name}` : payload.name;
+      if (dest === payload.path) return;
+      await renameOrMoveFolder(payload.path, dest);
+    }
+  };
+
+  const openContextMenu = (
+    e: MouseEvent,
+    state:
+      | { kind: 'file'; item: CatalogItem }
+      | { kind: 'folder'; folderPath: string; folderName: string },
+  ) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const x = Math.min(e.clientX, window.innerWidth - 230);
+    const y = Math.min(e.clientY, window.innerHeight - 280);
+    setCtxMenu({ ...state, x: Math.max(8, x), y: Math.max(8, y) } as ContextMenuState);
+  };
+
+  const autoExpandSearch = Boolean(filters.q.trim() || filters.status || filters.tag || filters.due !== 'all');
+
+  const renderFolder = (folder: FolderNode, depth: number) => {
+    const isOpen = autoExpandSearch || expanded.has(folder.path);
+    const isDrop = dropTarget === folder.path;
+    const isDragSelf = dragging?.kind === 'folder' && dragging.path === folder.path;
+    const indentPx = Math.min(depth, 7) * 18 + 8;
+
+    return (
+      <div key={`f:${folder.path}`} role="treeitem" aria-expanded={isOpen}>
+        <div
+          className={`cat-tree-row is-folder${isDrop ? ' is-drop-target' : ''}${isDragSelf ? ' is-dragging' : ''}`}
+          data-cat-folder-path={folder.path}
+          style={{ paddingLeft: `${indentPx}px` }}
+          draggable
+          onDragStart={(e) => handleFolderDragStart(e, folder.path, folder.name)}
+          onDragEnd={handleDragEnd}
+          onDragOver={(e) => {
+            e.preventDefault();
+            e.dataTransfer.dropEffect = 'move';
+            if (dropTarget !== folder.path) setDropTarget(folder.path);
+          }}
+          onDragLeave={() => {
+            if (dropTarget === folder.path) setDropTarget(null);
+          }}
+          onDrop={(e) => void handleDropOnFolder(e, folder.path)}
+          onClick={() => toggleFolder(folder.path)}
+          onContextMenu={(e) =>
+            openContextMenu(e, {
+              kind: 'folder',
+              folderPath: folder.path,
+              folderName: folder.name,
+            })
+          }
+          title={`${folder.path} (${folder.totalCount}개) · 우클릭 메뉴 · 드래그 이동`}
+        >
+          {isOpen ? (
+            <ChevronDown size={14} className="cat-tree-chevron" aria-hidden="true" />
+          ) : (
+            <ChevronRight size={14} className="cat-tree-chevron" aria-hidden="true" />
+          )}
+          {isOpen ? (
+            <FolderOpen size={15} className="cat-tree-icon cat-tree-folder-icon" aria-hidden="true" />
+          ) : (
+            <Folder size={15} className="cat-tree-icon cat-tree-folder-icon" aria-hidden="true" />
+          )}
+          <span className="cat-tree-name">{folder.name}</span>
+          <span className="cat-tree-folder-count">{folder.totalCount}</span>
+          <button
+            type="button"
+            className="cat-row-quick-btn"
+            aria-label={`${folder.name} 폴더 메뉴`}
+            title="폴더 작업 메뉴"
+            onClick={(e) =>
+              openContextMenu(e, {
+                kind: 'folder',
+                folderPath: folder.path,
+                folderName: folder.name,
+              })
+            }
+          >
+            <MoreHorizontal size={14} aria-hidden="true" />
+          </button>
+        </div>
+
+        {isOpen && (
+          <div role="group">
+            {folder.folders.map((sub) => renderFolder(sub, depth + 1))}
+            {folder.files.map((item) => renderFile(item, depth + 1))}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const renderFile = (item: CatalogItem, depth: number) => {
+    const isSelected = selectedId === item.id;
+    const isDragSelf = dragging?.kind === 'file' && dragging.id === item.id;
+    const indentPx = Math.min(depth, 7) * 18 + 26;
+
+    return (
+      <div
+        key={`n:${item.id}`}
+        role="treeitem"
+        aria-selected={isSelected}
+        data-cat-note-id={item.id}
+        className={`cat-tree-row is-file${isSelected ? ' is-selected' : ''}${isDragSelf ? ' is-dragging' : ''}`}
+        style={{ paddingLeft: `${indentPx}px` }}
+        draggable
+        onDragStart={(e) => handleFileDragStart(e, item)}
+        onDragEnd={handleDragEnd}
+        onClick={() => setSelectedId(item.id)}
+        onDoubleClick={() => openNoteInEditor(item.id)}
+        onContextMenu={(e) => openContextMenu(e, { kind: 'file', item })}
+        title={`${item.vault_path ?? item.title} · 더블클릭 문서 열기 · 우클릭 수정 · 드래그 폴더 이동`}
+      >
+        <FileText size={14} className="cat-tree-icon cat-tree-file-icon" aria-hidden="true" />
+        <span className="cat-tree-name">
+          {item.title}
+          {item.trashed ? ' (휴지통)' : ''}
+        </span>
+
+        <span className="cat-tree-meta">
+          {item.status !== 'none' && (
+            <span className={`cat-status-pill is-${item.status}`}>
+              {STATUS_LABELS[item.status]}
+            </span>
+          )}
+          {item.tags.slice(0, 2).map((t) => (
+            <span key={t} className="cat-tag-chip">
+              #{t}
+            </span>
+          ))}
+          <span className="cat-tree-date">{formatShortDate(item.updated_at)}</span>
+          <button
+            type="button"
+            className="cat-row-quick-btn"
+            aria-label={`${item.title} 작업 메뉴`}
+            title="문서 작업 메뉴"
+            onClick={(e) => openContextMenu(e, { kind: 'file', item })}
+          >
+            <MoreHorizontal size={14} aria-hidden="true" />
+          </button>
+        </span>
+      </div>
+    );
+  };
 
   return (
-    <div className="catalog-workspace">
-      <ContextTray>
-      <aside className="stack scroll" aria-label="카탈로그 탐색">
-        <div className="panel stack">
-          <div className="row" style={{ alignItems: 'center', justifyContent: 'space-between' }}>
-            <strong className="row" style={{ alignItems: 'center', gap: 6 }}>
-              <FolderTree size={16} /> 노트 계층
+    <div className="cat-workspace">
+      <header className="cat-header">
+        <div className="cat-header-left">
+          <h1>정리</h1>
+          <span className="cat-header-stats">
+            폴더 {allFolderPaths.length}개 · 문서 {scopedItems.length}개
+          </span>
+        </div>
+
+        <div className="cat-header-actions">
+          <button
+            type="button"
+            className="cat-toolbar-btn"
+            onClick={() =>
+              setModal({
+                kind: 'new-file',
+                folder: filters.folderScope && filters.folderScope !== '__root__' ? filters.folderScope : '',
+                value: '',
+              })
+            }
+          >
+            <FilePlus size={14} aria-hidden="true" />
+            새 노트
+          </button>
+          <button
+            type="button"
+            className="cat-toolbar-btn"
+            onClick={() =>
+              setModal({
+                kind: 'new-folder',
+                parentFolder:
+                  filters.folderScope && filters.folderScope !== '__root__' ? filters.folderScope : '',
+                value: '',
+              })
+            }
+          >
+            <FolderPlus size={14} aria-hidden="true" />
+            새 폴더
+          </button>
+          <button type="button" className="cat-toolbar-btn" onClick={expandAll} title="모든 폴더 펼치기">
+            <ChevronsUpDown size={14} aria-hidden="true" />
+            모두 펼치기
+          </button>
+          <button type="button" className="cat-toolbar-btn" onClick={collapseAll} title="모든 폴더 접기">
+            <ChevronsDownUp size={14} aria-hidden="true" />
+            모두 접기
+          </button>
+          <button
+            type="button"
+            className="cat-toolbar-btn"
+            onClick={() => void loadAll(filters)}
+            disabled={loading}
+            title="새로고침"
+          >
+            <RefreshCw size={14} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className="cat-toolbar-btn"
+            onClick={() => setInspectorOpen((v) => !v)}
+            title={inspectorOpen ? '속성 패널 숨기기' : '속성 패널 열기'}
+          >
+            {inspectorOpen ? (
+              <PanelRightClose size={14} aria-hidden="true" />
+            ) : (
+              <PanelRightOpen size={14} aria-hidden="true" />
+            )}
+            속성
+          </button>
+        </div>
+      </header>
+
+      <div className="cat-toolbar">
+        <div className="cat-search-box">
+          <Search size={14} className="cat-search-icon" aria-hidden="true" />
+          <input
+            type="search"
+            value={filters.q}
+            onChange={(e) => updateFilters({ q: e.target.value })}
+            placeholder="제목, 폴더 경로, 태그로 빠르게 찾기..."
+            aria-label="문서 및 폴더 검색"
+          />
+        </div>
+
+        <select
+          aria-label="상태 필터"
+          value={filters.status}
+          onChange={(e) => updateFilters({ status: e.target.value as '' | CatalogStatus })}
+        >
+          <option value="">모든 상태</option>
+          {(Object.keys(STATUS_LABELS) as CatalogStatus[]).map((st) => (
+            <option key={st} value={st}>
+              {STATUS_LABELS[st]}
+            </option>
+          ))}
+        </select>
+
+        <select
+          aria-label="태그 필터"
+          value={filters.tag}
+          onChange={(e) => updateFilters({ tag: e.target.value })}
+        >
+          <option value="">모든 태그</option>
+          {availableTags.map((t) => (
+            <option key={t} value={t}>
+              #{t}
+            </option>
+          ))}
+        </select>
+
+        <select
+          aria-label="마감일 필터"
+          value={filters.due}
+          onChange={(e) => updateFilters({ due: e.target.value as DueFilter })}
+        >
+          {(Object.keys(DUE_LABELS) as DueFilter[]).map((k) => (
+            <option key={k} value={k}>
+              {DUE_LABELS[k]}
+            </option>
+          ))}
+        </select>
+
+        <label className="row" style={{ gap: 5, fontSize: '0.82rem', cursor: 'pointer', whiteSpace: 'nowrap' }}>
+          <input
+            type="checkbox"
+            checked={filters.includeTrashed}
+            onChange={(e) => updateFilters({ includeTrashed: e.target.checked })}
+          />
+          휴지통 포함
+        </label>
+      </div>
+
+      {filters.folderScope && (
+        <div className="cat-scope-bar">
+          <span>
+            폴더 범위:{' '}
+            <strong>
+              {filters.folderScope === '__root__' ? '최상위(루트) 문서만' : filters.folderScope}
             </strong>
-            <span className="muted" style={{ fontSize: 12 }}>
-              {treeItems.length}개
-            </span>
+          </span>
+          <button
+            type="button"
+            className="cat-toolbar-btn"
+            onClick={() => updateFilters({ folderScope: '' })}
+          >
+            <X size={13} aria-hidden="true" /> 범위 해제
+          </button>
+        </div>
+      )}
+
+      {error && (
+        <div className="banner danger" role="alert">
+          {error}
+        </div>
+      )}
+      {notice && (
+        <div className="banner" role="status">
+          {notice}
+        </div>
+      )}
+
+      <div className={`cat-layout${inspectorOpen ? '' : ' is-inspector-hidden'}`}>
+        <section className="cat-tree-panel" aria-label="폴더 및 문서 트리">
+          <div className="cat-tree-head">
+            <span>드래그로 파일/폴더 이동 · 우클릭으로 수정 · 더블클릭으로 문서 열기</span>
+            <span>{loading ? '불러오는 중…' : `${scopedItems.length}건`}</span>
           </div>
 
-          <div className="row" style={{ gap: 6 }}>
-            <button
-              type="button"
-              className={filters.parentScope === '' ? 'selected' : ''}
-              onClick={() => updateFilters({ parentScope: '' })}
-            >
-              전체
-            </button>
-            <button
-              type="button"
-              className={filters.parentScope === 'root' ? 'selected' : ''}
-              onClick={() => updateFilters({ parentScope: 'root' })}
-            >
-              최상위만
-            </button>
+          <div
+            className={`cat-root-drop${dropTarget === '' ? ' is-drop-target' : ''}`}
+            data-cat-folder-path=""
+            onDragOver={(e) => {
+              e.preventDefault();
+              e.dataTransfer.dropEffect = 'move';
+              if (dropTarget !== '') setDropTarget('');
+            }}
+            onDragLeave={() => {
+              if (dropTarget === '') setDropTarget(null);
+            }}
+            onDrop={(e) => void handleDropOnFolder(e, '')}
+          >
+            <span>루트 (최상위 보관함) — 여기로 드래그하면 최상위로 이동</span>
+            {dragging && (
+              <strong>
+                이동 중: {dragging.kind === 'file' ? dragging.title : dragging.path}
+              </strong>
+            )}
           </div>
 
-          <div role="tree" aria-label="소유 노트 계층 트리" className="stack" style={{ gap: 2 }}>
-            {treeItems.length === 0 ? (
-              <p className="muted" style={{ fontSize: 13 }}>
-                소유한 노트가 없습니다.
+          <div className="cat-tree-body" role="tree" aria-label="노트 폴더 계층">
+            {loading && scopedItems.length === 0 ? (
+              <p className="muted" style={{ padding: '16px 12px' }}>
+                문서 트리를 불러오는 중입니다...
+              </p>
+            ) : treeRoot.folders.length === 0 && treeRoot.files.length === 0 ? (
+              <p className="muted" style={{ padding: '16px 12px' }}>
+                조건에 맞는 문서나 폴더가 없습니다.
               </p>
             ) : (
-              renderTree(null, 0, new Set())
+              <>
+                {treeRoot.folders.map((f) => renderFolder(f, 0))}
+                {treeRoot.files.map((n) => renderFile(n, 0))}
+              </>
             )}
           </div>
+        </section>
 
-          <form onSubmit={handleCreateNote} className="stack" style={{ gap: 6, marginTop: 8 }}>
-            <label htmlFor="catalog-new-note" className="muted" style={{ fontSize: 12 }}>
-              빠른 노트 생성
-            </label>
-            <input
-              id="catalog-new-note"
-              type="text"
-              value={newNoteTitle}
-              onChange={(e) => setNewNoteTitle(e.target.value)}
-              placeholder="새 노트 제목"
-              maxLength={200}
-            />
-            {selectedItem && !selectedItem.trashed && (
-              <label className="row" style={{ alignItems: 'center', gap: 6, fontSize: 12 }}>
-                <input
-                  type="checkbox"
-                  checked={createUnderSelected}
-                  onChange={(e) => setCreateUnderSelected(e.target.checked)}
-                />
-                "{selectedItem.title}" 하위에 생성
-              </label>
-            )}
-            <button type="submit" className="primary" disabled={saving || !newNoteTitle.trim()}>
-              <Plus size={14} style={{ verticalAlign: 'middle', marginRight: 4 }} />
-              노트 만들기
-            </button>
-          </form>
-        </div>
-
-        <div className="panel stack">
-          <strong className="row" style={{ alignItems: 'center', gap: 6 }}>
-            <Bookmark size={16} /> 저장된 보기
-          </strong>
-
-          <div className="stack" style={{ gap: 4 }}>
-            {views.length === 0 ? (
-              <p className="muted" style={{ fontSize: 13 }}>
-                저장된 보기가 없습니다.
-              </p>
-            ) : (
-              views.map((view) => (
-                <div
-                  key={view.id}
-                  className={`row${activeViewId === view.id ? ' selected' : ''}`}
-                  style={{
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    padding: '4px 6px',
-                    borderRadius: 6,
-                  }}
-                >
+        {inspectorOpen && (
+          <aside className="cat-inspector" aria-label="문서 속성 및 저장된 보기">
+            <div className="cat-inspector-section">
+              <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+                <strong style={{ fontSize: '0.9rem' }}>선택한 문서</strong>
+                {selectedItem && (
                   <button
                     type="button"
-                    onClick={() => applySavedView(view)}
-                    style={{ textAlign: 'left', flex: 1 }}
+                    className="cat-toolbar-btn"
+                    onClick={() => openNoteInEditor(selectedItem.id)}
                   >
-                    {view.name}
+                    <ExternalLink size={13} aria-hidden="true" /> 열기
                   </button>
-                  <button
-                    type="button"
-                    className="danger"
-                    aria-label={`${view.name} 삭제`}
-                    onClick={() => void handleDeleteView(view)}
-                    disabled={saving}
-                    style={{ padding: '2px 6px' }}
-                  >
-                    <Trash2 size={13} />
-                  </button>
-                </div>
-              ))
-            )}
-          </div>
+                )}
+              </div>
 
-          <form onSubmit={handleSaveView} className="stack" style={{ gap: 6 }}>
-            <label htmlFor="catalog-view-name" className="muted" style={{ fontSize: 12 }}>
-              현재 필터·정렬 저장
-            </label>
-            <input
-              id="catalog-view-name"
-              type="text"
-              value={newViewName}
-              onChange={(e) => setNewViewName(e.target.value)}
-              placeholder="보기 이름 (예: 이번 주 마감)"
-              maxLength={80}
-            />
-            <button type="submit" disabled={saving || !newViewName.trim()}>
-              보기 저장
-            </button>
-          </form>
-        </div>
-      </aside>
-      </ContextTray>
+              {!selectedItem ? (
+                <p className="muted" style={{ fontSize: '0.82rem', margin: 0 }}>
+                  왼쪽 트리에서 문서를 선택하면 경로·상태·태그·마감일을 편집할 수 있습니다.
+                </p>
+              ) : (
+                <form onSubmit={(e) => void handleSaveInspector(e)} className="stack" style={{ gap: 10 }}>
+                  <div className="cat-path-badge">{selectedItem.vault_path ?? `(루트) ${selectedItem.title}`}</div>
 
-      <section className="stack scroll" aria-label="카탈로그 목록 및 속성 편집">
-        <div className="panel stack">
-          <div className="row" style={{ alignItems: 'center', justifyContent: 'space-between' }}>
-            <div>
-              <h2 style={{ margin: 0 }}>노트 카탈로그</h2>
-              <p className="muted" style={{ margin: '4px 0 0', fontSize: 13 }}>
-                {me.display_name}님 전용 비공개 계층·태그·상태·마감일 관리
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => void loadAll(filters)}
-              disabled={loading}
-              aria-label="카탈로그 새로고침"
-            >
-              <RefreshCw size={14} style={{ verticalAlign: 'middle', marginRight: 4 }} />
-              새로고침
-            </button>
-          </div>
+                  <label>
+                    제목
+                    <input
+                      type="text"
+                      value={editTitle}
+                      onChange={(e) => setEditTitle(e.target.value)}
+                      maxLength={200}
+                    />
+                  </label>
 
-          {error && (
-            <div role="alert" className="panel danger">
-              {error}
-            </div>
-          )}
-          {notice && (
-            <div role="status" aria-live="polite" className="panel muted">
-              {notice}
-            </div>
-          )}
+                  <label>
+                    폴더 경로 (비우면 루트)
+                    <input
+                      type="text"
+                      value={editFolder}
+                      onChange={(e) => setEditFolder(e.target.value)}
+                      placeholder="예: 01-프로젝트/기획"
+                      list="cat-folder-suggestions"
+                    />
+                    <datalist id="cat-folder-suggestions">
+                      {allFolderPaths.map((p) => (
+                        <option key={p} value={p} />
+                      ))}
+                    </datalist>
+                  </label>
 
-          <div className="row" style={{ alignItems: 'center', gap: 8 }}>
-            <label htmlFor="catalog-search" className="sr-only">
-              검색
-            </label>
-            <div className="row" style={{ alignItems: 'center', gap: 4, flex: '1 1 200px' }}>
-              <Search size={15} className="muted" />
-              <input
-                id="catalog-search"
-                type="search"
-                value={filters.q}
-                onChange={(e) => updateFilters({ q: e.target.value })}
-                placeholder="제목 또는 태그 검색"
-                style={{ flex: 1 }}
-              />
-            </div>
-
-            <select
-              aria-label="상태 필터"
-              value={filters.status}
-              onChange={(e) => updateFilters({ status: e.target.value as '' | CatalogStatus })}
-            >
-              <option value="">모든 상태</option>
-              {(Object.keys(STATUS_LABELS) as CatalogStatus[]).map((st) => (
-                <option key={st} value={st}>
-                  {STATUS_LABELS[st]}
-                </option>
-              ))}
-            </select>
-
-            <select
-              aria-label="태그 필터"
-              value={filters.tag}
-              onChange={(e) => updateFilters({ tag: e.target.value })}
-            >
-              <option value="">모든 태그</option>
-              {availableTags.map((tag) => (
-                <option key={tag} value={tag}>
-                  #{tag}
-                </option>
-              ))}
-            </select>
-
-            <select
-              aria-label="마감일 필터"
-              value={filters.due}
-              onChange={(e) => updateFilters({ due: e.target.value as DueFilter })}
-            >
-              {(Object.keys(DUE_LABELS) as DueFilter[]).map((key) => (
-                <option key={key} value={key}>
-                  {DUE_LABELS[key]}
-                </option>
-              ))}
-            </select>
-
-            <select
-              aria-label="정렬 기준"
-              value={filters.sort}
-              onChange={(e) => updateFilters({ sort: e.target.value as SortBy })}
-            >
-              {(Object.keys(SORT_LABELS) as SortBy[]).map((key) => (
-                <option key={key} value={key}>
-                  {SORT_LABELS[key]}
-                </option>
-              ))}
-            </select>
-
-            <label className="row" style={{ alignItems: 'center', gap: 4, fontSize: 13 }}>
-              <input
-                type="checkbox"
-                checked={filters.includeTrashed}
-                onChange={(e) => updateFilters({ includeTrashed: e.target.checked })}
-              />
-              휴지통 포함
-            </label>
-
-            <button
-              type="button"
-              onClick={() => {
-                setActiveViewId(null);
-                setFilters(DEFAULT_FILTERS);
-              }}
-            >
-              <RotateCcw size={13} style={{ verticalAlign: 'middle', marginRight: 4 }} />
-              초기화
-            </button>
-          </div>
-
-          {scopedParentTitle && (
-            <div className="row" style={{ alignItems: 'center', gap: 6, fontSize: 13 }}>
-              <span className="muted">범위: {scopedParentTitle}</span>
-              <button
-                type="button"
-                aria-label="범위 필터 해제"
-                onClick={() => updateFilters({ parentScope: '' })}
-                style={{ padding: '2px 6px' }}
-              >
-                <X size={12} />
-              </button>
-            </div>
-          )}
-        </div>
-
-        <div className="panel stack">
-          <div className="row" style={{ alignItems: 'center', justifyContent: 'space-between' }}>
-            <strong>목록 ({items.length})</strong>
-            {loading && <span className="muted">불러오는 중...</span>}
-          </div>
-
-          {!loading && items.length === 0 ? (
-            <p className="muted">조건에 맞는 노트가 없습니다.</p>
-          ) : (
-            <div className="stack" style={{ gap: 6 }}>
-              {items.map((item) => {
-                const isOverdue =
-                  Boolean(item.due_date) &&
-                  item.due_date! < today &&
-                  item.status !== 'done' &&
-                  item.status !== 'archived';
-                const isSelected = selectedId === item.id;
-                return (
-                  <div
-                    key={item.id}
-                    className={`panel stack${isSelected ? ' selected' : ''}`}
-                    style={{ gap: 6 }}
-                  >
-                    <div
-                      className="row"
-                      style={{ alignItems: 'center', justifyContent: 'space-between', gap: 8 }}
+                  <label>
+                    상태
+                    <select
+                      value={editStatus}
+                      onChange={(e) => setEditStatus(e.target.value as CatalogStatus)}
                     >
-                      <button
-                        type="button"
-                        onClick={() => setSelectedId(item.id)}
-                        style={{ fontWeight: 600, textAlign: 'left' }}
-                      >
-                        {item.title}
-                      </button>
-                      <div className="row" style={{ alignItems: 'center', gap: 8 }}>
-                        <span className="muted" style={{ fontSize: 12 }}>
-                          상태: {STATUS_LABELS[item.status]}
-                        </span>
-                        {item.due_date && (
-                          <span
-                            className={isOverdue ? 'danger' : 'muted'}
-                            style={{ fontSize: 12 }}
-                          >
-                            <Calendar size={12} style={{ verticalAlign: 'middle', marginRight: 3 }} />
-                            {item.due_date}
-                          </span>
-                        )}
-                        <a href={`#문서/${item.id}`} aria-label={`${item.title} 문서 열기`}>
-                          <ExternalLink size={13} style={{ verticalAlign: 'middle', marginRight: 3 }} />
-                          문서 열기
-                        </a>
-                      </div>
-                    </div>
+                      {(Object.keys(STATUS_LABELS) as CatalogStatus[]).map((st) => (
+                        <option key={st} value={st}>
+                          {STATUS_LABELS[st]}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
 
-                    <div className="row" style={{ alignItems: 'center', gap: 8, fontSize: 12 }}>
-                      {item.parent_title && (
-                        <span className="muted">상위: {item.parent_title}</span>
-                      )}
-                      <span className="muted">순서: {item.position}</span>
-                      {item.trashed && <span className="danger">휴지통</span>}
-                      {item.tags.map((tag) => (
-                        <button
-                          key={tag}
-                          type="button"
-                          onClick={() => updateFilters({ tag })}
-                          style={{ fontSize: 11, padding: '2px 6px' }}
-                        >
-                          <Tag size={11} style={{ verticalAlign: 'middle', marginRight: 2 }} />
-                          {tag}
-                        </button>
+                  <label>
+                    마감일
+                    <input
+                      type="date"
+                      value={editDueDate}
+                      onChange={(e) => setEditDueDate(e.target.value)}
+                    />
+                  </label>
+
+                  <div className="stack" style={{ gap: 5 }}>
+                    <span style={{ fontSize: '0.8rem', color: 'var(--syna-ink-secondary)' }}>태그</span>
+                    <div className="row" style={{ flexWrap: 'wrap', gap: 5 }}>
+                      {editTags.map((t) => (
+                        <span key={t} className="cat-tag-chip row" style={{ gap: 4 }}>
+                          <Tag size={11} aria-hidden="true" />
+                          {t}
+                          <button
+                            type="button"
+                            aria-label={`${t} 태그 제거`}
+                            onClick={() => setEditTags((prev) => prev.filter((x) => x !== t))}
+                            style={{
+                              minHeight: 0,
+                              minWidth: 0,
+                              padding: 0,
+                              border: 0,
+                              background: 'transparent',
+                              boxShadow: 'none',
+                              cursor: 'pointer',
+                            }}
+                          >
+                            <X size={11} aria-hidden="true" />
+                          </button>
+                        </span>
                       ))}
                     </div>
+                    <input
+                      type="text"
+                      value={tagDraft}
+                      onChange={(e) => setTagDraft(e.target.value)}
+                      placeholder="태그 입력 (쉼표 구분)"
+                    />
                   </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
 
-        {selectedItem && (
-          <form onSubmit={handleSaveProperties} className="panel stack">
-            <div className="row" style={{ alignItems: 'center', justifyContent: 'space-between' }}>
-              <strong>속성 편집: {selectedItem.title}</strong>
-              <a href={`#문서/${selectedItem.id}`}>
-                <ExternalLink size={13} style={{ verticalAlign: 'middle', marginRight: 4 }} />
-                #문서 페이지로 이동
-              </a>
-            </div>
-
-            <div className="row" style={{ gap: 12 }}>
-              <label className="stack" style={{ gap: 4, flex: '1 1 200px' }}>
-                <span>상위 노트</span>
-                <select
-                  value={editParentId}
-                  onChange={(e) => setEditParentId(e.target.value)}
-                >
-                  <option value="">(최상위 노트)</option>
-                  {treeItems
-                    .filter((cand) => !cand.trashed && !disallowedParents.has(cand.id))
-                    .map((cand) => (
-                      <option key={cand.id} value={cand.id}>
-                        {cand.title}
-                      </option>
-                    ))}
-                </select>
-              </label>
-
-              <label className="stack" style={{ gap: 4, width: 120 }}>
-                <span>정렬 순서</span>
-                <input
-                  type="number"
-                  min={0}
-                  max={1000000}
-                  value={editPosition}
-                  onChange={(e) => setEditPosition(e.target.value)}
-                />
-              </label>
-
-              <label className="stack" style={{ gap: 4, width: 140 }}>
-                <span>상태</span>
-                <select
-                  value={editStatus}
-                  onChange={(e) => setEditStatus(e.target.value as CatalogStatus)}
-                >
-                  {(Object.keys(STATUS_LABELS) as CatalogStatus[]).map((st) => (
-                    <option key={st} value={st}>
-                      {STATUS_LABELS[st]}
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              <label className="stack" style={{ gap: 4, width: 170 }}>
-                <span>마감일</span>
-                <div className="row" style={{ gap: 4 }}>
-                  <input
-                    type="date"
-                    value={editDueDate}
-                    onChange={(e) => setEditDueDate(e.target.value)}
-                    style={{ flex: 1 }}
-                  />
-                  {editDueDate && (
+                  <div className="row" style={{ justifyContent: 'space-between', gap: 6, marginTop: 4 }}>
                     <button
                       type="button"
-                      aria-label="마감일 지우기"
-                      onClick={() => setEditDueDate('')}
+                      className="danger"
+                      onClick={() => void handleResetCatalog()}
+                      disabled={saving}
+                      style={{ fontSize: '0.8rem', padding: '5px 9px' }}
                     >
-                      <X size={13} />
+                      초기화
                     </button>
-                  )}
-                </div>
-              </label>
+                    <button type="submit" className="primary" disabled={saving}>
+                      {saving ? '저장 중...' : '속성 저장'}
+                    </button>
+                  </div>
+                </form>
+              )}
             </div>
 
-            <div className="stack" style={{ gap: 6 }}>
-              <span>태그 (최대 20개)</span>
-              <div className="row" style={{ gap: 6 }}>
-                {editTags.map((tag) => (
-                  <span key={tag} className="row panel" style={{ padding: '2px 8px', gap: 4, alignItems: 'center' }}>
-                    #{tag}
-                    <button
-                      type="button"
-                      aria-label={`태그 ${tag} 제거`}
-                      onClick={() => setEditTags((prev) => prev.filter((t) => t !== tag))}
-                      style={{ padding: 0 }}
-                    >
-                      <X size={12} />
-                    </button>
-                  </span>
-                ))}
-              </div>
-              <div className="row" style={{ gap: 6 }}>
+            <div className="cat-inspector-section">
+              <strong className="row" style={{ alignItems: 'center', gap: 6, fontSize: '0.88rem' }}>
+                <Bookmark size={14} aria-hidden="true" /> 저장된 보기 ({views.length})
+              </strong>
+              <form onSubmit={(e) => void handleSaveView(e)} className="row" style={{ gap: 6 }}>
                 <input
                   type="text"
-                  value={tagDraft}
-                  onChange={(e) => setTagDraft(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      addDraftTags();
-                    }
-                  }}
-                  placeholder="쉼표로 구분해 태그 추가 (예: 업무, 긴급)"
-                  style={{ flex: 1 }}
+                  value={newViewName}
+                  onChange={(e) => setNewViewName(e.target.value)}
+                  placeholder="현재 필터를 보기로 저장..."
+                  style={{ flex: 1, minWidth: 0, height: 32, minHeight: 32 }}
                 />
-                <button type="button" onClick={addDraftTags} disabled={!tagDraft.trim()}>
-                  태그 추가
+                <button type="submit" className="cat-toolbar-btn" disabled={saving || !newViewName.trim()}>
+                  저장
                 </button>
-              </div>
+              </form>
+              {views.length > 0 && (
+                <div className="stack" style={{ gap: 4 }}>
+                  {views.map((v) => (
+                    <div key={v.id} className="row" style={{ justifyContent: 'space-between', gap: 4 }}>
+                      <button
+                        type="button"
+                        className={`cat-tree-row${activeViewId === v.id ? ' is-selected' : ''}`}
+                        onClick={() => {
+                          setActiveViewId(v.id);
+                          setFilters({
+                            q: v.query_text,
+                            status: v.status_filter ?? '',
+                            tag: v.tag_filter ?? '',
+                            due: v.due_filter,
+                            folderScope: '',
+                            includeTrashed: v.include_trashed,
+                            sort: v.sort_by,
+                          });
+                        }}
+                      >
+                        <span className="cat-tree-name">{v.name}</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="cat-row-quick-btn"
+                        style={{ opacity: 0.7 }}
+                        aria-label={`${v.name} 삭제`}
+                        onClick={() => void handleDeleteView(v)}
+                      >
+                        <Trash2 size={13} aria-hidden="true" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
+          </aside>
+        )}
+      </div>
 
-            <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+      {/* Right-Click Context Menu */}
+      {ctxMenu && (
+        <div
+          className="cat-ctx-menu"
+          role="menu"
+          style={{ left: `${ctxMenu.x}px`, top: `${ctxMenu.y}px` }}
+        >
+          {ctxMenu.kind === 'file' ? (
+            <>
+              <div className="cat-ctx-header">{ctxMenu.item.title}</div>
               <button
                 type="button"
-                className="danger"
-                onClick={() => void handleResetProperties()}
-                disabled={saving}
+                role="menuitem"
+                className="cat-ctx-item"
+                onClick={() => {
+                  const id = ctxMenu.item.id;
+                  setCtxMenu(null);
+                  openNoteInEditor(id);
+                }}
               >
-                카탈로그 초기화
+                <ExternalLink size={14} aria-hidden="true" /> 문서에서 열기
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="cat-ctx-item"
+                onClick={() => {
+                  const item = ctxMenu.item;
+                  setCtxMenu(null);
+                  setModal({ kind: 'rename-file', item, value: item.title });
+                }}
+              >
+                <Pencil size={14} aria-hidden="true" /> 이름 변경
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="cat-ctx-item"
+                onClick={() => {
+                  const item = ctxMenu.item;
+                  setCtxMenu(null);
+                  setModal({ kind: 'move-file', item, value: noteFolderOf(item) });
+                }}
+              >
+                <FolderInput size={14} aria-hidden="true" /> 폴더 이동
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="cat-ctx-item"
+                onClick={() => {
+                  const folder = noteFolderOf(ctxMenu.item);
+                  setCtxMenu(null);
+                  setModal({ kind: 'new-file', folder, value: '' });
+                }}
+              >
+                <FilePlus size={14} aria-hidden="true" /> 같은 폴더에 새 노트
+              </button>
+              <div className="cat-ctx-sep" />
+              <div className="cat-ctx-status-row">
+                {(Object.keys(STATUS_LABELS) as CatalogStatus[]).map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    className={`cat-ctx-status-chip${ctxMenu.item.status === st ? ' is-active' : ''}`}
+                    onClick={() => {
+                      const item = ctxMenu.item;
+                      setCtxMenu(null);
+                      void quickUpdateStatus(item, st);
+                    }}
+                  >
+                    {STATUS_LABELS[st]}
+                  </button>
+                ))}
+              </div>
+              <div className="cat-ctx-sep" />
+              <button
+                type="button"
+                role="menuitem"
+                className={`cat-ctx-item${ctxMenu.item.trashed ? '' : ' is-danger'}`}
+                onClick={() => {
+                  const item = ctxMenu.item;
+                  setCtxMenu(null);
+                  void toggleTrashNote(item);
+                }}
+              >
+                {ctxMenu.item.trashed ? (
+                  <>
+                    <RotateCcw size={14} aria-hidden="true" /> 휴지통에서 복원
+                  </>
+                ) : (
+                  <>
+                    <Trash2 size={14} aria-hidden="true" /> 휴지통으로 이동
+                  </>
+                )}
+              </button>
+            </>
+          ) : (
+            <>
+              <div className="cat-ctx-header">{ctxMenu.folderPath}</div>
+              <button
+                type="button"
+                role="menuitem"
+                className="cat-ctx-item"
+                onClick={() => {
+                  const folder = ctxMenu.folderPath;
+                  setCtxMenu(null);
+                  setModal({ kind: 'new-file', folder, value: '' });
+                }}
+              >
+                <FilePlus size={14} aria-hidden="true" /> 이 폴더에 새 노트 만들기
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="cat-ctx-item"
+                onClick={() => {
+                  const parentFolder = ctxMenu.folderPath;
+                  setCtxMenu(null);
+                  setModal({ kind: 'new-folder', parentFolder, value: '' });
+                }}
+              >
+                <FolderPlus size={14} aria-hidden="true" /> 하위 폴더 만들기
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="cat-ctx-item"
+                onClick={() => {
+                  const fromFolder = ctxMenu.folderPath;
+                  setCtxMenu(null);
+                  setModal({ kind: 'rename-folder', fromFolder, value: fromFolder });
+                }}
+              >
+                <Pencil size={14} aria-hidden="true" /> 폴더 이름 / 경로 변경
+              </button>
+              <div className="cat-ctx-sep" />
+              <button
+                type="button"
+                role="menuitem"
+                className="cat-ctx-item"
+                onClick={() => {
+                  const folder = ctxMenu.folderPath;
+                  setCtxMenu(null);
+                  updateFilters({ folderScope: folder });
+                }}
+              >
+                <Search size={14} aria-hidden="true" /> 이 폴더만 보기
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="cat-ctx-item"
+                onClick={() => {
+                  const folder = ctxMenu.folderPath;
+                  setCtxMenu(null);
+                  expandFolderSubtree(folder, true);
+                }}
+              >
+                <ChevronsUpDown size={14} aria-hidden="true" /> 하위 폴더 모두 펼치기
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="cat-ctx-item"
+                onClick={() => {
+                  const folder = ctxMenu.folderPath;
+                  setCtxMenu(null);
+                  expandFolderSubtree(folder, false);
+                }}
+              >
+                <ChevronsDownUp size={14} aria-hidden="true" /> 하위 폴더 모두 접기
+              </button>
+            </>
+          )}
+        </div>
+      )}
+
+      {/* Rename / Move / Create Modal */}
+      {modal && (
+        <div
+          className="cat-modal-backdrop"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setModal(null);
+          }}
+        >
+          <form className="cat-modal" onSubmit={(e) => void handleModalSubmit(e)}>
+            <h3>
+              {modal.kind === 'rename-file'
+                ? '문서 이름 변경'
+                : modal.kind === 'move-file'
+                  ? '문서 폴더 이동'
+                  : modal.kind === 'new-file'
+                    ? `새 노트 만들기${modal.folder ? ` (${modal.folder})` : ''}`
+                    : modal.kind === 'new-folder'
+                      ? `새 폴더 만들기${modal.parentFolder ? ` (${modal.parentFolder})` : ''}`
+                      : '폴더 이름 / 경로 변경'}
+            </h3>
+            <input
+              ref={modalInputRef}
+              type="text"
+              value={modal.value}
+              onChange={(e) => setModal({ ...modal, value: e.target.value })}
+              placeholder={
+                modal.kind === 'move-file' || modal.kind === 'rename-folder'
+                  ? '예: 01-프로젝트/기획 (비우면 루트)'
+                  : modal.kind === 'new-folder'
+                    ? '새 폴더 이름'
+                    : '노트 제목'
+              }
+              list={modal.kind === 'move-file' ? 'cat-folder-suggestions' : undefined}
+            />
+            <div className="cat-modal-actions">
+              <button type="button" onClick={() => setModal(null)}>
+                취소
               </button>
               <button type="submit" className="primary" disabled={saving}>
-                {saving ? '저장 중...' : '속성 저장'}
+                확인
               </button>
             </div>
           </form>
-        )}
-      </section>
+        </div>
+      )}
     </div>
   );
 }

@@ -1,0 +1,521 @@
+/* ==========================================================================
+   Wide Borderless Obsidian Folder & File Manager for 정리 (Catalog) — v0.9.3
+   ========================================================================== */
+.cat-workspace {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  height: 100%;
+}
+
+.cat-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.cat-header-left {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+
+.cat-header-left h1 {
+  margin: 0;
+  font-size: 1.4rem;
+  font-weight: 720;
+  letter-spacing: -0.02em;
+}
+
+.cat-header-stats {
+  font-size: 0.82rem;
+  color: var(--syna-ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.cat-header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.cat-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--syna-border);
+  border-radius: var(--syna-radius-md);
+  background: var(--syna-bg-surface);
+}
+
+.cat-search-box {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 1 1 240px;
+  min-width: 180px;
+}
+
+.cat-search-icon {
+  position: absolute;
+  left: 10px;
+  color: var(--syna-ink-muted);
+  pointer-events: none;
+}
+
+.cat-search-box input {
+  width: 100%;
+  padding-left: 32px;
+  height: 34px;
+  min-height: 34px;
+}
+
+.cat-toolbar select {
+  height: 34px;
+  min-height: 34px;
+  padding: 0 28px 0 10px;
+  font-size: 0.84rem;
+}
+
+.cat-toolbar-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 34px;
+  min-height: 34px;
+  padding: 0 10px;
+  font-size: 0.83rem;
+  white-space: nowrap;
+}
+
+.cat-scope-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  background: var(--syna-accent-soft);
+  color: var(--syna-accent-ink);
+  font-size: 0.82rem;
+}
+
+.cat-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: 14px;
+  align-items: start;
+  min-width: 0;
+}
+
+.cat-layout.is-inspector-hidden {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@media (max-width: 1080px) {
+  .cat-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Main Wide Borderless Tree Card */
+.cat-tree-panel {
+  border: 1px solid var(--syna-border);
+  border-radius: var(--syna-radius-lg);
+  background: var(--syna-bg-surface);
+  overflow: hidden;
+  min-width: 0;
+}
+
+.cat-tree-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--syna-border);
+  background: var(--syna-bg-subtle);
+  font-size: 0.78rem;
+  color: var(--syna-ink-muted);
+}
+
+.cat-root-drop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 14px;
+  border-bottom: 1px solid var(--syna-border);
+  font-size: 0.79rem;
+  color: var(--syna-ink-muted);
+  transition: background 110ms ease, color 110ms ease, box-shadow 110ms ease;
+}
+
+.cat-root-drop.is-drop-target {
+  background: color-mix(in srgb, #3b6fd8 12%, transparent);
+  color: #1f4ea8;
+  box-shadow: inset 0 0 0 1.5px #3b6fd8;
+}
+
+[data-theme="dark"] .cat-root-drop.is-drop-target {
+  color: #93c5fd;
+  box-shadow: inset 0 0 0 1.5px #60a5fa;
+}
+
+.cat-tree-body {
+  padding: 6px 8px 14px;
+  min-height: 460px;
+  max-height: calc(100vh - 255px);
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+/* Borderless Explorer Row — ZERO boxes around individual notes! */
+.cat-tree-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  min-height: 30px;
+  padding: 4px 10px;
+  border: 0 !important;
+  border-radius: 6px;
+  background: transparent;
+  box-shadow: none !important;
+  color: var(--syna-ink-secondary);
+  font-size: 0.87rem;
+  line-height: 1.35;
+  cursor: pointer;
+  user-select: none;
+  transition: background 100ms ease, color 100ms ease;
+}
+
+.cat-tree-row:hover {
+  background: var(--syna-bg-subtle);
+  color: var(--syna-ink);
+}
+
+.cat-tree-row.is-folder {
+  font-weight: 560;
+  color: var(--syna-ink);
+}
+
+.cat-tree-row.is-selected {
+  background: var(--syna-accent-soft);
+  color: var(--syna-ink);
+  font-weight: 600;
+  box-shadow: inset 2px 0 0 var(--syna-accent) !important;
+}
+
+.cat-tree-row.is-drop-target {
+  background: color-mix(in srgb, #3b6fd8 14%, transparent) !important;
+  box-shadow: inset 0 0 0 1.5px #3b6fd8 !important;
+  color: var(--syna-ink);
+}
+
+.cat-tree-row.is-dragging {
+  opacity: 0.45;
+}
+
+.cat-tree-chevron {
+  flex: 0 0 auto;
+  color: var(--syna-ink-muted);
+  opacity: 0.72;
+}
+
+.cat-tree-icon {
+  flex: 0 0 auto;
+}
+
+.cat-tree-folder-icon {
+  color: #3b6fd8;
+}
+
+[data-theme="dark"] .cat-tree-folder-icon {
+  color: #7aa7ff;
+}
+
+.cat-tree-file-icon {
+  color: var(--syna-ink-muted);
+  opacity: 0.7;
+}
+
+.cat-tree-row.is-selected .cat-tree-file-icon {
+  color: var(--syna-accent);
+  opacity: 1;
+}
+
+.cat-tree-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cat-tree-folder-count {
+  flex: 0 0 auto;
+  font-size: 0.74rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--syna-ink-muted);
+  padding: 0 4px;
+}
+
+.cat-tree-meta {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.cat-status-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 9999px;
+  font-size: 0.71rem;
+  font-weight: 560;
+  background: var(--syna-bg-muted);
+  color: var(--syna-ink-secondary);
+}
+
+.cat-status-pill.is-todo {
+  background: color-mix(in srgb, #3b6fd8 13%, transparent);
+  color: #1f4ea8;
+}
+
+.cat-status-pill.is-in_progress {
+  background: var(--syna-warning-bg);
+  color: var(--syna-warning);
+}
+
+.cat-status-pill.is-done {
+  background: var(--syna-success-bg);
+  color: var(--syna-success);
+}
+
+.cat-status-pill.is-archived {
+  background: var(--syna-bg-muted);
+  color: var(--syna-ink-muted);
+}
+
+[data-theme="dark"] .cat-status-pill.is-todo {
+  color: #93c5fd;
+}
+
+.cat-tag-chip {
+  font-size: 0.71rem;
+  color: var(--syna-ink-muted);
+  background: var(--syna-bg-subtle);
+  padding: 1px 6px;
+  border-radius: 9999px;
+  border: 1px solid var(--syna-border);
+}
+
+.cat-tree-date {
+  font-size: 0.74rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--syna-ink-muted);
+  min-width: 68px;
+  text-align: right;
+}
+
+.cat-row-quick-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  min-width: 24px !important;
+  min-height: 24px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  border-radius: 5px;
+  background: transparent !important;
+  box-shadow: none !important;
+  color: var(--syna-ink-muted);
+  opacity: 0;
+  cursor: pointer;
+  transition: opacity 100ms ease, background 100ms ease, color 100ms ease;
+}
+
+.cat-tree-row:hover .cat-row-quick-btn,
+.cat-tree-row.is-selected .cat-row-quick-btn {
+  opacity: 1;
+}
+
+.cat-row-quick-btn:hover {
+  background: var(--syna-bg-hover) !important;
+  color: var(--syna-ink);
+}
+
+/* Right Inspector */
+.cat-inspector {
+  border: 1px solid var(--syna-border);
+  border-radius: var(--syna-radius-lg);
+  background: var(--syna-bg-surface);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.cat-inspector-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cat-inspector-section + .cat-inspector-section {
+  padding-top: 12px;
+  border-top: 1px solid var(--syna-border);
+}
+
+.cat-inspector label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.8rem;
+  color: var(--syna-ink-secondary);
+}
+
+.cat-path-badge {
+  font-family: var(--syna-font-mono);
+  font-size: 0.74rem;
+  color: var(--syna-ink-muted);
+  background: var(--syna-bg-subtle);
+  padding: 5px 8px;
+  border-radius: 6px;
+  word-break: break-all;
+}
+
+/* Right-click Context Menu */
+.cat-ctx-menu {
+  position: fixed;
+  z-index: 1200;
+  min-width: 205px;
+  padding: 5px;
+  border: 1px solid var(--syna-border-strong);
+  border-radius: 10px;
+  background: var(--syna-bg-popover);
+  box-shadow: var(--syna-shadow-md);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cat-ctx-header {
+  padding: 5px 9px 4px;
+  font-size: 0.73rem;
+  font-weight: 620;
+  color: var(--syna-ink-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 240px;
+}
+
+.cat-ctx-sep {
+  height: 1px;
+  margin: 3px 4px;
+  background: var(--syna-border);
+}
+
+.cat-ctx-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 31px !important;
+  height: auto !important;
+  padding: 5px 9px !important;
+  border: 0 !important;
+  border-radius: 6px;
+  background: transparent !important;
+  box-shadow: none !important;
+  color: var(--syna-ink);
+  font-size: 0.83rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.cat-ctx-item:hover {
+  background: var(--syna-bg-hover) !important;
+}
+
+.cat-ctx-item.is-danger {
+  color: var(--syna-danger);
+}
+
+.cat-ctx-status-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 4px 6px;
+}
+
+.cat-ctx-status-chip {
+  min-height: 24px !important;
+  height: auto !important;
+  padding: 2px 7px !important;
+  border-radius: 9999px;
+  font-size: 0.72rem;
+  border: 1px solid var(--syna-border) !important;
+  background: var(--syna-bg-subtle) !important;
+  box-shadow: none !important;
+  color: var(--syna-ink-secondary);
+  cursor: pointer;
+}
+
+.cat-ctx-status-chip:hover,
+.cat-ctx-status-chip.is-active {
+  background: var(--syna-accent-soft) !important;
+  color: var(--syna-accent-ink);
+  border-color: var(--syna-accent) !important;
+}
+
+/* Inline Modal for Rename / Move / Create */
+.cat-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1300;
+  background: var(--syna-bg-backdrop);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.cat-modal {
+  width: min(100%, 440px);
+  border: 1px solid var(--syna-border-strong);
+  border-radius: 14px;
+  background: var(--syna-bg-surface);
+  box-shadow: var(--syna-shadow-md);
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.cat-modal h3 {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 680;
+}
+
+.cat-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}

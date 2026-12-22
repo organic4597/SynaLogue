@@ -1,3 +1,4 @@
+import type React from 'react';
 import {
   lazy,
   Suspense,
@@ -122,6 +123,65 @@ export function AppShellFrame({
     registerMobileDrawerCloser,
   } = useWorkspaceShell();
   const { mode, toggleMode } = useColorMode();
+  const DEFAULT_SIDEBAR_W = 240;
+  const MIN_SIDEBAR_W = 190;
+  const MAX_SIDEBAR_W = 480;
+  const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
+    try {
+      const raw = Number(localStorage.getItem("syna:sidebar:width"));
+      if (Number.isFinite(raw) && raw >= MIN_SIDEBAR_W && raw <= MAX_SIDEBAR_W) {
+        return Math.round(raw);
+      }
+    } catch {}
+    return DEFAULT_SIDEBAR_W;
+  });
+  const [resizingSidebar, setResizingSidebar] = useState(false);
+  const sidebarWidthRef = useRef(sidebarWidth);
+  sidebarWidthRef.current = sidebarWidth;
+  const lastHandleDownRef = useRef(0);
+
+  const resetSidebarWidth = useCallback(() => {
+    setSidebarWidth(DEFAULT_SIDEBAR_W);
+    try { localStorage.setItem("syna:sidebar:width", String(DEFAULT_SIDEBAR_W)); } catch {}
+  }, []);
+
+  const startSidebarResize = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const now = Date.now();
+    if (event.detail >= 2 || now - lastHandleDownRef.current < 350) {
+      lastHandleDownRef.current = 0;
+      resetSidebarWidth();
+      return;
+    }
+    lastHandleDownRef.current = now;
+    const startX = event.clientX;
+    const startW = sidebarWidthRef.current;
+    setResizingSidebar(true);
+    const prevCursor = document.body.style.cursor;
+    const prevSelect = document.body.style.userSelect;
+    document.body.style.cursor = "ew-resize";
+    document.body.style.userSelect = "none";
+
+    let latest = startW;
+    const onMove = (e: PointerEvent) => {
+      const next = Math.round(Math.max(MIN_SIDEBAR_W, Math.min(MAX_SIDEBAR_W, startW + (e.clientX - startX))));
+      latest = next;
+      setSidebarWidth(next);
+    };
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+      document.body.style.cursor = prevCursor;
+      document.body.style.userSelect = prevSelect;
+      setResizingSidebar(false);
+      try { localStorage.setItem("syna:sidebar:width", String(latest)); } catch {}
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+  }, [resetSidebarWidth]);
 
   const [cmdOpen, setCmdOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
@@ -339,13 +399,18 @@ export function AppShellFrame({
   const shellClass = [
     "shell",
     sidebarCollapsed ? "is-sidebar-collapsed" : "",
+    resizingSidebar ? "is-resizing-sidebar" : "",
     inspector ? "has-inspector" : "",
   ]
     .filter(Boolean)
     .join(" ");
 
   return (
-    <div className={shellClass} data-space={isServerSpace ? "server" : "personal"}>
+    <div
+      className={shellClass}
+      data-space={isServerSpace ? "server" : "personal"}
+      style={{ "--syna-sidebar-w": `${sidebarWidth}px` } as React.CSSProperties}
+    >
       <a className="skip-content" href="#workspace-content" onClick={(event) => { event.preventDefault(); document.getElementById('workspace-content')?.focus(); }}>본문 바로가기</a>
       {/* Far-left Discord-style Server Switcher Rail (Desktop / Tablet) */}
       <aside className="server-rail" aria-label="서버 전환 레일">
@@ -554,6 +619,15 @@ export function AppShellFrame({
 
           {profileOpen && renderProfileDetails()}
         </footer>
+              <div
+          className="sidebar-resize-handle"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="사이드바 너비 조절"
+          title="드래그하여 사이드바 너비 조절 · 더블클릭 기본 너비"
+          onPointerDown={startSidebarResize}
+          onDoubleClick={resetSidebarWidth}
+        />
       </aside>
 
       {/* Main Generous Central Canvas */}
