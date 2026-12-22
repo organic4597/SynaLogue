@@ -196,3 +196,17 @@ fn three_way_merge_handles_fast_forward_non_overlapping_and_conflicts() {
         MergeOutcome::Conflict { .. }
     ));
 }
+
+#[test]
+fn plain_markdown_starting_with_tilde_falls_back_losslessly() {
+    let strike = "~~취소선~~ ~10분 소요";
+    assert_eq!(
+        decompress_chunk_data("h:strike", strike, 4096).unwrap(),
+        strike
+    );
+    let ascii_tilde = "~not_deflate_payload";
+    assert_eq!(
+        decompress_chunk_data("h:tilde", ascii_tilde, 4096).unwrap(),
+        ascii_tilde
+    );
+}

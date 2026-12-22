@@ -176,7 +176,7 @@ export function AppShellFrame({
     api<ServerItem[] | { servers: ServerItem[] }>("/servers")
       .then((res) => setServers(Array.isArray(res) ? res : (res?.servers ?? [])))
       .catch(() => {});
-    api<RecentNote[]>("/notes")
+    api<RecentNote[]>("/notes?summary=1")
       .then((res) =>
         setRecentNotes((res ?? []).filter((n) => !n.trashed).slice(0, 6)),
       )

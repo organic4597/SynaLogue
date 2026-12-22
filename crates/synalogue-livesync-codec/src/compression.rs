@@ -43,16 +43,21 @@ pub fn decompress_chunk_data(
         return Ok(raw.to_string());
     };
 
-    let compressed =
-        BASE64
-            .decode(b64_payload.as_bytes())
-            .map_err(|e| CodecError::InvalidChunkData {
-                chunk_id: chunk_id.to_string(),
-                reason: format!("invalid compressed base64: {e}"),
-            })?;
+    let Ok(compressed) = BASE64.decode(b64_payload.as_bytes()) else {
+        // Plain Markdown text starting with literal `~` (e.g. `~~strikethrough~~` or `~10분`).
+        if raw.len() > max_output_bytes {
+            return Err(CodecError::DecompressionLimitExceeded {
+                limit: max_output_bytes,
+            });
+        }
+        return Ok(raw.to_string());
+    };
 
     // Try gzip (magic 1f 8b), then zlib (commonly 78 01/9c/da), then raw deflate.
-    let decompressed = if compressed.len() >= 2 && compressed[0] == 0x1f && compressed[1] == 0x8b {
+    let decompressed_res = if compressed.len() >= 2
+        && compressed[0] == 0x1f
+        && compressed[1] == 0x8b
+    {
         read_bounded(GzDecoder::new(compressed.as_slice()), max_output_bytes)
     } else {
         match read_bounded(ZlibDecoder::new(compressed.as_slice()), max_output_bytes) {
@@ -62,17 +67,22 @@ pub fn decompress_chunk_data(
             }
             Err(_) => read_bounded(DeflateDecoder::new(compressed.as_slice()), max_output_bytes),
         }
-    }
-    .map_err(|err| match err {
-        CodecError::DecompressionLimitExceeded { limit } => {
-            CodecError::DecompressionLimitExceeded { limit }
+    };
+    let decompressed = match decompressed_res {
+        Ok(bytes) => bytes,
+        Err(CodecError::DecompressionLimitExceeded { limit }) => {
+            return Err(CodecError::DecompressionLimitExceeded { limit });
         }
-        CodecError::InvalidChunkData { reason, .. } => CodecError::InvalidChunkData {
-            chunk_id: chunk_id.to_string(),
-            reason,
-        },
-        other => other,
-    })?;
+        Err(_) => {
+            // Literal `~` text that happened to be base64-shaped but is not a deflate stream.
+            if raw.len() > max_output_bytes {
+                return Err(CodecError::DecompressionLimitExceeded {
+                    limit: max_output_bytes,
+                });
+            }
+            return Ok(raw.to_string());
+        }
+    };
 
     String::from_utf8(decompressed).map_err(|e| CodecError::InvalidChunkData {
         chunk_id: chunk_id.to_string(),
