@@ -5,6 +5,18 @@ export type UserPreferences = {
   default_channels: Record<string, string>;
   notify_mentions: boolean;
   notify_handoffs: boolean;
+  start_page?: "홈" | "문서" | "정리" | "서버" | "대화" | "알림함";
+  font_scale?: "small" | "normal" | "large";
+  editor_mode?: "live" | "source" | "split";
+  editor_font?: "sans" | "serif" | "mono";
+  editor_line_width?: "narrow" | "normal" | "wide";
+  editor_tab_size?: 2 | 4;
+  editor_auto_save_sec?: 3 | 5 | 10 | 30;
+  notify_replies?: boolean;
+  notify_sound?: boolean;
+  dnd_enabled?: boolean;
+  timeline_default_weeks?: 2 | 6;
+  default_daily_hours?: number;
 };
 
 export type Me = {
@@ -14,6 +26,7 @@ export type Me = {
   display_name: string;
   bio?: string;
   avatar_color?: string;
+  avatar_url?: string | null;
   operator: boolean;
   used: number;
   quota: number;

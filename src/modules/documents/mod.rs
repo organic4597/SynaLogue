@@ -21,7 +21,12 @@ mod shares;
 pub(crate) fn notes_routes() -> Router<App> {
     Router::new()
         .route("/notes", get(notes::list_notes).post(notes::create_note))
-        .route("/notes/{id}", get(notes::get_note).put(notes::update_note))
+        .route(
+            "/notes/{id}",
+            get(notes::get_note)
+                .put(notes::update_note)
+                .delete(notes::delete_note),
+        )
         .route("/notes/{id}/versions", get(notes::list_versions))
         .route("/notes/{id}/edit-leases", post(leases::acquire_lease))
         .route(
