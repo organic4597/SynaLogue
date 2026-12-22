@@ -5,6 +5,7 @@ import base64
 import http.cookiejar
 import json
 import os
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -296,6 +297,102 @@ def main():
     )
     assert st_normal == 200
     assert all("_revisions" not in row["doc"] for row in normal["results"]), normal
+
+    # Selector-filtered changes and longpoll behavior used by PouchDB live sync.
+    st_sel, _, sel = couch_req(
+        "POST",
+        f"/{db_a}/_changes?since=0&filter=_selector",
+        {"selector": {"type": {"$ne": "leaf"}}},
+        auth_hdr=auth_basic_a,
+    )
+    assert st_sel == 200
+    assert all(row["id"] != "h:chunk1" for row in sel["results"]), sel
+
+    st_lp, _, lp = couch_req(
+        "POST",
+        f"/{db_a}/_changes?since=0&feed=longpoll&heartbeat=1000",
+        {"selector": {"type": {"$ne": "leaf"}}},
+        auth_hdr=auth_basic_a,
+    )
+    assert st_lp == 200 and len(lp["results"]) > 0, lp
+
+    started = time.monotonic()
+    st_lp_empty, _, lp_empty = couch_req(
+        "POST",
+        f"/{db_a}/_changes?since={ch['last_seq']}&feed=longpoll&heartbeat=200",
+        {"selector": {"type": {"$ne": "leaf"}}},
+        auth_hdr=auth_basic_a,
+    )
+    elapsed = time.monotonic() - started
+    assert st_lp_empty == 200 and lp_empty["results"] == [], lp_empty
+    assert elapsed < 5, elapsed
+
+    # JSONB cannot store U+0000; exact payloads must still round-trip through
+    # both normal writes and replicated writes.
+    st, _, nul_put = couch_req(
+        "PUT",
+        f"/{db_a}/nul-doc",
+        {"type": "leaf", "data": "a\u0000b"},
+        auth_hdr=auth_basic_a,
+    )
+    assert st == 201 and nul_put["ok"] is True, (st, nul_put)
+    st, _, nul_get = couch_req("GET", f"/{db_a}/nul-doc", auth_hdr=auth_basic_a)
+    assert st == 200 and nul_get["data"] == "a\u0000b", nul_get
+
+    nul_rep_rev = f"1-{'d' * 32}"
+    st, _, nul_bulk = couch_req(
+        "POST",
+        f"/{db_a}/_bulk_docs",
+        {
+            "new_edits": False,
+            "docs": [
+                {
+                    "_id": "nul-replicated",
+                    "_rev": nul_rep_rev,
+                    "_revisions": {"start": 1, "ids": ["d" * 32]},
+                    "type": "leaf",
+                    "data": "x\u0000y",
+                }
+            ],
+        },
+        auth_hdr=auth_basic_a,
+    )
+    assert st == 201 and nul_bulk == [], (st, nul_bulk)
+    st, _, nul_rep = couch_req(
+        "GET",
+        f"/{db_a}/nul-replicated?rev={urllib.parse.quote(nul_rep_rev)}",
+        auth_hdr=auth_basic_a,
+    )
+    assert st == 200 and nul_rep["data"] == "x\u0000y", nul_rep
+
+    st, _, nul_open = couch_req(
+        "GET",
+        f"/{db_a}/nul-replicated?open_revs=all",
+        auth_hdr=auth_basic_a,
+    )
+    assert st == 200 and len(nul_open) == 1, nul_open
+    assert nul_open[0]["ok"]["data"] == "x\u0000y", nul_open
+
+    st, _, nul_all = couch_req(
+        "POST",
+        f"/{db_a}/_all_docs?include_docs=true",
+        {"keys": ["nul-doc", "nul-replicated"]},
+        auth_hdr=auth_basic_a,
+    )
+    assert st == 200, (st, nul_all)
+    nul_rows = {row["id"]: row for row in nul_all["rows"]}
+    assert nul_rows["nul-doc"]["doc"]["data"] == "a\u0000b", nul_rows
+    assert nul_rows["nul-replicated"]["doc"]["data"] == "x\u0000y", nul_rows
+
+    st, _, nul_changes = couch_req(
+        "GET",
+        f"/{db_a}/_changes?since={ch['last_seq']}&include_docs=true",
+        auth_hdr=auth_basic_a,
+    )
+    assert st == 200, (st, nul_changes)
+    nul_change_rows = {row["id"]: row for row in nul_changes["results"]}
+    assert nul_change_rows["nul-doc"]["doc"]["data"] == "a\u0000b", nul_change_rows
+    assert nul_change_rows["nul-replicated"]["doc"]["data"] == "x\u0000y", nul_change_rows
 
     # 9. DELETE doc creates tombstone -> GET without rev returns 404 deleted
     st, _, del_res = couch_req("DELETE", f"/{db_a}/{doc_path}?rev={urllib.parse.quote(p1['rev'])}", auth_hdr=auth_basic_a)
