@@ -1026,4 +1026,551 @@
   html[data-density="compact"] .panel {
     padding: 10px 0;
   }
+
+  /* ==========================================================================
+     v0.7.1 Moneta-Inspired Tactile Craft, Personal vs Server Space Boundaries,
+     Zero-Shift Editor Overflow Menu & Full-Geometry Team Skeleton
+     ========================================================================== */
+
+  /* 1. Distinct Space Palettes (Personal Warm Paper vs Team Server Studio) */
+  .shell[data-space="server"] {
+    --syna-bg-canvas: #ffffff;
+    --syna-bg-sidebar: #f4f6f8;
+    --syna-bg-subtle: #f4f6f8;
+    --syna-bg-muted: #e8eef3;
+    --syna-bg-hover: #e5ecf2;
+    --syna-bg-active: color-mix(in srgb, #ecf4f8 86%, #bdd2e2);
+    --syna-border: color-mix(in srgb, #c2cfd9 62%, #ffffff);
+    --syna-border-strong: #c9d4de;
+    --syna-border-focus: var(--syna-server-accent);
+    --syna-accent: var(--syna-server-accent);
+    --syna-accent-hover: var(--syna-server-accent-hover);
+    --syna-accent-soft: var(--syna-server-accent-soft);
+    --syna-accent-ink: var(--syna-server-accent-ink);
+    --brand: var(--syna-server-accent);
+    --brand-button: var(--syna-server-accent);
+    --brand-hover: var(--syna-server-accent-hover);
+    --brand-soft: var(--syna-server-accent-soft);
+  }
+
+  [data-theme="dark"] .shell[data-space="server"] {
+    --syna-bg-canvas: #11161c;
+    --syna-bg-sidebar: #171d25;
+    --syna-bg-surface: #1b222c;
+    --syna-bg-subtle: #171d25;
+    --syna-bg-muted: #212a36;
+    --syna-bg-hover: #25303e;
+    --syna-bg-active: #162a3a;
+    --syna-border: color-mix(in srgb, #415163 58%, #11161c);
+    --syna-border-strong: #374657;
+    --syna-border-focus: #8ec7e6;
+    --syna-accent: var(--syna-server-accent);
+    --syna-accent-hover: var(--syna-server-accent-hover);
+    --syna-accent-soft: var(--syna-server-accent-soft);
+    --syna-accent-ink: var(--syna-server-accent-ink);
+    --brand: #8ec7e6;
+  }
+
+  /* 2. Far-Left Rail: Clear Personal Zone vs Team Server Zone + Organic Monograms */
+  .rail-personal-group {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    padding: 4px;
+    border-radius: 13px;
+    background: rgb(255 255 255 / 0.045);
+    border: 1px solid rgb(255 255 255 / 0.06);
+  }
+
+  .rail-divider-label {
+    width: 44px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    margin: 4px 0 2px;
+    color: rgb(255 255 255 / 0.56);
+    font-size: 0.64rem;
+    font-weight: 640;
+    letter-spacing: 0.02em;
+    user-select: none;
+  }
+
+  .rail-divider-label::before {
+    content: "";
+    width: 28px;
+    height: 1px;
+    background: rgb(255 255 255 / 0.16);
+  }
+
+  .rail-item {
+    color: #d6d2c8;
+    transition: background-color 140ms var(--syna-ease), color 140ms var(--syna-ease), transform 120ms var(--syna-ease);
+  }
+
+  .rail-item:hover {
+    background: #2b2925;
+    color: #ffffff;
+  }
+
+  .rail-item.is-active::before,
+  .rail-item[aria-current="page"]::before {
+    background: #ffffff;
+  }
+
+  /* Deterministic Moneta Organic Hues for Team Servers */
+  .rail-server[data-tone="0"] { background: #462a1d; color: #f4c6ab; border-color: rgb(244 198 171 / 0.16); }
+  .rail-server[data-tone="1"] { background: #1d3545; color: #b7ddf2; border-color: rgb(183 221 242 / 0.16); }
+  .rail-server[data-tone="2"] { background: #293820; color: #cde2b8; border-color: rgb(205 226 184 / 0.16); }
+  .rail-server[data-tone="3"] { background: #3f331c; color: #eed9a8; border-color: rgb(238 217 168 / 0.16); }
+  .rail-server[data-tone="4"] { background: #35283f; color: #dfc9f3; border-color: rgb(223 201 243 / 0.16); }
+
+  .rail-server:hover {
+    filter: brightness(1.14);
+    transform: translateY(-1px);
+  }
+
+  .rail-server.is-active,
+  .rail-server[aria-current="page"] {
+    background: var(--syna-server-accent);
+    color: #ffffff;
+    border-color: rgb(255 255 255 / 0.35);
+    box-shadow: 0 2px 10px rgb(0 0 0 / 0.32);
+  }
+
+  /* Framed Context Slot in Team Server Space (below workspace-nav so nav y stays 0px-locked) */
+  .sidebar-context-slot[data-space="server"]:not(:empty) {
+    padding: 10px;
+    border-radius: 10px;
+    background: var(--syna-bg-surface);
+    border: 1px solid var(--syna-border);
+    box-shadow: var(--syna-shadow-xs);
+  }
+
+  /* 3. Topbar Space Context Pill & Return Link */
+  .topbar-left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  .space-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 26px;
+    padding: 0 10px;
+    border-radius: 999px;
+    font-size: 0.77rem;
+    font-weight: 620;
+    letter-spacing: -0.01em;
+    white-space: nowrap;
+    max-width: 240px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    border: 1px solid transparent;
+    flex-shrink: 1;
+    min-width: 0;
+  }
+
+  .space-pill-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .space-pill.is-personal {
+    background: var(--syna-accent-soft);
+    color: var(--syna-accent-ink);
+    border-color: color-mix(in srgb, var(--syna-accent) 22%, transparent);
+  }
+
+  .space-pill.is-server {
+    background: var(--syna-server-accent-soft);
+    color: var(--syna-server-accent-ink);
+    border-color: color-mix(in srgb, var(--syna-server-accent) 26%, transparent);
+  }
+
+  .space-return-link {
+    font-size: 0.78rem;
+    font-weight: 560;
+    color: var(--syna-ink-muted);
+    padding: 3px 8px;
+    border-radius: 6px;
+    white-space: nowrap;
+    text-decoration: none;
+    transition: background-color 130ms ease, color 130ms ease;
+  }
+
+  .space-return-link:hover {
+    background: var(--syna-bg-hover);
+    color: var(--syna-ink);
+    text-decoration: none;
+  }
+
+  /* 4. Tactile Physical Keycaps & Refined Avatars */
+  kbd {
+    font-family: var(--syna-font-mono);
+    font-size: 0.72rem;
+    padding: 2px 6px;
+    border-radius: 5px;
+    background: var(--syna-bg-surface);
+    border: 1px solid var(--syna-border-strong);
+    box-shadow: inset 0 -1.5px 0 var(--syna-border-strong), 0 1px 1px rgb(0 0 0 / 0.04);
+    color: var(--syna-ink-muted);
+  }
+
+  .user-avatar,
+  .home-launch-avatar {
+    background: var(--syna-accent-soft);
+    color: var(--syna-accent-ink);
+    border: 1px solid color-mix(in srgb, var(--syna-accent) 22%, transparent);
+  }
+
+  .login-aside {
+    background: #171614;
+    border-right: 1px solid #2b2925;
+  }
+
+  /* 5. ZERO-SHIFT Editor "더보기" Floating Popover Menu */
+  .document-options {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    flex: 0 0 auto;
+  }
+
+  .document-options[open] {
+    flex-basis: auto !important;
+  }
+
+  .document-options > summary {
+    list-style: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-height: 30px;
+    padding: 4px 10px;
+    border-radius: var(--syna-radius-sm);
+    border: 1px solid var(--syna-border-strong);
+    background: var(--syna-bg-surface);
+    color: var(--syna-ink-secondary);
+    font-size: 0.8rem;
+    font-weight: 560;
+    cursor: pointer;
+    user-select: none;
+    box-shadow: var(--syna-shadow-xs);
+    transition: background-color 130ms ease, border-color 130ms ease, color 130ms ease;
+  }
+
+  .document-options > summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .document-options > summary:hover,
+  .document-options[open] > summary {
+    background: var(--syna-bg-muted);
+    border-color: var(--syna-border-input);
+    color: var(--syna-ink);
+  }
+
+  .document-options > .document-options-menu {
+    position: absolute;
+    top: calc(100% + 6px);
+    right: 0;
+    z-index: 65;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 2px;
+    min-width: 212px;
+    padding: 6px;
+    border-radius: 10px;
+    background: var(--syna-bg-popover);
+    border: 1px solid var(--syna-border-strong);
+    box-shadow: var(--syna-shadow-md);
+  }
+
+  .document-options > .document-options-menu button {
+    width: 100%;
+    justify-content: flex-start;
+    gap: 8px;
+    padding: 7px 10px;
+    min-height: 34px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--syna-ink);
+    font-size: 0.84rem;
+    font-weight: 520;
+    box-shadow: none;
+    text-align: left;
+  }
+
+  .document-options > .document-options-menu button:hover {
+    background: var(--syna-bg-hover);
+  }
+
+  .document-options > .document-options-menu button.selected {
+    background: var(--syna-accent-soft);
+    color: var(--syna-accent-ink);
+    font-weight: 620;
+  }
+
+  .document-options > .document-options-menu button.danger {
+    margin-inline-start: 0;
+    margin-top: 4px;
+    padding-top: 9px;
+    border-top: 1px solid var(--syna-border);
+    border-radius: 0 0 6px 6px;
+    color: var(--syna-danger);
+  }
+
+  .document-options > .document-options-menu button.danger:hover {
+    background: var(--syna-danger-bg);
+  }
+
+  /* 6. Full-Geometry Team Server Loading Skeleton Mockup */
+  .team-skeleton {
+    gap: 14px;
+    padding: 4px 0 18px;
+  }
+
+  .team-skeleton-header {
+    gap: 12px;
+    padding-bottom: 14px;
+    border-bottom: 1px solid var(--syna-border);
+  }
+
+  .team-skeleton-tabs {
+    gap: 14px;
+  }
+
+  .team-skeleton-name {
+    font-size: 1.05rem;
+    font-weight: 700;
+    color: var(--syna-ink);
+  }
+
+  .team-skeleton-status {
+    font-size: 0.83rem;
+  }
+
+  .team-skeleton-tools {
+    gap: 10px;
+  }
+
+  .team-skeleton-stream {
+    gap: 16px;
+    padding: 16px 18px;
+    border-radius: var(--syna-panel-radius);
+    background: var(--syna-bg-surface);
+    border: 1px solid var(--syna-border);
+    box-shadow: var(--syna-shadow-xs);
+  }
+
+  .team-skeleton-msg {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+  }
+
+  .team-skeleton-composer {
+    padding: 14px 16px;
+    min-height: 54px;
+    border-radius: var(--syna-panel-radius);
+    background: var(--syna-bg-surface);
+    border: 1px solid var(--syna-border);
+  }
+
+  .sk-line,
+  .sk-pill,
+  .sk-avatar {
+    display: inline-block;
+    border-radius: 6px;
+    background: linear-gradient(
+      90deg,
+      var(--syna-bg-muted) 0%,
+      color-mix(in srgb, var(--syna-bg-surface) 75%, var(--syna-bg-muted)) 50%,
+      var(--syna-bg-muted) 100%
+    );
+    background-size: 220% 100%;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    @keyframes syna-shimmer {
+      0% { background-position: 200% 0; }
+      100% { background-position: -200% 0; }
+    }
+    .sk-line,
+    .sk-pill,
+    .sk-avatar {
+      animation: syna-shimmer 1.6s ease-in-out infinite;
+    }
+  }
+
+  .sk-pill { height: 26px; border-radius: 999px; }
+  .sk-pill.is-active { background: var(--syna-accent-soft); }
+  .sk-w-sm { width: 58px; }
+  .sk-w-md { width: 88px; }
+  .sk-w-title { width: 140px; height: 18px; }
+  .sk-w-crumb { width: 96px; height: 14px; }
+  .sk-avatar { width: 34px; height: 34px; border-radius: 50%; flex: none; }
+
+  /* 7. Elevated Moneta Studio HomeView */
+  .home {
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+  }
+
+  .home-launch {
+    margin-bottom: 0;
+    padding: 24px 26px;
+    background: var(--syna-bg-surface);
+    border: 1px solid var(--syna-border);
+    border-radius: 12px;
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.7), var(--syna-shadow-xs);
+  }
+
+  [data-theme="dark"] .home-launch {
+    box-shadow: var(--syna-shadow-xs);
+  }
+
+  .home-launch h2 {
+    margin: 8px 0 14px;
+    font-size: clamp(1.32rem, 2.1vw, 1.62rem);
+    font-weight: 740;
+    letter-spacing: -0.03em;
+  }
+
+  .home-meta-sep {
+    opacity: 0.45;
+  }
+
+  .home-metrics-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 18px;
+    font-size: 0.86rem;
+    color: var(--syna-ink-muted);
+  }
+
+  .home-metrics-strip strong {
+    font-variant-numeric: tabular-nums;
+    color: var(--syna-ink);
+    font-weight: 700;
+    margin-left: 3px;
+  }
+
+  .home-launch-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .home-launch-secondary {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    min-height: 38px;
+    padding: 8px 14px;
+    border-radius: var(--syna-radius-md);
+    border: 1px solid var(--syna-border-strong);
+    background: var(--syna-bg-subtle);
+    color: var(--syna-ink);
+    font-size: 0.9rem;
+    font-weight: 560;
+    text-decoration: none;
+    transition: background-color 140ms ease, border-color 140ms ease;
+  }
+
+  .home-launch-secondary:hover {
+    background: var(--syna-bg-hover);
+    border-color: var(--syna-border-input);
+    text-decoration: none;
+  }
+
+  .home-studio-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.45fr) minmax(280px, 1fr);
+    gap: 20px;
+    align-items: start;
+  }
+
+  .home-studio-primary,
+  .home-studio-aside {
+    gap: 16px;
+    min-width: 0;
+  }
+
+  .home-card-surface {
+    padding: 18px 20px;
+    border-radius: 12px;
+    background: var(--syna-bg-surface);
+    border: 1px solid var(--syna-border);
+    box-shadow: var(--syna-shadow-xs);
+  }
+
+  .home-entry-trail {
+    color: var(--syna-ink-subtle);
+    flex: none;
+    transition: transform 140ms ease, color 140ms ease;
+  }
+
+  .home-entry:hover .home-entry-trail {
+    transform: translateX(2px);
+    color: var(--syna-accent-ink);
+  }
+
+  .home-server-chip {
+    display: inline-grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    border-radius: 8px;
+    font-size: 0.78rem;
+    font-weight: 700;
+    flex: none;
+  }
+
+  .home-server-chip[data-tone="0"] { background: #faf0e9; color: #8f401a; }
+  .home-server-chip[data-tone="1"] { background: #ecf4f8; color: #1b4a68; }
+  .home-server-chip[data-tone="2"] { background: #eff5e9; color: #395222; }
+  .home-server-chip[data-tone="3"] { background: #f8f2e4; color: #6e5214; }
+  .home-server-chip[data-tone="4"] { background: #f3edf8; color: #563a72; }
+
+  [data-theme="dark"] .home-server-chip[data-tone="0"] { background: #462a1d; color: #f4c6ab; }
+  [data-theme="dark"] .home-server-chip[data-tone="1"] { background: #1d3545; color: #b7ddf2; }
+  [data-theme="dark"] .home-server-chip[data-tone="2"] { background: #293820; color: #cde2b8; }
+  [data-theme="dark"] .home-server-chip[data-tone="3"] { background: #3f331c; color: #eed9a8; }
+  [data-theme="dark"] .home-server-chip[data-tone="4"] { background: #35283f; color: #dfc9f3; }
+
+  @media (max-width: 980px) {
+    .home-studio-grid {
+      grid-template-columns: 1fr;
+    }
+    .space-return-link {
+      display: none;
+    }
+  }
+
+  @media (max-width: 740px) {
+    .space-pill {
+      max-width: 128px;
+      padding: 0 7px;
+      font-size: 0.72rem;
+    }
+    .home-card-surface {
+      padding: 14px 14px;
+    }
+    .document-options > .document-options-menu {
+      right: 0;
+      min-width: 196px;
+    }
+  }
 }

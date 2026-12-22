@@ -160,3 +160,419 @@
     font-size: 1rem;
   }
 }
+
+/* ==========================================================================
+   Notion & Obsidian-Grade Live Editor, Mermaid, Context Menu & Comfort Craft
+   ========================================================================== */
+.writing-page.writing-wide:not(.writing-split) {
+  width: 100%;
+  max-width: 100%;
+}
+
+.writing-page.writing-font-serif .cm-scroller,
+.writing-page.writing-font-serif .writing-title,
+.writing-page.writing-font-serif .md-preview {
+  font-family: "Noto Serif KR", "Batang", Georgia, "Times New Roman", serif;
+}
+
+.writing-page.writing-font-mono .cm-scroller,
+.writing-page.writing-font-mono .writing-title,
+.writing-page.writing-font-mono .md-preview {
+  font-family: var(--syna-font-mono);
+}
+
+.document-options-sep {
+  height: 1px;
+  margin: 4px 2px;
+  background: var(--syna-border);
+}
+
+/* Highlight (Obsidian ==mark==) & Wikilink pill */
+.md-highlight,
+mark.md-highlight {
+  background: color-mix(in srgb, #f5d66b 48%, transparent);
+  color: inherit;
+  padding: 0.05em 0.25em;
+  border-radius: 3px;
+}
+
+[data-theme="dark"] .md-highlight,
+[data-theme="dark"] mark.md-highlight {
+  background: color-mix(in srgb, #eab308 32%, transparent);
+  color: #fef9c3;
+}
+
+.fmt-mark {
+  background: color-mix(in srgb, #f5d66b 65%, transparent);
+  color: inherit;
+  padding: 0 3px;
+  border-radius: 3px;
+  font-weight: 700;
+}
+
+.md-wikilink {
+  color: var(--syna-accent-ink);
+  background: var(--syna-accent-soft);
+  padding: 0.05em 0.3em;
+  border-radius: 4px;
+  border-bottom: 1px solid color-mix(in srgb, var(--syna-accent) 40%, transparent);
+  font-weight: 520;
+}
+
+.md-code {
+  padding: 0.06em 0.32em;
+  border-radius: 4px;
+  font-size: 0.92em;
+  border: 1px solid var(--syna-border);
+}
+
+/* Live Blockquote, Callout & Horizontal Rule inside CodeMirror */
+.cm-live-quote {
+  border-left: 3px solid var(--syna-border-strong);
+  padding-left: 12px !important;
+  color: var(--syna-ink-secondary);
+}
+
+.cm-live-callout-head {
+  border-left: 3px solid var(--syna-accent);
+  padding-left: 12px !important;
+  background: color-mix(in srgb, var(--syna-accent-soft) 65%, transparent);
+  border-radius: 0 4px 4px 0;
+  font-weight: 600;
+}
+
+.cm-live-hr {
+  display: inline-block;
+  width: 100%;
+  height: 1px;
+  vertical-align: middle;
+  background: var(--syna-border-strong);
+  margin: 0.65em 0;
+}
+
+/* Live Mermaid Widget inside CodeMirror */
+.cm-live-mermaid {
+  display: block;
+  margin: 0.6rem 0;
+  border: 1px solid var(--syna-border-strong);
+  border-radius: 10px;
+  background: var(--syna-bg-surface);
+  box-shadow: var(--syna-shadow-xs);
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.cm-live-mermaid:hover {
+  border-color: var(--syna-accent);
+}
+
+.cm-live-mermaid-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--syna-border);
+  background: var(--syna-bg-subtle);
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--syna-ink-muted);
+}
+
+.cm-live-mermaid-body {
+  padding: 14px;
+  overflow-x: auto;
+  display: flex;
+  justify-content: center;
+}
+
+.cm-live-mermaid-body svg {
+  max-width: 100%;
+  height: auto;
+}
+
+.cm-live-mermaid-body.is-error {
+  color: var(--syna-danger);
+  font-size: 0.84rem;
+  justify-content: flex-start;
+}
+
+/* Preview Mermaid Card & Code Block Frame */
+.md-mermaid-card,
+.md-code-block {
+  margin: 0.65rem 0;
+  border: 1px solid var(--syna-border-strong);
+  border-radius: 10px;
+  background: var(--syna-bg-surface);
+  box-shadow: var(--syna-shadow-xs);
+  overflow: hidden;
+}
+
+.md-mermaid-head,
+.md-code-block-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--syna-border);
+  background: var(--syna-bg-subtle);
+}
+
+.md-mermaid-badge,
+.md-code-lang {
+  font-family: var(--syna-font-mono);
+  font-size: 0.74rem;
+  font-weight: 620;
+  color: var(--syna-ink-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+
+.md-code-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 26px;
+  padding: 2px 8px;
+  font-size: 0.75rem;
+  border: 1px solid var(--syna-border);
+  border-radius: 6px;
+  background: var(--syna-bg-surface);
+  color: var(--syna-ink-secondary);
+  cursor: pointer;
+}
+
+.md-code-action:hover {
+  background: var(--syna-bg-hover);
+  color: var(--syna-ink);
+}
+
+.md-mermaid-canvas {
+  padding: 16px;
+  overflow-x: auto;
+  display: flex;
+  justify-content: center;
+}
+
+.md-mermaid-canvas svg {
+  max-width: 100%;
+  height: auto;
+}
+
+.md-mermaid-source,
+.md-code-block pre {
+  margin: 0;
+  padding: 12px 14px;
+  overflow-x: auto;
+  background: var(--syna-bg-code);
+  font-family: var(--syna-font-mono);
+  font-size: 0.86rem;
+  line-height: 1.6;
+}
+
+.md-mermaid-error {
+  padding: 12px 14px;
+  background: var(--syna-danger-bg);
+  color: var(--syna-danger);
+  font-size: 0.84rem;
+}
+
+.md-mermaid-loading {
+  padding: 16px;
+  text-align: center;
+  font-size: 0.85rem;
+}
+
+/* Obsidian YAML Frontmatter Properties Bar */
+.md-frontmatter {
+  padding: 10px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--syna-border);
+  background: var(--syna-bg-subtle);
+  font-size: 0.84rem;
+}
+
+.md-frontmatter > summary {
+  cursor: pointer;
+  font-weight: 620;
+  color: var(--syna-ink-muted);
+}
+
+.md-frontmatter-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 8px 14px;
+  margin: 10px 0 0;
+}
+
+.md-frontmatter-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.md-frontmatter-item dt {
+  font-size: 0.74rem;
+  font-weight: 620;
+  color: var(--syna-ink-muted);
+}
+
+.md-frontmatter-item dd {
+  margin: 0;
+  color: var(--syna-ink);
+  word-break: break-word;
+}
+
+/* Collapsible Outline TOC */
+.writing-outline {
+  margin: 0.5rem auto 0.25rem;
+  width: min(100%, 46rem);
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--syna-border);
+  background: var(--syna-bg-surface);
+  box-shadow: var(--syna-shadow-xs);
+}
+
+.writing-outline-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+  font-size: 0.84rem;
+}
+
+.writing-outline-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 180px;
+  overflow-y: auto;
+}
+
+.writing-outline-item {
+  width: 100%;
+  text-align: left;
+  justify-content: flex-start;
+  min-height: 28px;
+  padding: 3px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--syna-ink-secondary);
+  font-size: 0.84rem;
+  box-shadow: none;
+}
+
+.writing-outline-item:hover {
+  background: var(--syna-bg-hover);
+  color: var(--syna-ink);
+}
+
+.writing-outline-item.level-2 { padding-left: 20px; }
+.writing-outline-item.level-3 { padding-left: 34px; font-size: 0.81rem; }
+.writing-outline-item.level-4 { padding-left: 46px; font-size: 0.79rem; }
+
+/* Notion/Obsidian Editor Right-Click Context Menu */
+.editor-context-menu {
+  position: fixed;
+  z-index: 120;
+  width: 268px;
+  max-height: min(82vh, 560px);
+  overflow-y: auto;
+  padding: 6px;
+  border-radius: 12px;
+  border: 1px solid var(--syna-border-strong);
+  background: var(--syna-bg-popover);
+  color: var(--syna-ink);
+  box-shadow: var(--syna-shadow-md);
+  font-size: 0.84rem;
+}
+
+.ecm-section-label {
+  padding: 4px 8px 3px;
+  font-size: 0.72rem;
+  font-weight: 660;
+  color: var(--syna-ink-muted);
+}
+
+.ecm-divider {
+  height: 1px;
+  margin: 5px 4px;
+  background: var(--syna-border);
+}
+
+.ecm-inline-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 3px;
+  padding: 2px 4px 4px;
+}
+
+.ecm-inline-bar button {
+  flex: 1;
+  min-width: 30px;
+  min-height: 30px;
+  padding: 4px;
+  justify-content: center;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--syna-ink);
+  box-shadow: none;
+}
+
+.ecm-inline-bar button:hover {
+  background: var(--syna-bg-hover);
+  border-color: var(--syna-border);
+}
+
+.ecm-grid-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px;
+}
+
+.ecm-grid-2 button,
+.ecm-list button {
+  width: 100%;
+  justify-content: flex-start;
+  gap: 7px;
+  min-height: 31px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--syna-ink);
+  font-size: 0.82rem;
+  font-weight: 500;
+  box-shadow: none;
+  text-align: left;
+}
+
+.ecm-grid-2 button:hover,
+.ecm-list button:hover {
+  background: var(--syna-bg-hover);
+}
+
+.ecm-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.ecm-kbd {
+  margin-left: auto;
+  font-family: var(--syna-font-mono);
+  font-size: 0.7rem;
+  color: var(--syna-ink-subtle);
+}
+
+.ecm-hint {
+  margin-top: 6px;
+  padding: 5px 8px 2px;
+  border-top: 1px solid var(--syna-border);
+  font-size: 0.71rem;
+  color: var(--syna-ink-subtle);
+  text-align: center;
+}

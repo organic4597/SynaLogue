@@ -3,11 +3,24 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { minimalSetup } from 'codemirror';
 import { EditorView, keymap, placeholder, type ViewUpdate } from '@codemirror/view';
 import { Compartment, EditorSelection, EditorState, Prec, Transaction } from '@codemirror/state';
-import { FormatButtons, formats, formatSelection, writingStyle, WritingPopup } from './WritingTools';
+import {
+  FormatButtons,
+  formats,
+  formatSelection,
+  indentListLines,
+  selectionWrapExtension,
+  writingStyle,
+  WritingPopup,
+} from './WritingTools';
 import { liveBlocks } from './liveBlocks';
+import { MermaidBlock } from './MermaidBlock';
+import { EditorContextMenu, type EditorContextMenuState } from './EditorContextMenu';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import remarkMath from 'remark-math';
+import rehypeKatex from 'rehype-katex';
+import 'katex/dist/katex.min.css';
 import {
   AlertTriangle,
   ArrowDown,
@@ -28,6 +41,7 @@ import {
   Lock,
   Maximize2,
   Minimize2,
+  MoreHorizontal,
   Pencil,
   Plus,
   RefreshCw,
@@ -95,8 +109,15 @@ interface DiffLine {
 }
 
 type RichBlock =
+  | { type: 'frontmatter'; entries: Array<{ key: string; value: string }> }
   | { type: 'markdown'; content: string }
-  | { type: 'callout'; variant: 'info' | 'tip' | 'warn' | 'danger'; title: string; content: string }
+  | {
+      type: 'callout';
+      variant: 'info' | 'tip' | 'warn' | 'danger';
+      title: string;
+      content: string;
+      foldable?: 'open' | 'closed';
+    }
   | { type: 'toggle'; summary: string; content: string }
   | { type: 'columns'; columns: string[] };
 
@@ -181,6 +202,35 @@ const SLASH_ITEMS: SlashItem[] = [
     description: '언어 지정 코드 블록',
     snippet: '```ts\n// 코드를 입력하세요\n```\n',
     cursorOffset: 6,
+  },
+  {
+    id: 'mermaid',
+    label: 'Mermaid 플로우차트',
+    keywords: 'mermaid diagram flowchart 다이어그램 순서도 머메이드',
+    description: '실시간 Mermaid 다이어그램 블록',
+    snippet: '```mermaid\nflowchart LR\n  A["시작"] --> B["처리"]\n  B --> C["완료"]\n```\n',
+  },
+  {
+    id: 'mermaid-seq',
+    label: 'Mermaid 시퀀스 다이어그램',
+    keywords: 'mermaid sequence diagram 시퀀스 머메이드',
+    description: '에이전트·사용자 흐름 시퀀스 다이어그램',
+    snippet: '```mermaid\nsequenceDiagram\n  participant U as 사용자\n  participant A as 에이전트\n  U->>A: 작업 요청\n  A-->>U: 결과 보고\n```\n',
+  },
+  {
+    id: 'math',
+    label: '수식 블록 (LaTeX)',
+    keywords: 'math latex katex formula 수식',
+    description: 'KaTeX 블록 수식 ($$ ... $$)',
+    snippet: '$$\nE = mc^2\n$$\n',
+    cursorOffset: 3,
+  },
+  {
+    id: 'obsidian-callout',
+    label: '옵시디언 콜아웃 (> [!NOTE])',
+    keywords: 'obsidian github alert callout note 콜아웃 옵시디언',
+    description: '옵시디언·GitHub 호환 콜아웃 블록',
+    snippet: '> [!NOTE] 참고\n> 핵심 내용을 입력하세요.\n',
   },
   {
     id: 'callout-info',
@@ -461,12 +511,14 @@ function preprocessWikiLinksForMarkdown(body: string): string {
       return segments
         .map((seg) => {
           if (seg.startsWith('`') && seg.endsWith('`')) return seg;
-          return seg.replace(/\[\[([^\]|\n]+?)(?:\|([^\]\n]+?))?\]\]/g, (_m, rawTarget: string, rawLabel?: string) => {
-            const target = rawTarget.trim();
-            const label = (rawLabel ?? rawTarget).trim();
-            if (!target) return _m;
-            return `[${label}](#wikilink:${encodeURIComponent(target)})`;
-          });
+          return seg
+            .replace(/\[\[([^\]|\n]+?)(?:\|([^\]\n]+?))?\]\]/g, (_m, rawTarget: string, rawLabel?: string) => {
+              const target = rawTarget.trim();
+              const label = (rawLabel ?? rawTarget).trim();
+              if (!target) return _m;
+              return `[${label}](#wikilink:${encodeURIComponent(target)})`;
+            })
+            .replace(/==([^=\n]+)==/g, (_m, inner: string) => `[${inner}](#highlight)`);
         })
         .join('');
     })
@@ -491,6 +543,40 @@ function parseRichBlocks(text: string): RichBlock[] {
   let i = 0;
   let inFence = false;
 
+  // Obsidian / Markdown YAML Frontmatter (--- ... --- at start of document)
+  if (lines.length >= 3 && lines[0].trim() === '---') {
+    let fmEnd = -1;
+    for (let k = 1; k < Math.min(lines.length, 60); k += 1) {
+      if (lines[k].trim() === '---' || lines[k].trim() === '...') {
+        fmEnd = k;
+        break;
+      }
+    }
+    if (fmEnd > 1) {
+      const entries: Array<{ key: string; value: string }> = [];
+      let validFm = true;
+      for (let k = 1; k < fmEnd; k += 1) {
+        const raw = lines[k];
+        if (!raw.trim()) continue;
+        const m = raw.match(/^([A-Za-z0-9_\-가-힣]+)\s*:\s*(.*)$/);
+        if (m) {
+          entries.push({ key: m[1].trim(), value: m[2].trim() });
+        } else if (/^\s+-\s+(.*)$/.test(raw) && entries.length > 0) {
+          const item = raw.replace(/^\s+-\s+/, '').trim();
+          const last = entries[entries.length - 1];
+          last.value = last.value ? `${last.value}, ${item}` : item;
+        } else {
+          validFm = false;
+          break;
+        }
+      }
+      if (validFm && entries.length > 0) {
+        blocks.push({ type: 'frontmatter', entries });
+        i = fmEnd + 1;
+      }
+    }
+  }
+
   while (i < lines.length) {
     const line = lines[i];
 
@@ -507,31 +593,40 @@ function parseRichBlocks(text: string): RichBlock[] {
       continue;
     }
 
-    // GitHub-style blockquote alerts: > [!NOTE|TIP|WARNING|CAUTION|IMPORTANT]
-    const ghAlert = line.match(/^>\s*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*(.*)$/i);
+    // Obsidian & GitHub callouts: > [!TYPE][+|-]? Title
+    const ghAlert = line.match(
+      /^>\s*\[!(NOTE|ABSTRACT|SUMMARY|INFO|TODO|TIP|HINT|IMPORTANT|SUCCESS|CHECK|DONE|QUESTION|HELP|FAQ|WARNING|CAUTION|ATTENTION|FAILURE|FAIL|DANGER|ERROR|BUG|EXAMPLE|QUOTE)\]([+-])?\s*(.*)$/i,
+    );
     if (ghAlert) {
       flushMd();
       const kind = ghAlert[1].toUpperCase();
+      const foldMark = ghAlert[2];
+      const foldable: 'open' | 'closed' | undefined =
+        foldMark === '-' ? 'closed' : foldMark === '+' ? 'open' : undefined;
       const variant: 'info' | 'tip' | 'warn' | 'danger' =
-        kind === 'TIP' ? 'tip' : kind === 'WARNING' ? 'warn' : kind === 'CAUTION' ? 'danger' : 'info';
-      const defaultTitle =
-        kind === 'TIP'
-          ? '팁'
-          : kind === 'WARNING'
-            ? '주의'
-            : kind === 'CAUTION'
-              ? '경고'
-              : kind === 'IMPORTANT'
-                ? '중요'
-                : '참고';
-      const title = ghAlert[2].trim() || defaultTitle;
+        ['TIP', 'HINT', 'SUCCESS', 'CHECK', 'DONE'].includes(kind)
+          ? 'tip'
+          : ['WARNING', 'ATTENTION', 'QUESTION', 'HELP', 'FAQ'].includes(kind)
+            ? 'warn'
+            : ['CAUTION', 'FAILURE', 'FAIL', 'DANGER', 'ERROR', 'BUG'].includes(kind)
+              ? 'danger'
+              : 'info';
+      const defaultTitleMap: Record<string, string> = {
+        NOTE: '참고', ABSTRACT: '요약', SUMMARY: '요약', INFO: '정보', TODO: '할 일',
+        TIP: '팁', HINT: '힌트', IMPORTANT: '중요', SUCCESS: '완료', CHECK: '확인',
+        DONE: '완료', QUESTION: '질문', HELP: '도움말', FAQ: '자주 묻는 질문',
+        WARNING: '주의', CAUTION: '경고', ATTENTION: '주의', FAILURE: '실패',
+        FAIL: '실패', DANGER: '위험', ERROR: '오류', BUG: '버그',
+        EXAMPLE: '예시', QUOTE: '인용',
+      };
+      const title = ghAlert[3].trim() || defaultTitleMap[kind] || kind;
       const inner: string[] = [];
       i += 1;
       while (i < lines.length && /^>\s?/.test(lines[i])) {
         inner.push(lines[i].replace(/^>\s?/, ''));
         i += 1;
       }
-      blocks.push({ type: 'callout', variant, title, content: inner.join('\n') });
+      blocks.push({ type: 'callout', variant, title, content: inner.join('\n'), foldable });
       continue;
     }
 
@@ -881,6 +976,37 @@ interface RichPreviewProps {
   notesByTitle: Map<string, Note>;
   notesById: Map<string, Note>;
   onNavigateWiki: (target: string) => void;
+  onToggleCheckbox?: (taskIndex: number) => void;
+}
+
+function PreviewCodeBlock({ lang, code }: { lang: string; code: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <div className="md-code-block">
+      <div className="md-code-block-head">
+        <span className="md-code-lang">{lang || 'text'}</span>
+        <button
+          type="button"
+          className="md-code-action"
+          onClick={() => {
+            navigator.clipboard
+              ?.writeText(code)
+              .then(() => {
+                setCopied(true);
+                window.setTimeout(() => setCopied(false), 1500);
+              })
+              .catch(() => {});
+          }}
+        >
+          {copied ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
+          <span>{copied ? '복사됨' : '복사'}</span>
+        </button>
+      </div>
+      <pre>
+        <code>{code}</code>
+      </pre>
+    </div>
+  );
 }
 
 const CALLOUT_STYLES: Record<
@@ -893,8 +1019,15 @@ const CALLOUT_STYLES: Record<
   danger: { border: 'var(--syna-danger-border)', bg: 'var(--syna-danger-bg)', heading: 'var(--syna-danger)' },
 };
 
-function RichPreview({ content, notesByTitle, notesById, onNavigateWiki }: RichPreviewProps) {
+function RichPreview({
+  content,
+  notesByTitle,
+  notesById,
+  onNavigateWiki,
+  onToggleCheckbox,
+}: RichPreviewProps) {
   const blocks = useMemo(() => parseRichBlocks(content), [content]);
+  let taskCounter = 0;
 
   if (blocks.length === 0) {
     return <p className="muted">미리볼 내용이 없습니다.</p>;
@@ -903,8 +1036,66 @@ function RichPreview({ content, notesByTitle, notesById, onNavigateWiki }: RichP
   return (
     <div className="stack" style={{ gap: '0.75rem' }}>
       {blocks.map((block, idx) => {
+        if (block.type === 'frontmatter') {
+          return (
+            <details key={idx} className="md-frontmatter" open>
+              <summary>문서 속성 ({block.entries.length})</summary>
+              <dl className="md-frontmatter-grid">
+                {block.entries.map((entry, ei) => (
+                  <div key={ei} className="md-frontmatter-item">
+                    <dt>{entry.key}</dt>
+                    <dd>{entry.value || '—'}</dd>
+                  </div>
+                ))}
+              </dl>
+            </details>
+          );
+        }
+
         if (block.type === 'callout') {
           const palette = CALLOUT_STYLES[block.variant];
+          const headingNode = (
+            <span
+              className="row"
+              style={{
+                alignItems: 'center',
+                gap: '0.4rem',
+                fontWeight: 600,
+                color: palette.heading,
+              }}
+            >
+              {block.variant === 'danger' || block.variant === 'warn' ? (
+                <AlertTriangle size={15} aria-hidden="true" />
+              ) : (
+                <Info size={15} aria-hidden="true" />
+              )}
+              <span>{block.title}</span>
+            </span>
+          );
+          if (block.foldable) {
+            return (
+              <details
+                key={idx}
+                open={block.foldable === 'open'}
+                style={{
+                  border: `1px solid ${palette.border}`,
+                  background: palette.bg,
+                  borderRadius: '8px',
+                  padding: '0.7rem 1rem',
+                }}
+              >
+                <summary style={{ cursor: 'pointer', listStyle: 'none' }}>{headingNode}</summary>
+                <div style={{ marginTop: '0.45rem' }}>
+                  <RichPreview
+                    content={block.content}
+                    notesByTitle={notesByTitle}
+                    notesById={notesById}
+                    onNavigateWiki={onNavigateWiki}
+                  />
+                </div>
+              </details>
+            );
+          }
           return (
             <div
               key={idx}
@@ -912,27 +1103,11 @@ function RichPreview({ content, notesByTitle, notesById, onNavigateWiki }: RichP
               style={{
                 border: `1px solid ${palette.border}`,
                 background: palette.bg,
-                borderRadius: '6px',
+                borderRadius: '8px',
                 padding: '0.75rem 1rem',
               }}
             >
-              <div
-                className="row"
-                style={{
-                  alignItems: 'center',
-                  gap: '0.4rem',
-                  fontWeight: 600,
-                  color: palette.heading,
-                  marginBottom: '0.35rem',
-                }}
-              >
-                {block.variant === 'danger' || block.variant === 'warn' ? (
-                  <AlertTriangle size={15} aria-hidden="true" />
-                ) : (
-                  <Info size={15} aria-hidden="true" />
-                )}
-                <span>{block.title}</span>
-              </div>
+              <div style={{ marginBottom: '0.35rem' }}>{headingNode}</div>
               <RichPreview
                 content={block.content}
                 notesByTitle={notesByTitle}
@@ -995,9 +1170,13 @@ function RichPreview({ content, notesByTitle, notesById, onNavigateWiki }: RichP
         return (
           <div key={idx} style={{ lineHeight: 1.65, overflowWrap: 'anywhere' }}>
             <Markdown
-              remarkPlugins={[remarkGfm]}
+              remarkPlugins={[remarkGfm, remarkMath]}
+              rehypePlugins={[rehypeKatex]}
               components={{
                 a: ({ href, children }) => {
+                  if (href === '#highlight') {
+                    return <mark className="md-highlight">{children}</mark>;
+                  }
                   if (href && href.startsWith('#wikilink:')) {
                     const target = decodeURIComponent(href.slice('#wikilink:'.length));
                     const exists =
@@ -1063,18 +1242,47 @@ function RichPreview({ content, notesByTitle, notesById, onNavigateWiki }: RichP
                     {children}
                   </td>
                 ),
-                pre: ({ children }) => (
-                  <pre
-                    style={{
-                      overflowX: 'auto',
-                      padding: '0.75rem',
-                      borderRadius: '6px',
-                      background: 'var(--syna-bg-subtle)',
-                    }}
-                  >
-                    {children}
-                  </pre>
-                ),
+                pre: ({ children }) => {
+                  const child = Array.isArray(children) ? children[0] : children;
+                  if (React.isValidElement<{ className?: string; children?: React.ReactNode }>(child)) {
+                    const cls = child.props?.className ?? '';
+                    const langMatch = cls.match(/language-([a-zA-Z0-9_+-]+)/);
+                    const lang = langMatch ? langMatch[1].toLowerCase() : '';
+                    const rawCode = String(child.props?.children ?? '').replace(/\n$/, '');
+                    if (lang === 'mermaid') {
+                      return <MermaidBlock code={rawCode} />;
+                    }
+                    return <PreviewCodeBlock lang={lang} code={rawCode} />;
+                  }
+                  return (
+                    <pre
+                      style={{
+                        overflowX: 'auto',
+                        padding: '0.75rem',
+                        borderRadius: '8px',
+                        background: 'var(--syna-bg-subtle)',
+                      }}
+                    >
+                      {children}
+                    </pre>
+                  );
+                },
+                input: ({ type, checked, ...rest }) => {
+                  if (type === 'checkbox') {
+                    const currentIdx = taskCounter++;
+                    return (
+                      <input
+                        type="checkbox"
+                        checked={Boolean(checked)}
+                        disabled={!onToggleCheckbox}
+                        onChange={() => onToggleCheckbox?.(currentIdx)}
+                        style={{ cursor: onToggleCheckbox ? 'pointer' : 'default' }}
+                        {...rest}
+                      />
+                    );
+                  }
+                  return <input type={type} checked={checked} {...rest} />;
+                },
               }}
             >
               {transformed}
@@ -1147,9 +1355,58 @@ export default function Editor({ me }: { me: Me }) {
   const viewRef = useRef<EditorView | null>(null);
   const readOnlyCompRef = useRef<Compartment>(new Compartment());
   const editableCompRef = useRef<Compartment>(new Compartment());
+  const liveBlocksCompRef = useRef<Compartment>(new Compartment());
+  const [pageWide, setPageWide] = useState<boolean>(() => {
+    try { return localStorage.getItem('syna:editor:wide') === '1'; } catch { return false; }
+  });
+  const [pageFont, setPageFont] = useState<'sans' | 'serif' | 'mono'>(() => {
+    try {
+      const v = localStorage.getItem('syna:editor:font');
+      return v === 'serif' || v === 'mono' ? v : 'sans';
+    } catch { return 'sans'; }
+  });
+  const [livePreviewEnabled, setLivePreviewEnabled] = useState<boolean>(() => {
+    try { return localStorage.getItem('syna:editor:live') !== '0'; } catch { return true; }
+  });
+  const [outlineOpen, setOutlineOpen] = useState(false);
+  const [contextMenu, setContextMenu] = useState<EditorContextMenuState | null>(null);
+
+  const headings = useMemo(() => {
+    const out: Array<{ level: number; text: string; line: number }> = [];
+    const lines = body.replace(/\r\n/g, '\n').split('\n');
+    let inFence = false;
+    lines.forEach((line, idx) => {
+      if (/^\s*```/.test(line)) { inFence = !inFence; return; }
+      if (inFence) return;
+      const m = line.match(/^(#{1,4})\s+(.+)$/);
+      if (m) out.push({ level: m[1].length, text: m[2].trim(), line: idx + 1 });
+    });
+    return out;
+  }, [body]);
   const externalSyncRef = useRef(false);
   const importNewInputRef = useRef<HTMLInputElement | null>(null);
   const importReplaceInputRef = useRef<HTMLInputElement | null>(null);
+  const optionsMenuRef = useRef<HTMLDetailsElement | null>(null);
+  const closeOptionsMenu = useCallback(() => {
+    if (optionsMenuRef.current) optionsMenuRef.current.open = false;
+  }, []);
+  useEffect(() => {
+    const onPointerDown = (e: MouseEvent) => {
+      const el = optionsMenuRef.current;
+      if (el && el.open && !el.contains(e.target as Node)) el.open = false;
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && optionsMenuRef.current?.open) {
+        optionsMenuRef.current.open = false;
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, []);
 
   const selectedIdRef = useRef<string | null>(null);
   const selectedNoteRef = useRef<Note | null>(null);
@@ -1213,6 +1470,39 @@ export default function Editor({ me }: { me: Me }) {
         leaseStatus === 'idle_released' ||
         leaseStatus === 'none' ||
         leaseStatus === 'acquiring'),
+  );
+
+  const togglePreviewTaskAtIndex = useCallback(
+    (taskIndex: number) => {
+      if (!editorEditable) return;
+      let count = 0;
+      let inFence = false;
+      const lines = bodyRef.current.replace(/\r\n/g, '\n').split('\n');
+      let changed = false;
+      const next = lines.map((line) => {
+        if (/^\s*```/.test(line)) { inFence = !inFence; return line; }
+        if (inFence) return line;
+        const m = line.match(/^(\s*(?:[-*+]|\d+\.)\s+\[)([ xX])(\]\s.*)$/);
+        if (!m) return line;
+        if (count++ === taskIndex) {
+          changed = true;
+          return `${m[1]}${m[2] === ' ' ? 'x' : ' '}${m[3]}`;
+        }
+        return line;
+      });
+      if (!changed) return;
+      const updated = next.join('\n');
+      const view = viewRef.current;
+      if (view) {
+        view.dispatch({
+          changes: { from: 0, to: view.state.doc.length, insert: updated },
+          userEvent: 'input.checkbox',
+        });
+      } else {
+        setBody(updated);
+      }
+    },
+    [editorEditable],
   );
 
   const currentByteMeta = selectedNote ? byteMetaMap[selectedNote.id] : undefined;
@@ -1984,7 +2274,11 @@ export default function Editor({ me }: { me: Me }) {
       },
       {
         key: 'Tab',
-        run: () => onSlashKeyRef.current('Tab'),
+        run: (view) => onSlashKeyRef.current('Tab') || indentListLines(view, 1),
+      },
+      {
+        key: 'Shift-Tab',
+        run: (view) => indentListLines(view, -1),
       },
       {
         key: 'Escape',
@@ -1997,12 +2291,13 @@ export default function Editor({ me }: { me: Me }) {
       extensions: [
         Prec.highest(customKeymap),
         minimalSetup,
-        liveBlocks,
+        liveBlocksCompRef.current.of(livePreviewEnabled ? liveBlocks : []),
         writingStyle,
+        selectionWrapExtension,
         EditorView.contentAttributes.of({"aria-label":"마크다운 본문"}),
         markdown({ base: markdownLanguage }),
         EditorView.lineWrapping,
-        placeholder('내용을 입력하거나 / 로 블록을 추가하세요.'),
+        placeholder('내용을 입력하거나 / 로 블록을 추가하세요. 우클릭으로 빠른 서식 메뉴를 열 수 있습니다.'),
         readOnlyCompRef.current.of(EditorState.readOnly.of(!editorEditable)),
         editableCompRef.current.of(EditorView.editable.of(editorEditable)),
         updateListener,
@@ -2030,6 +2325,14 @@ export default function Editor({ me }: { me: Me }) {
       ],
     });
   }, [editorEditable]);
+
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    view.dispatch({
+      effects: liveBlocksCompRef.current.reconfigure(livePreviewEnabled ? liveBlocks : []),
+    });
+  }, [livePreviewEnabled]);
 
   // Keep editor synced when returning from preview-only mode
   useEffect(() => {
@@ -2974,61 +3277,118 @@ export default function Editor({ me }: { me: Me }) {
                     <Search size={13} aria-hidden="true" />
                   </button>
 
-                  <details className="document-options">
-                    <summary>더보기</summary>
-                    <div className="row">
+                  <details className="document-options" ref={optionsMenuRef}>
+                    <summary>
+                      <MoreHorizontal size={14} aria-hidden="true" />
+                      <span>더보기</span>
+                    </summary>
+                    <div className="row document-options-menu">
+                      <button
+                        type="button"
+                        className={outlineOpen ? 'selected' : ''}
+                        onClick={() => { setOutlineOpen((v) => !v); closeOptionsMenu(); }}
+                      >
+                        <BookOpen size={14} aria-hidden="true" />
+                        <span>문서 목차 ({headings.length})</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        className={pageWide ? 'selected' : ''}
+                        onClick={() => {
+                          setPageWide((prev) => {
+                            const next = !prev;
+                            try { localStorage.setItem('syna:editor:wide', next ? '1' : '0'); } catch {}
+                            return next;
+                          });
+                        }}
+                      >
+                        <Maximize2 size={14} aria-hidden="true" />
+                        <span>{pageWide ? '표준 너비로 보기' : '넓은 너비로 보기'}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPageFont((prev) => {
+                            const next = prev === 'sans' ? 'serif' : prev === 'serif' ? 'mono' : 'sans';
+                            try { localStorage.setItem('syna:editor:font', next); } catch {}
+                            return next;
+                          });
+                        }}
+                      >
+                        <FileText size={14} aria-hidden="true" />
+                        <span>
+                          글꼴: {pageFont === 'sans' ? '고딕' : pageFont === 'serif' ? '명조' : '고정폭'}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        className={livePreviewEnabled ? 'selected' : ''}
+                        onClick={() => {
+                          setLivePreviewEnabled((prev) => {
+                            const next = !prev;
+                            try { localStorage.setItem('syna:editor:live', next ? '1' : '0'); } catch {}
+                            return next;
+                          });
+                        }}
+                      >
+                        <Eye size={14} aria-hidden="true" />
+                        <span>실시간 서식: {livePreviewEnabled ? '켜짐' : '원본'}</span>
+                      </button>
+
+                      <div className="document-options-sep" aria-hidden="true" />
+
                       <button
                         type="button"
                         className={linksPanelOpen ? 'selected' : ''}
-                        onClick={() => setLinksPanelOpen((v) => !v)}
-                        style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', fontSize: '0.78rem' }}
+                        onClick={() => { setLinksPanelOpen((v) => !v); closeOptionsMenu(); }}
                       >
-                        <Link2 size={13} aria-hidden="true" />
-                        링크 ({outgoingLinks.length}/{backlinks.length})
+                        <Link2 size={14} aria-hidden="true" />
+                        <span>링크 ({outgoingLinks.length}/{backlinks.length})</span>
                       </button>
 
                       {selectedNote.owner && (
                         <button
                           type="button"
                           className={versionsOpen ? 'selected' : ''}
-                          onClick={handleToggleVersions}
-                          style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', fontSize: '0.78rem' }}
+                          onClick={() => { handleToggleVersions(); closeOptionsMenu(); }}
                         >
-                          <History size={13} aria-hidden="true" />
-                          버전
+                          <History size={14} aria-hidden="true" />
+                          <span>버전</span>
                         </button>
                       )}
 
                       {canModifyCurrent && (
                         <button
                           type="button"
-                          onClick={() => importReplaceInputRef.current?.click()}
+                          onClick={() => { closeOptionsMenu(); importReplaceInputRef.current?.click(); }}
                           title="현재 문서로 마크다운 파일 불러오기"
-                          style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', fontSize: '0.78rem' }}
                         >
-                          <Upload size={13} aria-hidden="true" />
-                          불러오기
+                          <Upload size={14} aria-hidden="true" />
+                          <span>불러오기</span>
                         </button>
                       )}
 
                       <button
                         type="button"
-                        onClick={handleExportFile}
+                        onClick={() => { handleExportFile(); closeOptionsMenu(); }}
                         title="마크다운 파일로 내보내기 (미수정 시 원본 바이트 유지)"
-                        style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', fontSize: '0.78rem' }}
                       >
-                        <Download size={13} aria-hidden="true" />
-                        내보내기
+                        <Download size={14} aria-hidden="true" />
+                        <span>내보내기</span>
                       </button>
                       {selectedNote.owner && !selectedNote.trashed && (
                         <button
                           type="button"
                           className="danger"
-                          onClick={() => void handleToggleTrash(selectedNote, true)}
+                          onClick={() => { closeOptionsMenu(); void handleToggleTrash(selectedNote, true); }}
                           title="휴지통으로 이동"
                           aria-label="휴지통으로 이동"
                         >
-                          <Trash2 size={14} aria-hidden="true" /> 휴지통으로 이동
+                          <Trash2 size={14} aria-hidden="true" />
+                          <span>휴지통으로 이동</span>
                         </button>
                       )}
                     </div>
@@ -3274,7 +3634,63 @@ export default function Editor({ me }: { me: Me }) {
               )
             )}
 
-            <div className={`writing-page writing-${viewMode}`}
+            {outlineOpen && (
+              <nav className="writing-outline" aria-label="문서 목차">
+                <div className="writing-outline-head">
+                  <strong>목차</strong>
+                  <button
+                    type="button"
+                    className="ghost"
+                    style={{ minHeight: 26, padding: '2px 6px', fontSize: '0.78rem' }}
+                    onClick={() => setOutlineOpen(false)}
+                    aria-label="목차 닫기"
+                  >
+                    <X size={13} aria-hidden="true" />
+                  </button>
+                </div>
+                {headings.length === 0 ? (
+                  <p className="muted" style={{ margin: 0, fontSize: '0.82rem' }}>
+                    제목(#, ##, ###)을 작성하면 목차가 자동으로 채워집니다.
+                  </p>
+                ) : (
+                  <div className="writing-outline-list">
+                    {headings.map((h, i) => (
+                      <button
+                        key={`${h.line}-${i}`}
+                        type="button"
+                        className={`writing-outline-item level-${h.level}`}
+                        onClick={() => {
+                          const view = viewRef.current;
+                          if (!view) return;
+                          const ln = Math.min(h.line, view.state.doc.lines);
+                          const info = view.state.doc.line(ln);
+                          view.dispatch({
+                            selection: { anchor: info.from },
+                            scrollIntoView: true,
+                          });
+                          view.focus();
+                        }}
+                      >
+                        {h.text}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </nav>
+            )}
+
+            {contextMenu && viewRef.current && viewMode !== 'preview' && (
+              <EditorContextMenu
+                pos={contextMenu}
+                view={viewRef.current}
+                editable={editorEditable}
+                onMoveLine={(dir) => viewRef.current && moveLinesInView(viewRef.current, dir)}
+                onClose={() => setContextMenu(null)}
+              />
+            )}
+
+            <div
+              className={`writing-page writing-${viewMode}${pageWide ? ' writing-wide' : ''} writing-font-${pageFont}`}
               style={{
                 display: 'grid',
                 gridTemplateColumns:
@@ -3305,6 +3721,11 @@ export default function Editor({ me }: { me: Me }) {
                     ref={editorHostRef}
                     aria-label="마크다운 편집기"
                     className="writing-body"
+                    onContextMenu={(e) => {
+                      if (e.shiftKey || !viewRef.current) return;
+                      e.preventDefault();
+                      setContextMenu({ x: e.clientX, y: e.clientY });
+                    }}
                   />
                   <div className="row muted" style={{ fontSize: '0.76rem', justifyContent: 'space-between' }}>
                     <span>
@@ -3336,6 +3757,7 @@ export default function Editor({ me }: { me: Me }) {
                     notesByTitle={notesByTitle}
                     notesById={notesById}
                     onNavigateWiki={(target) => void handleNavigateWiki(target)}
+                    onToggleCheckbox={editorEditable ? togglePreviewTaskAtIndex : undefined}
                   />
                 </div>
               )}

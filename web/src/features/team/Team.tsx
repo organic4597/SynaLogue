@@ -2,6 +2,7 @@ import ServerSettings, { preferredChannel } from './ServerSettings';
 import { Badge } from '@astryxdesign/core/Badge';
 import { Bot } from 'lucide-react';
 import { ServerAgentsPanel, type ServerAgent } from '../agents/ServerAgentsPanel';
+import { TeamSkeleton } from './TeamSkeleton';
 import { TaskHandoffBox, type HandoffItem } from '../agents/TaskHandoffBox';
 import Teamfiles from "./Teamfiles";
 import Threads from "./Threads";
@@ -191,6 +192,16 @@ export default function Team({ me }: { me: Me }) {
   const [loadingServers, setLoadingServers] = useState(true);
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [loadingMessages, setLoadingMessages] = useState(false);
+  const detailCacheRef = useRef<Map<string, ServerDetail>>(new Map());
+  const msgCacheRef = useRef<Map<string, Message[]>>(new Map());
+  const agentsCacheRef = useRef<Map<string, ServerAgent[]>>(new Map());
+  const handoffsCacheRef = useRef<Map<string, HandoffItem[]>>(new Map());
+  useEffect(() => {
+    detailCacheRef.current.clear();
+    msgCacheRef.current.clear();
+    agentsCacheRef.current.clear();
+    handoffsCacheRef.current.clear();
+  }, [me.id]);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -383,10 +394,25 @@ export default function Team({ me }: { me: Me }) {
     if (!silent) setLoadingDetail(true);
     try {
       const data = await api<ServerDetail>(`/servers/${sid}`);
+      detailCacheRef.current.set(sid, data);
       if (reqId !== detailReqRef.current) return;
       setDetail(data);
-      api<ServerAgent[]>(`/servers/${sid}/agents`).then(setServerAgents).catch(() => setServerAgents([]));
-      api<HandoffItem[]>(`/servers/${sid}/handoffs`).then(setHandoffs).catch(() => setHandoffs([]));
+      api<ServerAgent[]>(`/servers/${sid}/agents`)
+        .then((list) => {
+          agentsCacheRef.current.set(sid, list);
+          if (reqId === detailReqRef.current) setServerAgents(list);
+        })
+        .catch(() => {
+          if (reqId === detailReqRef.current) setServerAgents([]);
+        });
+      api<HandoffItem[]>(`/servers/${sid}/handoffs`)
+        .then((list) => {
+          handoffsCacheRef.current.set(sid, list);
+          if (reqId === detailReqRef.current) setHandoffs(list);
+        })
+        .catch(() => {
+          if (reqId === detailReqRef.current) setHandoffs([]);
+        });
       const preferred = preferredChannel(me.id, sid, data);
       const requestedChan = decodeURIComponent(location.hash.slice(1)).split('/')[2];
       setSelectedChannelId((prev) => {
@@ -408,8 +434,12 @@ export default function Team({ me }: { me: Me }) {
       const reqId = ++msgReqRef.current;
       if (!silent) setLoadingMessages(true);
       try {
-        const suffix = q.trim() ? `?q=${encodeURIComponent(q.trim())}` : '';
+        const trimmed = q.trim();
+        const suffix = trimmed ? `?q=${encodeURIComponent(trimmed)}` : '';
         const list = await api<Message[]>(`/servers/${sid}/channels/${cid}/messages${suffix}`);
+        if (!trimmed) {
+          msgCacheRef.current.set(`${sid}:${cid}`, list);
+        }
         if (reqId !== msgReqRef.current) return;
         setMessages(list);
       } catch (e) {
@@ -463,8 +493,6 @@ export default function Team({ me }: { me: Me }) {
   }, [selectedServerId]);
 
   useEffect(() => {
-    setDetail(null);
-    setSelectedChannelId(null);
     setSettingsId(null);
     setInviteCode(null);
     setEditingProjectId(null);
@@ -482,14 +510,39 @@ export default function Team({ me }: { me: Me }) {
       setDetail(null);
       setSelectedChannelId(null);
       setMessages([]);
+      setLoadingDetail(false);
       return;
     }
-    void loadDetail(selectedServerId);
-  }, [selectedServerId, loadDetail]);
+    const cached = detailCacheRef.current.get(selectedServerId) ?? null;
+    if (cached) {
+      setDetail(cached);
+      setServerAgents(agentsCacheRef.current.get(selectedServerId) ?? []);
+      setHandoffs(handoffsCacheRef.current.get(selectedServerId) ?? []);
+      const requestedChan = decodeURIComponent(location.hash.slice(1)).split('/')[2];
+      const nextChan =
+        (requestedChan && cached.channels.some((c) => c.id === requestedChan) ? requestedChan : null) ??
+        preferredChannel(me.id, selectedServerId, cached) ??
+        cached.channels[0]?.id ??
+        null;
+      setSelectedChannelId(nextChan);
+      if (nextChan) {
+        setMessages(msgCacheRef.current.get(`${selectedServerId}:${nextChan}`) ?? []);
+      } else {
+        setMessages([]);
+      }
+      setLoadingDetail(false);
+      void loadDetail(selectedServerId, true);
+      return;
+    }
+    setDetail(null);
+    setSelectedChannelId(null);
+    setMessages([]);
+    setLoadingDetail(true);
+    void loadDetail(selectedServerId, false);
+  }, [selectedServerId, loadDetail, me.id]);
 
   useEffect(() => {
     ++msgReqRef.current;
-    setMessages([]);
     setReplyTo(null);
     setTaskDraft(null);
     pendingClientIdRef.current = null;
@@ -497,7 +550,15 @@ export default function Team({ me }: { me: Me }) {
       setMessages([]);
       return;
     }
-    void loadMessages(selectedServerId, selectedChannelId, appliedQuery);
+    const cacheKey = `${selectedServerId}:${selectedChannelId}`;
+    const cachedMsgs = !appliedQuery ? msgCacheRef.current.get(cacheKey) : undefined;
+    if (cachedMsgs) {
+      setMessages(cachedMsgs);
+      void loadMessages(selectedServerId, selectedChannelId, appliedQuery, true);
+      return;
+    }
+    setMessages([]);
+    void loadMessages(selectedServerId, selectedChannelId, appliedQuery, false);
   }, [selectedServerId, selectedChannelId, appliedQuery, loadMessages]);
 
   useEffect(() => {
@@ -1165,9 +1226,7 @@ export default function Team({ me }: { me: Me }) {
         {!settingsId && feedback}
 
         {(!selectedServer && loadingServers) || (selectedServer && loadingDetail && !detail) ? (
-          <div className="panel" role="status">
-            <p className="muted">서버 데이터를 불러오는 중...</p>
-          </div>
+          <TeamSkeleton serverName={selectedServer?.name} />
         ) : !selectedServer ? (
           <div className="panel stack" style={{ maxWidth: 520, gap: 14 }}>
             <h2>팀 협업 공간</h2>
