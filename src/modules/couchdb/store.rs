@@ -61,6 +61,7 @@ pub(crate) struct ChangeRow {
 pub(crate) struct ChangesResult {
     pub(crate) results: Vec<ChangeRow>,
     pub(crate) last_seq: i64,
+    pub(crate) pending: i64,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -490,11 +491,17 @@ pub(crate) async fn changes(
              FROM app.couch_revisions
             WHERE vault_id = $1
             GROUP BY doc_id
+         ),
+         counted AS (
+           SELECT COUNT(*)::bigint AS total
+             FROM per_doc
+            WHERE max_seq > $2
          )
-         SELECT pd.max_seq AS seq, d.doc_id, d.winner_rev, d.deleted
+         SELECT pd.max_seq AS seq, d.doc_id, d.winner_rev, d.deleted, counted.total
            FROM per_doc pd
            JOIN app.couch_documents d
              ON d.vault_id = $1 AND d.doc_id = pd.doc_id
+          CROSS JOIN counted
           WHERE pd.max_seq > $2
           ORDER BY pd.max_seq ASC
           LIMIT $3",
@@ -507,8 +514,10 @@ pub(crate) async fn changes(
 
     let mut results = Vec::with_capacity(rows.len());
     let mut last_seq = since;
+    let mut total: i64 = 0;
     for r in rows {
         let seq: i64 = r.try_get("seq")?;
+        total = r.try_get("total")?;
         if seq > last_seq {
             last_seq = seq;
         }
@@ -519,8 +528,13 @@ pub(crate) async fn changes(
             deleted: r.try_get("deleted")?,
         });
     }
+    let pending = total.saturating_sub(results.len() as i64);
 
-    Ok(ChangesResult { results, last_seq })
+    Ok(ChangesResult {
+        results,
+        last_seq,
+        pending,
+    })
 }
 
 /// Read a durable `_local/*` replication checkpoint.
@@ -907,7 +921,7 @@ pub(crate) async fn changes_feed(
     Ok(json!({
         "results": results,
         "last_seq": base.last_seq,
-        "pending": 0,
+        "pending": base.pending,
     }))
 }
 
