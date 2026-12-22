@@ -432,3 +432,115 @@ test('프로필 이미지 보안 업로드·EXIF/폴리글롯 제거, 확장 사
   })) as { agent: { id: string } };
   expect(recreatedAg.agent.id).not.toBe(createdAg.agent.id);
 });
+
+test('v0.8.2: 문서 열람 시 잠금 미발생, 첫 수정 시 지연 잠금, 무변경 저장 시 버전 유지', async ({ browser, page }) => {
+  await signup(page.request, 'v082 테스터');
+
+  // Create a note via API (version 1)
+  const created = (await post(page.request, 'notes', {
+    title: '열람잠금테스트',
+    body: '초기 본문 내용',
+  })) as { id: string; title: string; body: string; version: number };
+  expect(created.version).toBe(1);
+
+  // 1. Direct API PUT with identical title & body must NOT increment version or create a duplicate note_version
+  const leaseRes = await page.request.post(`${API}/notes/${created.id}/edit-leases`, {
+    headers: HEADERS,
+    data: {},
+  });
+  expect(leaseRes.ok(), await leaseRes.text()).toBeTruthy();
+  const lease = (await leaseRes.json()) as { id: string; fencing: number };
+
+  const noopPut = await page.request.put(`${API}/notes/${created.id}`, {
+    headers: {
+      ...HEADERS,
+      'If-Match': '1',
+      'X-Edit-Lease': `${lease.id}:${lease.fencing}`,
+      'Idempotency-Key': 'v082-noop-save-1',
+    },
+    data: { title: '열람잠금테스트', body: '초기 본문 내용' },
+  });
+  expect(noopPut.ok(), await noopPut.text()).toBeTruthy();
+  const noopBody = (await noopPut.json()) as { version: number };
+  expect(noopBody.version).toBe(1);
+
+  const versionsAfterNoop = (await (
+    await page.request.get(`${API}/notes/${created.id}/versions`, { headers: HEADERS })
+  ).json()) as Array<{ version: number }>;
+  expect(versionsAfterNoop.map((v) => v.version)).toEqual([1]);
+
+  // Release the API test lease before UI checks
+  await page.request.delete(`${API}/notes/${created.id}/edit-leases/${lease.id}`, {
+    headers: { ...HEADERS, 'X-Edit-Lease': `${lease.id}:${lease.fencing}` },
+  });
+
+  // 2. Opening a note in UI must NOT acquire an edit lease
+  const leaseRequests: string[] = [];
+  const putRequests: string[] = [];
+  page.on('request', (req) => {
+    if (req.method() === 'POST' && req.url().includes(`/notes/${created.id}/edit-leases`)) {
+      leaseRequests.push(req.url());
+    }
+    if (req.method() === 'PUT' && req.url().endsWith(`/notes/${created.id}`)) {
+      putRequests.push(req.url());
+    }
+  });
+
+  await page.goto(`${BASE}/#문서`);
+  await page.getByText('열람잠금테스트').first().click();
+  await expect(page.locator('.cm-content').first()).toContainText('초기 본문 내용');
+  await expect(page.getByText('열람 중', { exact: true })).toBeVisible();
+  await page.waitForTimeout(400);
+  expect(leaseRequests.length).toBe(0);
+
+  // Clicking inside editor to read/select must still NOT acquire a lease
+  await page.locator('.cm-content').first().click();
+  await page.waitForTimeout(300);
+  expect(leaseRequests.length).toBe(0);
+
+  // 3. Clicking 저장 without edits must NOT bump version, acquire lease, or send PUT
+  await page.getByRole('button', { name: '저장', exact: true }).click();
+  await expect(page.getByText('변경된 내용이 없습니다 (v1).')).toBeVisible();
+  expect(leaseRequests.length).toBe(0);
+  expect(putRequests.length).toBe(0);
+
+  // 4. Second tab opening the exact same note while Tab 1 is viewing must NOT see any lock failure
+  const page2 = await page.context().newPage();
+  await page2.goto(`${BASE}/#문서`);
+  await page2.getByText('열람잠금테스트').first().click();
+  await expect(page2.locator('.cm-content').first()).toContainText('초기 본문 내용');
+  await expect(page2.getByText('편집 잠금 획득 실패')).toHaveCount(0);
+  await expect(page2.getByText('열람 중', { exact: true })).toBeVisible();
+
+  // 5. Starting to edit even 1 character in Tab 1 lazily acquires edit lease & saves v2
+  await page.locator('.cm-content').first().click();
+  await page.keyboard.insertText(' 추가');
+  await expect.poll(() => leaseRequests.length, { timeout: 5000 }).toBe(1);
+  await expect(page.getByText(/잠금 활성/)).toBeVisible({ timeout: 5000 });
+  await expect
+    .poll(
+      async () => {
+        const list = (await (await page.request.get(`${API}/notes`, { headers: HEADERS })).json()) as Array<{
+          id: string;
+          version: number;
+        }>;
+        return list.find((n) => n.id === created.id)?.version;
+      },
+      { timeout: 8000 },
+    )
+    .toBe(2);
+
+  // 6. Manual 저장 when clean releases the lease cleanly so Tab 2 can edit without lock conflict
+  await page.getByRole('button', { name: '저장', exact: true }).click();
+  await expect(page.getByText('열람 중', { exact: true })).toBeVisible({ timeout: 5000 });
+
+  await page2.reload();
+  await page2.getByText('열람잠금테스트').first().click();
+  await page2.locator('.cm-content').first().click();
+  await page2.keyboard.insertText(' 탭2');
+  await expect(page2.getByText(/잠금 활성/)).toBeVisible({ timeout: 5000 });
+  await expect(page2.getByText('편집 잠금 획득 실패')).toHaveCount(0);
+
+  await page2.close();
+  void browser;
+});

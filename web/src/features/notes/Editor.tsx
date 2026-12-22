@@ -1424,6 +1424,8 @@ export default function Editor({ me }: { me: Me }) {
 
   const saveActionRef = useRef<() => void>(() => {});
   const onUserActivityRef = useRef<() => void>(() => {});
+  const onUserEditRef = useRef<() => void>(() => {});
+  const acquireLeaseInFlightRef = useRef<{ noteId: string; promise: Promise<EditLease | null> } | null>(null);
   const onDocChangeRef = useRef<(nextText: string, view: EditorView) => void>(() => {});
   const onSlashKeyRef = useRef<(key: string) => boolean>(() => false);
   const findShortcutRef = useRef<() => void>(() => {});
@@ -1499,7 +1501,14 @@ export default function Editor({ me }: { me: Me }) {
           userEvent: 'input.checkbox',
         });
       } else {
+        bodyRef.current = updated;
         setBody(updated);
+        onUserEditRef.current();
+        if (autosaveTimerRef.current) clearTimeout(autosaveTimerRef.current);
+        autosaveTimerRef.current = setTimeout(() => {
+          autosaveTimerRef.current = null;
+          saveActionRef.current();
+        }, AUTOSAVE_DEBOUNCE_MS);
       }
     },
     [editorEditable],
@@ -1815,40 +1824,57 @@ export default function Editor({ me }: { me: Me }) {
         return null;
       }
 
-      setLeaseStatus('acquiring');
-      try {
-        const acquired = await api<EditLease>(
-          `/notes/${encodeURIComponent(note.id)}/edit-leases`,
-          'POST',
-          {},
-        );
-
-        // Guard against race if user switched away during POST
-        if (selectedIdRef.current !== note.id) {
-          void releaseLeaseApi(note.id, acquired);
-          return null;
-        }
-
-        leaseRef.current = acquired;
-        setLease(acquired);
-        setLeaseStatus('active');
-        lastActivityRef.current = Date.now();
-
-        if (acquired.version > note.version) {
-          setNotice(`서버에 더 최신 버전(v${acquired.version})이 있어 문서를 새로 불러옵니다.`);
-          void load();
-        }
-        return acquired;
-      } catch (err) {
-        if (selectedIdRef.current === note.id) {
-          setLease(null);
-          setLeaseStatus('error');
-          setError(
-            `편집 잠금 획득 실패: ${err instanceof Error ? err.message : '다른 사용자가 편집 중일 수 있습니다.'}`,
-          );
-        }
-        return null;
+      if (leaseRef.current && selectedIdRef.current === note.id) {
+        return leaseRef.current;
       }
+
+      if (acquireLeaseInFlightRef.current?.noteId === note.id) {
+        return acquireLeaseInFlightRef.current.promise;
+      }
+
+      setLeaseStatus('acquiring');
+      const reqPromise = (async (): Promise<EditLease | null> => {
+        try {
+          const acquired = await api<EditLease>(
+            `/notes/${encodeURIComponent(note.id)}/edit-leases`,
+            'POST',
+            {},
+          );
+
+          // Guard against race if user switched away during POST
+          if (selectedIdRef.current !== note.id) {
+            void releaseLeaseApi(note.id, acquired);
+            return null;
+          }
+
+          leaseRef.current = acquired;
+          setLease(acquired);
+          setLeaseStatus('active');
+          lastActivityRef.current = Date.now();
+
+          if (acquired.version > note.version) {
+            setNotice(`서버에 더 최신 버전(v${acquired.version})이 있어 문서를 새로 불러옵니다.`);
+            void load();
+          }
+          return acquired;
+        } catch (err) {
+          if (selectedIdRef.current === note.id) {
+            setLease(null);
+            setLeaseStatus('error');
+            setError(
+              `편집 잠금 획득 실패: ${err instanceof Error ? err.message : '다른 사용자가 편집 중일 수 있습니다.'}`,
+            );
+          }
+          return null;
+        } finally {
+          if (acquireLeaseInFlightRef.current?.noteId === note.id) {
+            acquireLeaseInFlightRef.current = null;
+          }
+        }
+      })();
+
+      acquireLeaseInFlightRef.current = { noteId: note.id, promise: reqPromise };
+      return reqPromise;
     },
     [load, releaseLeaseApi],
   );
@@ -1864,6 +1890,27 @@ export default function Editor({ me }: { me: Me }) {
       const storageBody = curMeta
         ? formatTextForStorage(curBody, curMeta.hasBom, curMeta.lineEnding)
         : curBody;
+
+      const normalizedTitle = curTitle.trim();
+      const isUnchanged =
+        normalizedTitle.length > 0 &&
+        normalizedTitle === note.title &&
+        storageBody === note.body;
+
+      if (isUnchanged) {
+        setSaveStatus('saved');
+        if (options?.manual) {
+          if (leaseRef.current) {
+            const held = leaseRef.current;
+            leaseRef.current = null;
+            setLease(null);
+            setLeaseStatus('none');
+            void releaseLeaseApi(note.id, held);
+          }
+          setNotice(`변경된 내용이 없습니다 (v${note.version}).`);
+        }
+        return;
+      }
 
       // Approval-required notes submit proposals manually, no edit lease
       if (note.approval_required) {
@@ -1950,6 +1997,13 @@ export default function Editor({ me }: { me: Me }) {
           titleRef.current !== updated.title || bodyRef.current !== latestNormalized;
         setSaveStatus(stillDirty ? 'dirty' : 'saved');
         if (options?.manual) {
+          if (!stillDirty && leaseRef.current) {
+            const held = leaseRef.current;
+            leaseRef.current = null;
+            setLease(null);
+            setLeaseStatus('none');
+            void releaseLeaseApi(updated.id, held);
+          }
           setNotice(`저장되었습니다 (v${updated.version}).`);
         }
       } catch (err) {
@@ -1969,7 +2023,7 @@ export default function Editor({ me }: { me: Me }) {
         }
       }
     },
-    [acquireLease, load, saveConflictDraft],
+    [acquireLease, load, releaseLeaseApi, saveConflictDraft],
   );
 
   const scheduleAutosave = useCallback(() => {
@@ -2031,14 +2085,11 @@ export default function Editor({ me }: { me: Me }) {
     const hasConflict = Boolean(drafts[`${CONFLICT_PREFIX}${note.id}`]);
     setConflictOpen(hasConflict && !window.matchMedia('(max-width: 900px)').matches);
 
-    if (note.can_edit && !note.trashed && !note.approval_required) {
-      void acquireLease(note);
-    } else {
-      setLease(null);
-      setLeaseStatus(
-        note.can_edit && !note.trashed && note.approval_required ? 'proposal_mode' : 'none',
-      );
-    }
+    leaseRef.current = null;
+    setLease(null);
+    setLeaseStatus(
+      note.can_edit && !note.trashed && note.approval_required ? 'proposal_mode' : 'none',
+    );
 
     const noteIdForCleanup = note.id;
     return () => {
@@ -2121,12 +2172,33 @@ export default function Editor({ me }: { me: Me }) {
     };
   }, [lease, selectedNote?.id, selectedNote?.approval_required, performSave, releaseLeaseApi, saveConflictDraft]);
 
+  // Release held edit lease if user switches to preview mode with no unsaved edits
+  useEffect(() => {
+    if (viewMode !== 'preview') return;
+    const note = selectedNoteRef.current;
+    const held = leaseRef.current;
+    if (!note || !held) return;
+    const srvText = analyzeTextFormat(note.body).text;
+    const clean = titleRef.current.trim() === note.title && bodyRef.current === srvText;
+    if (!clean) return;
+    leaseRef.current = null;
+    setLease(null);
+    setLeaseStatus('none');
+    void releaseLeaseApi(note.id, held);
+  }, [viewMode, selectedNote?.id, releaseLeaseApi]);
+
   // Keep refs updated for CodeMirror callbacks
   saveActionRef.current = () => {
     void performSave({ manual: true });
   };
 
+  // Cursor / selection movement only refreshes activity timestamp (never acquires a lease)
   onUserActivityRef.current = () => {
+    lastActivityRef.current = Date.now();
+  };
+
+  // Acquire edit lease lazily on the very first actual content modification
+  onUserEditRef.current = () => {
     lastActivityRef.current = Date.now();
     const note = selectedNoteRef.current;
     if (
@@ -2134,8 +2206,8 @@ export default function Editor({ me }: { me: Me }) {
       note.can_edit &&
       !note.trashed &&
       !note.approval_required &&
-      leaseStatus === 'idle_released' &&
-      !leaseRef.current
+      !leaseRef.current &&
+      leaseStatus !== 'error'
     ) {
       void acquireLease(note);
     }
@@ -2198,8 +2270,9 @@ export default function Editor({ me }: { me: Me }) {
   };
 
   onDocChangeRef.current = (nextText: string, view: EditorView) => {
+    bodyRef.current = nextText;
     setBody(nextText);
-    onUserActivityRef.current();
+    onUserEditRef.current();
     scheduleAutosave();
 
     // Detect slash command trigger at cursor
@@ -2374,8 +2447,9 @@ export default function Editor({ me }: { me: Me }) {
   }, [selectedNote, title, editorEditable]);
 
   const handleTitleChange = (nextTitle: string) => {
+    titleRef.current = nextTitle;
     setTitle(nextTitle);
-    onUserActivityRef.current();
+    onUserEditRef.current();
     scheduleAutosave();
   };
 
@@ -2482,9 +2556,10 @@ export default function Editor({ me }: { me: Me }) {
         await createNote(baseName, storageBody, newApprovalRequired, meta);
       } else {
         setByteMetaMap((prev) => ({ ...prev, [selectedNote.id]: meta }));
+        bodyRef.current = decoded.text;
         setBody(decoded.text);
         syncEditorContent(decoded.text);
-        onUserActivityRef.current();
+        onUserEditRef.current();
         scheduleAutosave();
         setNotice(
           `"${file.name}" 파일을 불러왔습니다 (${decoded.hasBom ? 'UTF-8 BOM, ' : ''}${decoded.lineEnding.toUpperCase()} 보존).`,
@@ -2582,10 +2657,12 @@ export default function Editor({ me }: { me: Me }) {
   const handleApplyVersionToCurrent = async (ver: NoteVersion) => {
     if (!selectedNote || !canModifyCurrent) return;
     const normalized = analyzeTextFormat(ver.body).text;
+    titleRef.current = ver.title;
+    bodyRef.current = normalized;
     setTitle(ver.title);
     setBody(normalized);
     syncEditorContent(normalized);
-    onUserActivityRef.current();
+    onUserEditRef.current();
     await performSave({
       manual: true,
       forceText: { title: ver.title, body: normalized },
@@ -2756,7 +2833,7 @@ export default function Editor({ me }: { me: Me }) {
     if (leaseStatus === 'acquiring') return '잠금 획득 중...';
     if (leaseStatus === 'idle_released') return '유휴 해제됨 (10분)';
     if (leaseStatus === 'error') return '잠금 오류';
-    return '잠금 대기';
+    return '열람 중';
   }, [selectedNote, leaseStatus, lease]);
 
   const saveBadgeText = useMemo(() => {

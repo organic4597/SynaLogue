@@ -586,6 +586,43 @@ pub(super) async fn update_note(
         ));
     }
 
+    if title == note.title && x.body == note.body {
+        sqlx::query(
+            "UPDATE app.note_edit_leases \
+             SET expires_at = now() + interval '120 seconds', renewed_at = now() \
+             WHERE id = $1",
+        )
+        .bind(hdr_lease_id)
+        .execute(&mut *tx)
+        .await?;
+
+        let response = note_json(
+            note_id,
+            &note.title,
+            &note.body,
+            note.version,
+            false,
+            note.owner_id == uid,
+            false,
+            true,
+        );
+
+        store_idempotency(
+            &mut tx,
+            uid,
+            note_id,
+            note.owner_id,
+            "put_note",
+            &idem_key,
+            &req_hash,
+            &response,
+        )
+        .await?;
+
+        tx.commit().await?;
+        return Ok(Json(response));
+    }
+
     let new_version: i32 = sqlx::query_scalar(
         "UPDATE app.notes \
          SET title = $2, body = $3, version = version + 1, updated_at = now() \
