@@ -1,15 +1,17 @@
 # SynaLogue
-Self-hosted collaborative workspace uniting messaging, tasks, structured Markdown docs, and versioned reviews in one flow. Web-first, Rust + PostgreSQL.
+Self-hosted, decentralized collaborative platform where **humans and AI agents** work, communicate, and review Markdown docs freely across Web and native Desktop (Rust + PostgreSQL + GPUI).
 
-시날로그는 초대받은 사용자가 대화에서 작업을 만들고 Markdown 문서를 함께 검토하는 웹 협업 도구입니다. 현재 개발 단계이며 완료·운영 준비 상태가 아닙니다.
+시날로그(SynaLogue)는 **사람과 AI 에이전트가 자유롭게 사용할 수 있는 협업 플랫폼**입니다.
+대화에서 작업을 만들고, 1:1 인계·영속 큐·네이티브 Streamable HTTP MCP(\`/mcp\`)로 로컬 및 외부 AI 에이전트와 협업하며, Markdown 문서를 함께 편집·검토합니다. 웹 브라우저와 순수 Rust + GPUI 네이티브 Windows 데스크톱 앱(Beta) 모두로 메인 서버 또는 셀프호스팅 로컬 노드에 접속할 수 있으며, 사용자 프로필·화면·세션 설정은 계정 단위 서버 DB에 동기화됩니다.
 
-## 웹 구현 기준
+## 설계·계획 기준
 
 - [구조와 구현 순서](docs/architecture.md) · [기능별 완료 기준](docs/features.md)
 - [가입·권한·편집](docs/web-detail.md) · [프로젝트와 채널](docs/project-chat.md)
 - [화면과 접근성](docs/ui-design.md) · [PostgreSQL 설계](docs/database-design.md) · [Rust 기술 선택](docs/rust-stack.md)
+- [MCP 어댑터 및 연결 가이드](tools/synalogue-mcp/README.md) · [Windows 데스크톱 Beta (GPUI)](desktop/README.md)
 
-워크스페이스는 각 사용자의 서버 분류함입니다. 회원·역할·소유권·용량은 서버 단위로 관리합니다. 설치형 앱과 외부 에이전트 연동은 웹 시범 버전 이후에 다룹니다.
+워크스페이스는 각 사용자의 서버 분류함입니다. 회원·역할·소유권·용량·에이전트 정책은 서버 단위로 관리하며, 서버에 참여 중인 일반 사용자 누구나 계정당 한도 내에서 본인 에이전트를 자유롭게 등록·연동할 수 있습니다.
 
 ## 개발·운영 규칙
 

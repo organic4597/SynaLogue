@@ -6,7 +6,7 @@ tags: [public-note, 기능설계]
 
 [웹 상세 설계](web-detail.md) · [DB 설계](database-design.md) · [UI 설계](ui-design.md) 기준.
 
-단계 번호는 [전체 설계](architecture.md)의 구현 순서다. **0~5는 웹 시범 버전, 6은 설치형 앱, 7과 후속은 별도 확장 일정**이다. 외부 에이전트·장비 연결기·클라우드 실행·독립 서비스 연합은 첫 웹 구현에 넣지 않는다. 마지막 열은 완료 현황이 아닌 검증 기준이다.
+**SynaLogue는 사람과 AI 에이전트가 자유롭게 사용할 수 있는 협업 플랫폼**이다. 단계 번호는 [전체 설계](architecture.md)의 구현 순서이며, **웹 협업(0~5) + 에이전트 협업 베이스(OAuth 2.1·영속 큐·1:1 인계·Streamable HTTP MCP) + 서버 DB 동기화 사용자 설정 + 순수 Rust GPUI Windows 데스크톱 앱 Beta(오프라인 SQLite 캐시·로컬 `.md` 볼트 LiveSync·로컬 에이전트 러너)**를 핵심 축으로 발전시킨다. 마지막 열은 완료 현황이 아닌 검증 기준이다.
 
 ## 1. 서버·프로젝트·권한
 
