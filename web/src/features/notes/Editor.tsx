@@ -28,6 +28,7 @@ import { formatCodeLangLabel, tokenizeCode } from './codeHighlight';
 import { MermaidBlock } from './MermaidBlock';
 import { EditorContextMenu, type EditorContextMenuState } from './EditorContextMenu';
 import { VaultFolderTree } from './VaultFolderTree';
+import { SkeletonList } from '../../app/Skeleton';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -3150,9 +3151,7 @@ export default function Editor({ me }: { me: Me }) {
 
         {/* Obsidian-style Borderless Folder & File Explorer */}
         {loadingList && notes.length === 0 ? (
-          <p className="muted" style={{ fontSize: '0.84rem', padding: '0.4rem 0.2rem' }}>
-            문서 목록을 불러오는 중...
-          </p>
+          <SkeletonList rows={6} label="문서 목록을 불러오는 중…" />
         ) : visibleSidebarNotes.length === 0 ? (
           <p className="muted" style={{ fontSize: '0.84rem', padding: '0.4rem 0.2rem' }}>
             {sidebarTab === 'trash'
@@ -3163,6 +3162,8 @@ export default function Editor({ me }: { me: Me }) {
           </p>
         ) : (
           <VaultFolderTree
+            key={sidebarTab}
+            className="syna-enter"
             notes={visibleSidebarNotes}
             selectedId={selectedId}
             searchQuery={searchQ}
@@ -4050,7 +4051,7 @@ export default function Editor({ me }: { me: Me }) {
                 </>
               )}
               {viewMode !== 'preview' && (
-                <div className="stack" style={{ minWidth: 0, gap: '0.35rem' }}>
+                <div className="stack syna-enter" style={{ minWidth: 0, gap: '0.35rem' }}>
                   <input
                     type="text"
                     ref={titleInput}
@@ -4096,7 +4097,7 @@ export default function Editor({ me }: { me: Me }) {
 
               {viewMode !== 'edit' && (
                 <div
-                  className={viewMode === 'split' ? 'panel scroll md-preview md-preview-split' : 'md-preview md-preview-flow'}
+                  className={`${viewMode === 'split' ? 'panel scroll md-preview md-preview-split' : 'md-preview md-preview-flow'} syna-enter`}
                   aria-label="마크다운 미리보기"
                   style={
                     viewMode === 'split'
@@ -4235,7 +4236,7 @@ export default function Editor({ me }: { me: Me }) {
                 </div>
 
                 {versionsLoading ? (
-                  <p className="muted">버전 목록을 불러오는 중...</p>
+                  <SkeletonList rows={3} label="버전 목록을 불러오는 중…" />
                 ) : versions.length === 0 ? (
                   <p className="muted">저장된 이전 버전이 없습니다.</p>
                 ) : (

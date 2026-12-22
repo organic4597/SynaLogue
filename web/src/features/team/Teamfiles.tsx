@@ -12,6 +12,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { api, type Me } from '../../lib/api';
+import { SkeletonList } from '../../app/Skeleton';
 
 export interface TeamfilesProps {
   sid: string;
@@ -377,9 +378,7 @@ export default function Teamfiles({ sid, cid, mid }: TeamfilesProps) {
             )}
 
             {loading && !data ? (
-              <div className="muted row" style={{ alignItems: 'center', gap: '6px' }}>
-                <Loader2 size={14} aria-hidden="true" /> 파일 목록을 불러오는 중...
-              </div>
+              <SkeletonList rows={3} avatar={false} label="파일 목록을 불러오는 중…" />
             ) : files.length === 0 ? (
               <div className="muted">이 채널에 첨부된 파일이 없습니다.</div>
             ) : (
@@ -407,9 +406,7 @@ export default function Teamfiles({ sid, cid, mid }: TeamfilesProps) {
       )}
 
       {loading && !data && (
-        <div className="muted row" style={{ alignItems: 'center', gap: '6px', fontSize: '0.85em' }}>
-          <Loader2 size={14} aria-hidden="true" /> 첨부 파일 불러오는 중...
-        </div>
+        <SkeletonList rows={2} avatar={false} label="첨부 파일을 불러오는 중…" />
       )}
 
       {files.length > 0 && <div className="stack" style={{ gap: '4px' }}>{files.map(renderFileRow)}</div>}

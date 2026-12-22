@@ -87,7 +87,10 @@
     --syna-radius-lg: 15px;
     --syna-panel-radius: 14px;
     --syna-ease: cubic-bezier(0.22, 1, 0.36, 1);
+    --syna-dur-fast: 120ms;
     --syna-dur: 150ms;
+    --syna-dur-slow: 200ms;
+    --syna-motion-distance: 6px;
 
     /* Token Aliases */
     --bg: var(--syna-bg-canvas);

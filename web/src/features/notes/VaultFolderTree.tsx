@@ -40,6 +40,7 @@ interface VaultFolderTreeProps {
   conflictPrefix: string;
   externalExpandFolder?: string | null;
   onSelectNote: (note: Note) => void;
+  className?: string;
 }
 
 const collator = new Intl.Collator('ko', { numeric: true, sensitivity: 'base' });
@@ -134,6 +135,7 @@ export function VaultFolderTree({
   conflictPrefix,
   externalExpandFolder,
   onSelectNote,
+  className = '',
 }: VaultFolderTreeProps) {
   const [explorerMode, setExplorerMode] = useState<'tree' | 'flat'>('tree');
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
@@ -292,7 +294,7 @@ export function VaultFolderTree({
   };
 
   return (
-    <div className="vault-explorer">
+    <div className={`vault-explorer${className ? ` ${className}` : ''}`}>
       {hasAnyFolders && (
         <div className="vault-explorer-bar" aria-label="파일 탐색기 도구">
           <div className="vault-explorer-seg" role="group" aria-label="보기 형식">

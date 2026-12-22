@@ -1,0 +1,70 @@
+@layer app {
+  @keyframes syna-enter {
+    from {
+      opacity: 0;
+      transform: translateY(var(--syna-motion-distance, 6px));
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  @keyframes syna-enter-fade {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+
+  @keyframes syna-dialog-enter {
+    from {
+      opacity: 0;
+      transform: translateY(var(--syna-motion-distance, 6px)) scale(0.985);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+  }
+
+  @keyframes syna-toast-enter {
+    from {
+      opacity: 0;
+      transform: translateY(-4px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .syna-enter {
+      animation: syna-enter var(--syna-dur, 150ms) var(--syna-ease) both;
+    }
+    .syna-enter-fade {
+      animation: syna-enter-fade var(--syna-dur-fast, 120ms) var(--syna-ease) both;
+    }
+    .syna-dialog-enter {
+      animation: syna-dialog-enter var(--syna-dur-slow, 200ms) var(--syna-ease) both;
+    }
+    .syna-toast-enter {
+      animation: syna-toast-enter var(--syna-dur, 150ms) var(--syna-ease) both;
+    }
+
+    .ls-modal-backdrop {
+      animation: syna-enter-fade var(--syna-dur-fast, 120ms) var(--syna-ease) both;
+    }
+    .ls-modal-card {
+      animation: syna-dialog-enter var(--syna-dur-slow, 200ms) var(--syna-ease) both;
+    }
+    .workspace-toast {
+      animation: syna-toast-enter var(--syna-dur, 150ms) var(--syna-ease) both;
+    }
+    .editor-context-menu {
+      animation: syna-dialog-enter var(--syna-dur, 150ms) var(--syna-ease) both;
+    }
+    dialog.creation-dialog[open] {
+      animation: syna-dialog-enter var(--syna-dur-slow, 200ms) var(--syna-ease) both;
+    }
+  }
+}

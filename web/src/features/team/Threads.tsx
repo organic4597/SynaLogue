@@ -12,6 +12,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { api, type Me } from '../../lib/api';
+import { SkeletonList } from '../../app/Skeleton';
 
 interface ThreadMessage {
   id: string;
@@ -303,9 +304,7 @@ export default function Threads({ me, sid, cid, message, refresh }: ThreadsProps
 
         <div className="panel stack" aria-live="polite">
           {loading && !thread && (
-            <div className="muted" role="status">
-              스레드 정보를 불러오는 중...
-            </div>
+            <SkeletonList rows={3} label="스레드 정보를 불러오는 중…" />
           )}
 
           {error && (
