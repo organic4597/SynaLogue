@@ -33,7 +33,7 @@ test("서버 레일에서 서버를 바꾸면 옆 트레이의 채널도 바뀐�
   await page.setViewportSize({ width: 1366, height: 850 });
   await page.goto(base);
   await expect(page.getByRole('heading',{name:'홈',level:1})).toBeVisible();
-  for (const route of ['홈','대화','받은함']) {
+  for (const route of ['홈','대화','알림함']) {
     await expect(page.locator(`aside a[href="#${route}"]:visible`)).toHaveCount(1);
   }
   await expect(page.locator('main a[href="#문서"]')).toHaveCount(1);
