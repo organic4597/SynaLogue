@@ -124,7 +124,7 @@ function App() {
   const pages: Record<string, ComponentType<{ me: Me }>> = {
     홈: HomeView,
     정리: Catalog,
-    받은함: Notifications,
+    알림함: Notifications,
     검색: Search,
     지원: Support,
     설정: UserSettings,
