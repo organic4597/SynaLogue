@@ -49,7 +49,7 @@ pub(crate) fn router(app: App, allowed_origins: HashSet<String>) -> Router {
         .route("/_session", get(session))
         .route("/{db}", get(get_db).head(head_db).put(put_db))
         // PouchDB (used by LiveSync) calls db.info() as GET /{db}/.
-        .route("/{db}/", get(get_db).head(head_db).put(put_db))
+        .route("/{db}/", get(get_db).head(head_db))
         .route("/{db}/_all_docs", get(get_all_docs).post(post_all_docs))
         .route("/{db}/_revs_diff", post(post_revs_diff))
         .route("/{db}/_bulk_docs", post(post_bulk_docs))

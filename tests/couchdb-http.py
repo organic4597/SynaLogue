@@ -130,7 +130,7 @@ def main():
     assert st == 200 and info["db_name"] == db_a and info["doc_count"] == 0, info
     # PouchDB (used by LiveSync) appends a trailing slash for db.info().
     st_slash, _, info_slash = couch_req("GET", f"/{db_a}/", auth_hdr=auth_bearer_a)
-    assert st_slash == 200 and info_slash["db_name"] == db_a, info_slash
+    assert st_slash == 200 and info_slash == info, info_slash
     st_head_slash, _, _ = couch_req("HEAD", f"/{db_a}/", auth_hdr=auth_bearer_a)
     assert st_head_slash == 200, st_head_slash
     st_put_db, _, e_exists = couch_req("PUT", f"/{db_a}", auth_hdr=auth_basic_a)
