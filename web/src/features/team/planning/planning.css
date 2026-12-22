@@ -8,13 +8,15 @@
   font-variant-numeric: tabular-nums;
 }
 
-.ls-stack {
+.ls-stack,
+.ls-page {
   display: flex;
   flex-direction: column;
   gap: 18px;
 }
 
 .ls-page-head,
+.ls-header,
 .ls-proj-detail-head {
   display: flex;
   align-items: flex-end;
@@ -1712,8 +1714,19 @@
 .ls-project-hub-actions {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding-top: 4px;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 6px;
+}
+
+.ls-quick-btn.is-danger,
+.ls-btn-ghost.is-danger {
+  color: var(--syna-danger);
+  border-color: var(--syna-danger-border);
+}
+.ls-quick-btn.is-danger:hover,
+.ls-btn-ghost.is-danger:hover {
+  background: var(--syna-danger-bg);
 }
 
 .ls-late-badge {
@@ -1813,7 +1826,7 @@
   overflow-y: auto;
   padding: 20px 22px;
   border-radius: 16px;
-  background: var(--syna-bg-card);
+  background: var(--syna-bg-surface);
   border: 1px solid var(--syna-border-strong);
   box-shadow: var(--syna-shadow-md);
   gap: 12px;

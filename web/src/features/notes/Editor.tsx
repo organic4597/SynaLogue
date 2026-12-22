@@ -1672,6 +1672,29 @@ export default function Editor({ me }: { me: Me }) {
     }
   }, []);
 
+  // Release active edit lease immediately on tab close/reload using keepalive fetch
+  useEffect(() => {
+    const onPageHide = () => {
+      const held = leaseRef.current;
+      const nid = selectedIdRef.current;
+      if (!held || !nid) return;
+      leaseRef.current = null;
+      void fetch(
+        `/api/v1/notes/${encodeURIComponent(nid)}/edit-leases/${encodeURIComponent(held.id)}`,
+        {
+          method: 'DELETE',
+          keepalive: true,
+          headers: {
+            'X-SynaLogue': '1',
+            'X-Edit-Lease': `${held.id}:${held.fencing}`,
+          },
+        },
+      ).catch(() => {});
+    };
+    window.addEventListener('pagehide', onPageHide);
+    return () => window.removeEventListener('pagehide', onPageHide);
+  }, []);
+
   const saveConflictDraft = useCallback(
     async (noteId: string, draftTitle: string, draftBody: string, baseVersion: number) => {
       const target = `${CONFLICT_PREFIX}${noteId}`;
@@ -2393,6 +2416,28 @@ export default function Editor({ me }: { me: Me }) {
     [],
   );
 
+  const [confirmPermanentDeleteNote, setConfirmPermanentDeleteNote] = useState<Note | null>(null);
+  const [deletingPermanent, setDeletingPermanent] = useState(false);
+
+  const handlePermanentDeleteNote = async (note: Note) => {
+    if (!note.owner || !note.trashed) return;
+    setDeletingPermanent(true);
+    setError(null);
+    try {
+      await api(`/notes/${encodeURIComponent(note.id)}`, 'DELETE');
+      setConfirmPermanentDeleteNote(null);
+      if (selectedIdRef.current === note.id) {
+        setSelectedId(null);
+      }
+      setNotice(`"${note.title}" 문서를 영구 삭제했습니다.`);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '문서를 영구 삭제하지 못했습니다.');
+    } finally {
+      setDeletingPermanent(false);
+    }
+  };
+
   const handleToggleTrash = async (note: Note, trashed: boolean) => {
     if (!note.owner) return;
     setError(null);
@@ -3050,14 +3095,72 @@ export default function Editor({ me }: { me: Me }) {
               >
                 <span>이 문서는 휴지통에 있어 편집할 수 없습니다.</span>
                 {selectedNote.owner && (
-                  <button
-                    type="button"
-                    className="primary"
-                    onClick={() => void handleToggleTrash(selectedNote, false)}
-                  >
-                    <RotateCcw size={14} aria-hidden="true" /> 문서 복원
-                  </button>
+                  <div className="row" style={{ gap: 8 }}>
+                    <button
+                      type="button"
+                      className="primary"
+                      onClick={() => void handleToggleTrash(selectedNote, false)}
+                    >
+                      <RotateCcw size={14} aria-hidden="true" /> 문서 복원
+                    </button>
+                    <button
+                      type="button"
+                      className="danger"
+                      onClick={() => setConfirmPermanentDeleteNote(selectedNote)}
+                    >
+                      <Trash2 size={14} aria-hidden="true" /> 영구 삭제
+                    </button>
+                  </div>
                 )}
+              </div>
+            )}
+
+            {confirmPermanentDeleteNote && (
+              <div
+                className="ls-modal-backdrop"
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="note-perm-delete-title"
+                onClick={(e) => {
+                  if (e.target === e.currentTarget && !deletingPermanent) {
+                    setConfirmPermanentDeleteNote(null);
+                  }
+                }}
+              >
+                <div className="ls-modal-card stack">
+                  <div className="ls-modal-head">
+                    <h3 id="note-perm-delete-title">문서 영구 삭제</h3>
+                    <button
+                      type="button"
+                      className="ghost icon-btn"
+                      aria-label="닫기"
+                      onClick={() => setConfirmPermanentDeleteNote(null)}
+                    >
+                      <X size={16} />
+                    </button>
+                  </div>
+                  <p style={{ margin: 0, fontSize: '0.9rem' }}>
+                    <strong>{confirmPermanentDeleteNote.title}</strong> 문서를 영구 삭제합니다.
+                    삭제 후에는 복구할 수 없습니다.
+                  </p>
+                  <div className="ls-modal-foot">
+                    <button
+                      type="button"
+                      disabled={deletingPermanent}
+                      onClick={() => setConfirmPermanentDeleteNote(null)}
+                    >
+                      취소
+                    </button>
+                    <button
+                      type="button"
+                      className="danger"
+                      disabled={deletingPermanent}
+                      onClick={() => void handlePermanentDeleteNote(confirmPermanentDeleteNote)}
+                    >
+                      <Trash2 size={14} aria-hidden="true" /> 영구 삭제
+                    </button>
+                  </div>
+                </div>
               </div>
             )}
 

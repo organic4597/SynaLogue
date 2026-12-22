@@ -708,3 +708,68 @@ pub(super) async fn set_trash(
         !x.trashed,
     )))
 }
+
+pub(super) async fn delete_note(
+    State(a): State<App>,
+    h: HeaderMap,
+    Path(note_id): Path<Uuid>,
+) -> Result<Json<Value>, Error> {
+    let (mut tx, uid) = auth(&a, &h).await?;
+
+    let note = lock_note(&mut tx, note_id).await?;
+    if note.owner_id != uid {
+        return Err(forbidden());
+    }
+    if !note.trashed {
+        return Err(conflict(
+            "먼저 문서를 휴지통(보관함)으로 이동한 뒤 영구 삭제할 수 있습니다.",
+        ));
+    }
+
+    let freed_bytes: i64 = sqlx::query_scalar(
+        "WITH removed AS (
+             DELETE FROM app.team_files
+              WHERE message_id = $1 AND channel_id IS NULL AND uploader_id = $2
+              RETURNING size_bytes
+         )
+         SELECT COALESCE(SUM(size_bytes), 0)::bigint FROM removed",
+    )
+    .bind(note_id)
+    .bind(uid)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    if freed_bytes > 0 {
+        sqlx::query(
+            "UPDATE app.user_storage_quotas
+                SET used_bytes = GREATEST(0, used_bytes - $2)
+              WHERE user_id = $1",
+        )
+        .bind(uid)
+        .bind(freed_bytes)
+        .execute(&mut *tx)
+        .await?;
+    }
+
+    sqlx::query("DELETE FROM app.note_drafts WHERE user_id = $1 AND target = $2")
+        .bind(uid)
+        .bind(format!("note:{note_id}"))
+        .execute(&mut *tx)
+        .await?;
+
+    let res = sqlx::query(
+        "DELETE FROM app.notes WHERE id = $1 AND owner_id = $2 AND trashed_at IS NOT NULL",
+    )
+    .bind(note_id)
+    .bind(uid)
+    .execute(&mut *tx)
+    .await?;
+    if res.rows_affected() == 0 {
+        return Err(missing());
+    }
+
+    insert_audit(&mut tx, uid, "note.delete_permanent", note_id).await?;
+    tx.commit().await?;
+
+    Ok(Json(json!({ "deleted": true, "id": note_id })))
+}

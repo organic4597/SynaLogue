@@ -144,6 +144,10 @@ export function AppShellFrame({
   }, []);
 
   useEffect(() => {
+    document.documentElement.dataset.fontScale = me.preferences?.font_scale ?? "normal";
+  }, [me.preferences?.font_scale]);
+
+  useEffect(() => {
     registerMobileDrawerCloser(closeMobileDrawer);
   }, [registerMobileDrawerCloser, closeMobileDrawer]);
 
@@ -406,15 +410,17 @@ export function AppShellFrame({
           );
         })}
 
-        {(page !== "서버" || sidebarCollapsed) && <a
+        <a
           href="#서버/new"
-          onClick={() => { if (sidebarCollapsed) toggleSidebar(); }}
-          className={`rail-item${page === "서버" && !activeServerId ? " is-active" : ""}`}
+          onClick={() => {
+            window.dispatchEvent(new Event("synalogue:open-server-forms"));
+          }}
+          className={`rail-item${page === "서버" && (location.hash.endsWith("/new") || !activeServerId) ? " is-active" : ""}`}
           aria-label="서버 만들기 또는 참여"
           title="서버 만들기 또는 참여"
         >
           <Plus size={19} aria-hidden="true" />
-        </a>}
+        </a>
 
         <div className="rail-bottom">
           <button
@@ -522,7 +528,11 @@ export function AppShellFrame({
             onClick={() => setProfileOpen((v) => !v)}
           >
             <span className="user-avatar" aria-hidden="true">
-              {initial}
+              {me.avatar_url ? (
+                <img src={me.avatar_url} alt="" className="profile-avatar-img" />
+              ) : (
+                initial
+              )}
             </span>
             <span className="user-meta">
               <span className="user-name">{me.display_name}</span>
@@ -734,23 +744,32 @@ export function AppShellFrame({
               </button>
             </div>
 
-            {servers.length > 0 && (
-              <div className="stack" style={{ gap: 6 }}>
-                <div className="nav-group-label">참여 중인 서버</div>
-                <div className="mobile-drawer-servers">
-                  {servers.map((srv) => (
-                    <a
-                      key={srv.id}
-                      href={`#서버/${srv.id}`}
-                      className={`mobile-drawer-server${page === "서버" && activeServerId === srv.id ? " is-active" : ""}`}
-                    >
-                      <Hash size={14} aria-hidden="true" />
-                      {srv.name}
-                    </a>
-                  ))}
-                </div>
+            <div className="stack" style={{ gap: 6 }}>
+              <div className="nav-group-label">참여 중인 서버</div>
+              <div className="mobile-drawer-servers">
+                {servers.map((srv) => (
+                  <a
+                    key={srv.id}
+                    href={`#서버/${srv.id}`}
+                    className={`mobile-drawer-server${page === "서버" && activeServerId === srv.id ? " is-active" : ""}`}
+                  >
+                    <Hash size={14} aria-hidden="true" />
+                    {srv.name}
+                  </a>
+                ))}
+                <a
+                  href="#서버/new"
+                  className="mobile-drawer-server"
+                  onClick={() => {
+                    setMobileDrawerOpen(false);
+                    window.dispatchEvent(new Event("synalogue:open-server-forms"));
+                  }}
+                >
+                  <Plus size={14} aria-hidden="true" />
+                  서버 만들기 · 참여
+                </a>
               </div>
-            )}
+            </div>
 
             <div className="stack" style={{ gap: 4 }}>
               <div className="nav-group-label">추가 메뉴</div>

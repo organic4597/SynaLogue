@@ -34,7 +34,7 @@ pub(crate) fn routes() -> Router<App> {
         .route("/servers/{sid}/projects", post(projects::create_project))
         .route(
             "/servers/{sid}/projects/{pid}",
-            patch(projects::update_project),
+            patch(projects::update_project).delete(projects::delete_project),
         )
         .route("/servers/{sid}/channels", post(channels::create_channel))
         .route(
