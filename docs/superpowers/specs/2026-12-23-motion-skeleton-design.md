@@ -108,3 +108,12 @@
 
 - 이 브랜치의 모션·스켈레톤 변경과 QA/QC 높음·중간 패치를 함께 검토한다.
 - 모든 테스트와 CI가 통과하면 하나의 릴리스 후보로 묶고, 사용자의 05:30 지시에 따라 릴리스를 진행한다.
+
+## 9. 구현 결과 (2026-12-23)
+
+- `motion.css`, `skeleton.css`, `useSoftEnter.ts`, `Skeleton.tsx`를 추가하고 `main.tsx`에서 로드했다.
+- 라우트는 `.canvas`의 `useSoftEnter(routeKey)`로, 탭·조건부 패널은 `syna-enter` 클래스로 연결했다. 버튼 기본 전환과 모달·토스트 진입도 추가했다.
+- 스켈레톤은 세션 확인, 라우트 lazy fallback, 홈, 문서/버전/첨부/공유/제안, 팀, 대화, 검색, 알림, 정리, 설정, 워크스페이스, 지원, 파일, 스레드에 적용했다. 문서 본문 상태줄의 짧은 로딩 문구는 편집기 레이아웃 보호를 위해 유지했다.
+- 새 Playwright 테스트 5건 통과: 라우트 모션, reduced motion, 탭 모션, 지연 알림 스켈레톤, 모바일 390px overflow.
+- 기존 `navigation`, `ui-ux-craft`, `cursor-position` 4건 통과. 전체 Playwright 스위트는 05:30 통합 전에 재실행한다.
+- `npm run build`(tsc + Vite) 통과. Impeccable detector는 변경 UI 파일에서 findings 없음.
