@@ -59,6 +59,19 @@ pub struct CachedFile {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CachedVaultEntry {
+    pub id: String,
+    pub parent_id: Option<String>,
+    pub name: String,
+    pub kind: String,
+    pub version: i32,
+    pub size_bytes: i64,
+    pub path: String,
+    pub content: Option<Vec<u8>>,
+    pub trashed: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OutboxItem {
     pub id: i64,
     pub kind: String,
@@ -123,6 +136,19 @@ impl CacheStore {
                size_bytes INTEGER NOT NULL,
                synced_at TEXT NOT NULL DEFAULT (datetime('now'))
              );
+             CREATE TABLE IF NOT EXISTS cached_vault_entries (
+               id TEXT PRIMARY KEY,
+               parent_id TEXT,
+               name TEXT NOT NULL,
+               kind TEXT NOT NULL,
+               version INTEGER NOT NULL,
+               size_bytes INTEGER NOT NULL,
+               path TEXT NOT NULL,
+               content BLOB,
+               trashed INTEGER NOT NULL DEFAULT 0,
+               synced_at TEXT NOT NULL DEFAULT (datetime('now'))
+             );
+             CREATE INDEX IF NOT EXISTS idx_cached_vault_entries_parent ON cached_vault_entries(parent_id);
              CREATE TABLE IF NOT EXISTS offline_outbox (
                id INTEGER PRIMARY KEY AUTOINCREMENT,
                kind TEXT NOT NULL,
@@ -304,6 +330,91 @@ impl CacheStore {
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
+    pub fn upsert_vault_entries(&mut self, entries: &[CachedVaultEntry]) -> Result<(), CacheError> {
+        let tx = self.conn.transaction()?;
+        {
+            let mut stmt = tx.prepare(
+                "INSERT INTO cached_vault_entries(id, parent_id, name, kind, version, size_bytes, path, content, trashed, synced_at)
+                 VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, datetime('now'))
+                 ON CONFLICT(id) DO UPDATE SET
+                   parent_id=excluded.parent_id,
+                   name=excluded.name,
+                   kind=excluded.kind,
+                   version=excluded.version,
+                   size_bytes=excluded.size_bytes,
+                   path=excluded.path,
+                   content=excluded.content,
+                   trashed=excluded.trashed,
+                   synced_at=datetime('now')",
+            )?;
+            for entry in entries {
+                stmt.execute(params![
+                    entry.id,
+                    entry.parent_id,
+                    entry.name,
+                    entry.kind,
+                    entry.version,
+                    entry.size_bytes,
+                    entry.path,
+                    entry.content,
+                    i32::from(entry.trashed)
+                ])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn replace_vault_entries(
+        &mut self,
+        entries: &[CachedVaultEntry],
+    ) -> Result<(), CacheError> {
+        let tx = self.conn.transaction()?;
+        tx.execute("DELETE FROM cached_vault_entries", [])?;
+        {
+            let mut stmt = tx.prepare(
+                "INSERT INTO cached_vault_entries(id, parent_id, name, kind, version, size_bytes, path, content, trashed, synced_at)
+                 VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, datetime('now'))",
+            )?;
+            for entry in entries {
+                stmt.execute(params![
+                    entry.id,
+                    entry.parent_id,
+                    entry.name,
+                    entry.kind,
+                    entry.version,
+                    entry.size_bytes,
+                    entry.path,
+                    entry.content,
+                    i32::from(entry.trashed)
+                ])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn list_vault_entries(&self) -> Result<Vec<CachedVaultEntry>, CacheError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, parent_id, name, kind, version, size_bytes, path, content, trashed
+             FROM cached_vault_entries WHERE trashed = 0 ORDER BY path ASC",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(CachedVaultEntry {
+                id: r.get(0)?,
+                parent_id: r.get(1)?,
+                name: r.get(2)?,
+                kind: r.get(3)?,
+                version: r.get(4)?,
+                size_bytes: r.get(5)?,
+                path: r.get(6)?,
+                content: r.get(7)?,
+                trashed: r.get::<_, i32>(8)? != 0,
+            })
+        })?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
     pub fn register_cached_file(&mut self, file: &CachedFile) -> Result<(), CacheError> {
         self.conn.execute(
             "INSERT INTO cached_files(id, server_id, channel_id, filename, local_path, size_bytes, synced_at)
@@ -431,5 +542,62 @@ mod tests {
         let notes = reopened.list_notes().unwrap();
         assert_eq!(notes[0].body, "오프라인에서 수정한 초안");
         assert!(notes[0].dirty_local);
+    }
+
+    #[test]
+    fn vault_entries_roundtrip_nested_paths_and_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("cache.sqlite3");
+        let mut store = CacheStore::open(&db).unwrap();
+        store
+            .upsert_vault_entries(&[
+                CachedVaultEntry {
+                    id: "folder-1".into(),
+                    parent_id: None,
+                    name: "Folder".into(),
+                    kind: "folder".into(),
+                    version: 1,
+                    size_bytes: 0,
+                    path: "Folder".into(),
+                    content: None,
+                    trashed: false,
+                },
+                CachedVaultEntry {
+                    id: "file-1".into(),
+                    parent_id: Some("folder-1".into()),
+                    name: "raw.md".into(),
+                    kind: "file".into(),
+                    version: 3,
+                    size_bytes: 4,
+                    path: "Folder/raw.md".into(),
+                    content: Some(vec![0xef, 0xbb, 0xbf, 0]),
+                    trashed: false,
+                },
+            ])
+            .unwrap();
+        let entries = store.list_vault_entries().unwrap();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[1].path, "Folder/raw.md");
+        assert_eq!(
+            entries[1].content.as_deref(),
+            Some(&[0xef, 0xbb, 0xbf, 0][..])
+        );
+
+        store
+            .replace_vault_entries(&[CachedVaultEntry {
+                id: "file-1".into(),
+                parent_id: Some("folder-1".into()),
+                name: "raw.md".into(),
+                kind: "file".into(),
+                version: 3,
+                size_bytes: 4,
+                path: "Folder/raw.md".into(),
+                content: Some(vec![0xef, 0xbb, 0xbf, 0]),
+                trashed: false,
+            }])
+            .unwrap();
+        let remaining = store.list_vault_entries().unwrap();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].id, "file-1");
     }
 }

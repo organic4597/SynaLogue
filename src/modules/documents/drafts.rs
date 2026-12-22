@@ -17,27 +17,22 @@ pub(super) struct UpsertDraftInput {
 pub(super) async fn list_drafts(State(a): State<App>, h: HeaderMap) -> Result<Json<Value>, Error> {
     let (mut tx, uid) = auth(&a, &h).await?;
 
-    let drafts: Value = sqlx::query_scalar::<_, Value>(
-        "SELECT coalesce( \
-             jsonb_agg( \
-                 jsonb_build_object( \
-                     'target', d.target, \
-                     'body', d.body \
-                 ) \
-                 ORDER BY d.updated_at DESC, d.target ASC \
-             ), \
-             '[]'::jsonb \
-         ) \
-         FROM app.note_drafts d \
-         WHERE d.user_id = $1 \
-           AND (d.expires_at IS NULL OR d.expires_at > now())",
+    let drafts: Vec<Value> = sqlx::query_scalar::<_, Value>(
+        r#"SELECT jsonb_build_object(
+               'target', d.target,
+               'body', d.body
+           )
+           FROM app.note_drafts d
+           WHERE d.user_id = $1
+             AND (d.expires_at IS NULL OR d.expires_at > now())
+           ORDER BY d.updated_at DESC, d.target ASC"#,
     )
     .bind(uid)
-    .fetch_one(&mut *tx)
+    .fetch_all(&mut *tx)
     .await?;
 
     tx.commit().await?;
-    Ok(Json(drafts))
+    Ok(Json(json!(drafts)))
 }
 
 pub(super) async fn upsert_draft(

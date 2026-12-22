@@ -1,10 +1,12 @@
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use thiserror::Error;
 use uuid::Uuid;
 
 use crate::cache::{CacheStore, CachedChannel, CachedMessage, CachedNote, CachedServer};
+use crate::vault_sync::{VaultEntry, vault_entries_from_metadata};
 
 #[derive(Debug, Error)]
 pub enum ClientError {
@@ -12,6 +14,8 @@ pub enum ClientError {
     Http(#[from] reqwest::Error),
     #[error("cache error: {0}")]
     Cache(#[from] crate::cache::CacheError),
+    #[error("vault error: {0}")]
+    Vault(#[from] crate::vault_sync::VaultSyncError),
     #[error("server error ({0}): {1}")]
     Api(u16, String),
 }
@@ -106,6 +110,121 @@ impl SynaClient {
             return Err(ClientError::Api(status.as_u16(), txt));
         }
         Ok(res.json().await?)
+    }
+
+    pub async fn vault_entries(&self) -> Result<Vec<Value>, ClientError> {
+        let mut all = Vec::new();
+        let mut after: Option<String> = None;
+        loop {
+            let mut url = self.url("/vault/entries?limit=500");
+            if let Some(cursor) = &after {
+                url.push_str(&format!("&after={cursor}"));
+            }
+            let res = self.http.get(url).header("X-SynaLogue", "1").send().await?;
+            let status = res.status();
+            if !status.is_success() {
+                let txt = res.text().await.unwrap_or_default();
+                return Err(ClientError::Api(status.as_u16(), txt));
+            }
+            let body: Value = res.json().await?;
+            all.extend(
+                body.get("entries")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default(),
+            );
+            after = body
+                .get("next_cursor")
+                .and_then(Value::as_str)
+                .map(str::to_owned);
+            if after.is_none() {
+                break;
+            }
+        }
+        Ok(all)
+    }
+
+    pub async fn sync_vault_entries(&self) -> Result<Vec<VaultEntry>, ClientError> {
+        let metadata = self.vault_entries().await?;
+        let mut contents = BTreeMap::new();
+        for entry in &metadata {
+            if entry.get("kind").and_then(Value::as_str) == Some("file") {
+                let id = entry
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| ClientError::Api(500, "vault entry id missing".into()))?;
+                contents.insert(id.to_string(), self.vault_entry_content(id).await?);
+            }
+        }
+        Ok(vault_entries_from_metadata(&metadata, &contents)?)
+    }
+
+    pub async fn vault_entry_content(&self, id: &str) -> Result<Vec<u8>, ClientError> {
+        let res = self
+            .http
+            .get(self.url(&format!("/vault/entries/{id}/content")))
+            .header("X-SynaLogue", "1")
+            .send()
+            .await?;
+        let status = res.status();
+        if !status.is_success() {
+            let txt = res.text().await.unwrap_or_default();
+            return Err(ClientError::Api(status.as_u16(), txt));
+        }
+        Ok(res.bytes().await?.to_vec())
+    }
+
+    pub async fn create_vault_entry(
+        &self,
+        parent_id: Option<&str>,
+        name: &str,
+        kind: &str,
+    ) -> Result<Value, ClientError> {
+        let res = self
+            .http
+            .post(self.url("/vault/entries"))
+            .header("X-SynaLogue", "1")
+            .json(&json!({ "parent_id": parent_id, "name": name, "kind": kind }))
+            .send()
+            .await?;
+        let status = res.status();
+        let body: Value = res.json().await.unwrap_or_else(|_| json!({}));
+        if !status.is_success() {
+            let msg = body
+                .get("error")
+                .and_then(Value::as_str)
+                .unwrap_or("vault entry 생성에 실패했습니다.")
+                .to_string();
+            return Err(ClientError::Api(status.as_u16(), msg));
+        }
+        Ok(body)
+    }
+
+    pub async fn put_vault_entry_content(
+        &self,
+        id: &str,
+        version: i32,
+        bytes: Vec<u8>,
+    ) -> Result<Value, ClientError> {
+        let res = self
+            .http
+            .put(self.url(&format!("/vault/entries/{id}/content")))
+            .header("X-SynaLogue", "1")
+            .header("If-Match", format!("\"{version}\""))
+            .body(bytes)
+            .send()
+            .await?;
+        let status = res.status();
+        let body: Value = res.json().await.unwrap_or_else(|_| json!({}));
+        if !status.is_success() {
+            let msg = body
+                .get("error")
+                .and_then(Value::as_str)
+                .unwrap_or("vault entry 저장에 실패했습니다.")
+                .to_string();
+            return Err(ClientError::Api(status.as_u16(), msg));
+        }
+        Ok(body)
     }
 
     /// Pulls servers, channels, recent messages, and notes into local SQLite CacheStore.

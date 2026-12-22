@@ -36,6 +36,7 @@ SELECT v AS bob FROM public.perf_ctx WHERE k='bob' \gset
 SELECT v AS sid FROM public.perf_ctx WHERE k='sid' \gset
 SELECT v AS token FROM public.perf_ctx WHERE k='token' \gset
 INSERT INTO app.users(id) VALUES (:'owner'::uuid), (:'alice'::uuid), (:'bob'::uuid);
+INSERT INTO app.user_storage_quotas(user_id) VALUES (:'owner'::uuid), (:'alice'::uuid), (:'bob'::uuid);
 INSERT INTO app.user_profiles(user_id, username, display_name) VALUES
  (:'owner'::uuid,'owner','Owner'), (:'alice'::uuid,'alice','Alice'), (:'bob'::uuid,'bob','Bob');
 INSERT INTO app.vaults(id, owner_user_id) VALUES

@@ -46,6 +46,18 @@ impl From<sqlx::Error> for Error {
                 conflict("이미 사용 중입니다.")
             }
             sqlx::Error::Database(ref d)
+                if d.code().as_deref() == Some("P0001")
+                    && d.message() == "vault_storage_quota_exceeded" =>
+            {
+                conflict("저장 용량 한도를 초과했습니다.")
+            }
+            sqlx::Error::Database(ref d)
+                if d.code().as_deref() == Some("22023")
+                    && matches!(d.message(), "vault_path_too_deep" | "vault_path_too_long") =>
+            {
+                bad("폴더 경로 깊이 또는 길이가 허용 한도를 초과했습니다.")
+            }
+            sqlx::Error::Database(ref d)
                 if d.is_check_violation() || d.is_foreign_key_violation() =>
             {
                 bad("입력값을 확인하세요.")
