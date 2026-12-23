@@ -7,6 +7,7 @@ import {
   useState,
   type ChangeEvent,
   type FormEvent,
+  type KeyboardEvent,
 } from 'react';
 import {
   Bot,
@@ -388,6 +389,27 @@ export default function UserSettings({ me }: { me: Me }) {
   const usedBytes = data?.profile.used ?? me.used ?? 0;
   const quotaBytes = Math.max(1, data?.profile.quota ?? me.quota ?? 1);
   const quotaPct = Math.min(100, Math.round((usedBytes / quotaBytes) * 100));
+  const tabOrder: TabKey[] = ['profile', 'appearance', 'workspace', 'security', 'agents'];
+
+  const handleTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+    event.preventDefault();
+    const tabs = Array.from(
+      event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>(
+        '[role="tab"]',
+      ) ?? [],
+    );
+    const current = tabs.indexOf(event.currentTarget);
+    const next =
+      event.key === 'Home'
+        ? 0
+        : event.key === 'End'
+          ? tabs.length - 1
+          : (current + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
+    tabs[next]?.focus();
+    const nextTab = tabOrder[next];
+    if (nextTab) setTab(nextTab);
+  };
 
   return (
     <section className="stack user-settings-page" aria-labelledby="user-settings-title">
@@ -404,6 +426,8 @@ export default function UserSettings({ me }: { me: Me }) {
         <button
           type="button"
           role="tab"
+          onKeyDown={handleTabKeyDown}
+          tabIndex={tab === 'profile' ? 0 : -1}
           aria-selected={tab === 'profile'}
           className={tab === 'profile' ? 'selected' : 'ghost'}
           onClick={() => setTab('profile')}
@@ -413,6 +437,8 @@ export default function UserSettings({ me }: { me: Me }) {
         <button
           type="button"
           role="tab"
+          onKeyDown={handleTabKeyDown}
+          tabIndex={tab === 'appearance' ? 0 : -1}
           aria-selected={tab === 'appearance'}
           className={tab === 'appearance' ? 'selected' : 'ghost'}
           onClick={() => setTab('appearance')}
@@ -422,6 +448,8 @@ export default function UserSettings({ me }: { me: Me }) {
         <button
           type="button"
           role="tab"
+          onKeyDown={handleTabKeyDown}
+          tabIndex={tab === 'workspace' ? 0 : -1}
           aria-selected={tab === 'workspace'}
           className={tab === 'workspace' ? 'selected' : 'ghost'}
           onClick={() => setTab('workspace')}
@@ -431,6 +459,8 @@ export default function UserSettings({ me }: { me: Me }) {
         <button
           type="button"
           role="tab"
+          onKeyDown={handleTabKeyDown}
+          tabIndex={tab === 'security' ? 0 : -1}
           aria-selected={tab === 'security'}
           className={tab === 'security' ? 'selected' : 'ghost'}
           onClick={() => setTab('security')}
@@ -440,6 +470,8 @@ export default function UserSettings({ me }: { me: Me }) {
         <button
           type="button"
           role="tab"
+          onKeyDown={handleTabKeyDown}
+          tabIndex={tab === 'agents' ? 0 : -1}
           aria-selected={tab === 'agents'}
           className={tab === 'agents' ? 'selected' : 'ghost'}
           onClick={() => setTab('agents')}
