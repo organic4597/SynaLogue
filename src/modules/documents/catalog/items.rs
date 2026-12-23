@@ -377,11 +377,12 @@ pub(super) async fn list_items(
            )
            AND (
                $6 = 'all'
-               OR ($6 = 'overdue' AND c.due_date IS NOT NULL AND c.due_date < CURRENT_DATE
+               OR ($6 = 'overdue' AND c.due_date IS NOT NULL AND c.due_date < (now() AT TIME ZONE 'Asia/Seoul')::date
                    AND COALESCE(c.status, 'none') NOT IN ('done', 'archived'))
-               OR ($6 = 'today' AND c.due_date = CURRENT_DATE)
+               OR ($6 = 'today' AND c.due_date = (now() AT TIME ZONE 'Asia/Seoul')::date)
                OR ($6 = 'upcoming' AND c.due_date IS NOT NULL
-                   AND c.due_date >= CURRENT_DATE AND c.due_date <= CURRENT_DATE + 7)
+                   AND c.due_date >= (now() AT TIME ZONE 'Asia/Seoul')::date
+                   AND c.due_date <= (now() AT TIME ZONE 'Asia/Seoul')::date + 7)
                OR ($6 = 'has_due' AND c.due_date IS NOT NULL)
                OR ($6 = 'no_due' AND c.due_date IS NULL)
            )

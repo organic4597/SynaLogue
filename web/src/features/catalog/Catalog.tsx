@@ -246,6 +246,11 @@ export default function Catalog({ me }: { me: Me }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [clearedAttributes, setClearedAttributes] = useState<{
+    status: CatalogStatus;
+    tags: string[];
+    dueDate: string;
+  } | null>(null);
 
   // Drag & drop state
   const [dragging, setDragging] = useState<DragPayload | null>(null);
@@ -349,6 +354,7 @@ export default function Catalog({ me }: { me: Me }) {
     setEditDueDate(selectedItem.due_date ?? '');
     setEditTags(selectedItem.tags);
     setTagDraft('');
+    setClearedAttributes(null);
   }, [selectedItem]);
 
   const updateFilters = (patch: Partial<FilterState>) => {
@@ -612,16 +618,61 @@ export default function Catalog({ me }: { me: Me }) {
     }
   };
 
-  const handleResetCatalog = async () => {
+  const handleRevertCatalogEdits = () => {
     if (!selectedItem) return;
+    setEditTitle(selectedItem.title);
+    setEditFolder(noteFolderOf(selectedItem));
+    setEditStatus(selectedItem.status);
+    setEditDueDate(selectedItem.due_date ?? '');
+    setEditTags(selectedItem.tags);
+    setTagDraft('');
+    setError(null);
+    setNotice('저장된 속성으로 되돌렸습니다.');
+  };
+
+  const handleClearAttributes = async () => {
+    if (!selectedItem) return;
+    if (
+      !window.confirm(
+        `"${selectedItem.title}"의 상태·태그·마감일을 모두 비웁니다. 계속할까요?`,
+      )
+    ) {
+      return;
+    }
+    const previous = {
+      status: selectedItem.status,
+      tags: selectedItem.tags,
+      dueDate: selectedItem.due_date ?? '',
+    };
     setSaving(true);
     setError(null);
     try {
       await api(`/catalog/notes/${selectedItem.id}`, 'DELETE');
-      setNotice('상태·태그·마감일을 초기화했습니다.');
+      setClearedAttributes(previous);
+      setNotice('상태·태그·마감일을 비웠습니다. 실행 취소할 수 있습니다.');
       await loadAll(filters);
     } catch (err) {
-      setError(err instanceof Error ? err.message : '초기화에 실패했습니다.');
+      setError(err instanceof Error ? err.message : '속성을 비우지 못했습니다.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleUndoClearAttributes = async () => {
+    if (!selectedItem || !clearedAttributes) return;
+    setSaving(true);
+    setError(null);
+    try {
+      await api(`/catalog/notes/${selectedItem.id}`, 'PUT', {
+        status: clearedAttributes.status,
+        tags: clearedAttributes.tags,
+        due_date: clearedAttributes.dueDate || null,
+      });
+      setClearedAttributes(null);
+      setNotice('속성 비우기를 실행 취소했습니다.');
+      await loadAll(filters);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '실행 취소에 실패했습니다.');
     } finally {
       setSaving(false);
     }
@@ -880,7 +931,7 @@ export default function Catalog({ me }: { me: Me }) {
               {STATUS_LABELS[item.status]}
             </span>
           )}
-          {item.tags.slice(0, 2).map((t) => (
+          {item.tags.map((t) => (
             <span key={t} className="cat-tag-chip">
               #{t}
             </span>
@@ -1216,15 +1267,35 @@ export default function Catalog({ me }: { me: Me }) {
                   </div>
 
                   <div className="row" style={{ justifyContent: 'space-between', gap: 6, marginTop: 4 }}>
-                    <button
-                      type="button"
-                      className="danger"
-                      onClick={() => void handleResetCatalog()}
-                      disabled={saving}
-                      style={{ fontSize: '0.8rem', padding: '5px 9px' }}
-                    >
-                      초기화
-                    </button>
+                    <div className="row" style={{ gap: 6 }}>
+                      <button
+                        type="button"
+                        onClick={handleRevertCatalogEdits}
+                        disabled={saving}
+                        style={{ fontSize: '0.8rem', padding: '5px 9px' }}
+                      >
+                        변경 취소
+                      </button>
+                      <button
+                        type="button"
+                        className="danger"
+                        onClick={() => void handleClearAttributes()}
+                        disabled={saving}
+                        style={{ fontSize: '0.8rem', padding: '5px 9px' }}
+                      >
+                        속성 비우기
+                      </button>
+                      {clearedAttributes && (
+                        <button
+                          type="button"
+                          onClick={() => void handleUndoClearAttributes()}
+                          disabled={saving}
+                          style={{ fontSize: '0.8rem', padding: '5px 9px' }}
+                        >
+                          실행 취소
+                        </button>
+                      )}
+                    </div>
                     <button type="submit" className="primary" disabled={saving}>
                       {saving ? '저장 중...' : '속성 저장'}
                     </button>
@@ -1412,6 +1483,35 @@ export default function Catalog({ me }: { me: Me }) {
                 }}
               >
                 <FolderPlus size={14} aria-hidden="true" /> 하위 폴더 만들기
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="cat-ctx-item"
+                onClick={() => {
+                  const folder = ctxMenu.folderPath;
+                  setCtxMenu(null);
+                  const hasNotes = items.some(
+                    (item) =>
+                      !item.trashed &&
+                      (noteFolderOf(item) === folder ||
+                        noteFolderOf(item).startsWith(`${folder}/`)),
+                  );
+                  if (hasNotes) {
+                    setError('문서가 남아 있는 폴더는 삭제할 수 없습니다. 문서를 먼저 이동하거나 삭제하세요.');
+                    return;
+                  }
+                  if (!window.confirm(`빈 폴더 "${folder}"를 삭제할까요?`)) return;
+                  setExtraFolders((prev) =>
+                    prev.filter((p) => p !== folder && !p.startsWith(`${folder}/`)),
+                  );
+                  if (filters.folderScope === folder) {
+                    updateFilters({ folderScope: '' });
+                  }
+                  setNotice(`"${folder}" 폴더를 삭제했습니다.`);
+                }}
+              >
+                <Trash2 size={14} aria-hidden="true" /> 빈 폴더 삭제
               </button>
               <button
                 type="button"
