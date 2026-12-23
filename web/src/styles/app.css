@@ -2289,4 +2289,13 @@
     position: relative;
     z-index: 2;
   }
+
+  .social-message-list .message-bubble.mine {
+    background: var(--syna-bg-active);
+    border-left: 3px solid var(--syna-accent);
+  }
+
+  .social-message-list .message-bubble.other {
+    border-left: 3px solid var(--syna-border-strong);
+  }
 }

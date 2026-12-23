@@ -130,15 +130,19 @@ function formatTime(iso: string): string {
   }
 }
 
-function friendlyError(error: unknown, fallback: string): string {
-  const message = error instanceof Error ? error.message : fallback;
-  if (
+function isNetworkFailure(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : '';
+  return (
     (typeof navigator !== 'undefined' && !navigator.onLine) ||
     /failed to fetch|networkerror|network request failed|load failed/i.test(message)
-  ) {
-    return '네트워크 연결을 확인해 주세요. 연결 후 같은 내용을 다시 전송할 수 있습니다.';
+  );
+}
+
+function friendlyError(error: unknown, fallback: string): string {
+  if (isNetworkFailure(error)) {
+    return '네트워크 연결을 확인해 주세요. 연결되면 자동으로 다시 전송합니다.';
   }
-  return message;
+  return error instanceof Error ? error.message : fallback;
 }
 
 function conversationName(conv: ConversationItem): string {
@@ -232,6 +236,12 @@ export default function Social({ me }: { me: Me }) {
   const conversationsRef = useRef<ConversationItem[]>([]);
   const messageListRef = useRef<HTMLDivElement | null>(null);
   const messageInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const pendingRetryRef = useRef<{
+    convId: string;
+    body: string;
+    clientMsgId: string;
+    expectedVersion: number;
+  } | null>(null);
   const stickToBottomRef = useRef(true);
   const forceBottomRef = useRef(false);
 
@@ -252,6 +262,7 @@ export default function Social({ me }: { me: Me }) {
   }, [draftBody]);
 
   const updateDraftBody = (value: string) => {
+    pendingRetryRef.current = null;
     setDraftBody(value);
     draftBodyRef.current = value;
     const convId = selectedConvRef.current;
@@ -363,7 +374,9 @@ export default function Social({ me }: { me: Me }) {
 
         const afterSeq = resetMessages ? conv.my_join_seq : Math.max(lastSeqRef.current, conv.my_join_seq);
         const poll = await api<PollResponse>(
-          `/social/conversations/${convId}/messages?after_seq=${afterSeq}&limit=100`,
+          `/social/conversations/${convId}/messages?after_seq=${afterSeq}&limit=100${
+            resetMessages ? '&tail=true' : ''
+          }`,
         );
         if (selectedConvRef.current !== convId) return;
 
@@ -759,6 +772,9 @@ export default function Social({ me }: { me: Me }) {
       draftBodyRef.current = '';
       draftsByConversationRef.current[selectedConv.id] = '';
       writeStoredDrafts(me.id, draftsByConversationRef.current);
+      if (pendingRetryRef.current?.clientMsgId === clientMsgId) {
+        pendingRetryRef.current = null;
+      }
       setDraftClientMsgId(makeClientMsgId());
       requestAnimationFrame(() => messageInputRef.current?.focus());
       if (res.deduplicated) {
@@ -766,7 +782,16 @@ export default function Social({ me }: { me: Me }) {
       }
       await loadSocialLists(true);
     } catch (e) {
+      const networkFailure = isNetworkFailure(e);
       const msg = friendlyError(e, '메시지 전송에 실패했습니다.');
+      if (networkFailure && selectedConv) {
+        pendingRetryRef.current = {
+          convId: selectedConv.id,
+          body,
+          clientMsgId,
+          expectedVersion,
+        };
+      }
       if (msg.includes('참여자가 변경')) {
         try {
           const detail = await api<{ conversation: ConversationItem }>(
@@ -791,6 +816,18 @@ export default function Social({ me }: { me: Me }) {
       setBusyAction(null);
     }
   };
+
+  useEffect(() => {
+    const retryPending = () => {
+      const pending = pendingRetryRef.current;
+      if (!pending || !navigator.onLine) return;
+      if (selectedConvRef.current !== pending.convId) return;
+      pendingRetryRef.current = null;
+      void transmitMessage(pending.body, pending.clientMsgId, pending.expectedVersion);
+    };
+    window.addEventListener('online', retryPending);
+    return () => window.removeEventListener('online', retryPending);
+  });
 
   const handleSubmitMessage = async (e: FormEvent) => {
     e.preventDefault();
@@ -892,7 +929,8 @@ export default function Social({ me }: { me: Me }) {
                   <button
                     key={conv.id}
                     type="button"
-
+                    aria-current={selectedConvId === conv.id ? 'true' : undefined}
+                    aria-pressed={selectedConvId === conv.id}
                     className={`panel stack ${selectedConvId === conv.id ? 'selected' : ''}`}
                     style={{ textAlign: 'left', width: '100%' }}
                     onClick={() => {
@@ -1116,6 +1154,7 @@ export default function Social({ me }: { me: Me }) {
                   {selectedConv.members.map((m) => (
                     <span key={m.user_id} className={m.user_id === me.id ? 'selected' : 'muted'}>
                       {m.display_name} (@{m.username})
+                      {selectedConv.kind === 'group' && m.role === 'owner' ? ' · 방장' : ''}
                       {m.user_id === me.id ? ' · 나' : ''}
                     </span>
                   ))}
@@ -1235,7 +1274,7 @@ export default function Social({ me }: { me: Me }) {
                       return (
                         <article
                           key={m.id}
-                          className={`panel stack ${mine ? 'selected' : ''}`}
+                          className={`panel stack message-bubble ${mine ? 'selected mine' : 'other'}`}
                           aria-label={`${m.sender_display_name}님의 메시지`}
                         >
                           <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
