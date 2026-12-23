@@ -284,6 +284,7 @@ export default function Search({ me }: { me: Me }) {
   const handleToggleBookmark = async (item: SearchHit) => {
     const key = itemKey(item);
     if (busyKey === key) return;
+    const focusTarget = document.activeElement as HTMLElement | null;
     setBusyKey(key);
     setError('');
 
@@ -314,6 +315,9 @@ export default function Search({ me }: { me: Me }) {
       setError(err instanceof Error ? err.message : '북마크를 변경하지 못했습니다.');
     } finally {
       setBusyKey(null);
+      if (focusTarget?.isConnected) {
+        requestAnimationFrame(() => focusTarget.focus());
+      }
     }
   };
 
