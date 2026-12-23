@@ -751,3 +751,21 @@ test('서버 참여 직후 이전 서버 채널로 요청하지 않는다', asyn
   await alice.ctx.dispose();
   await bob.ctx.dispose();
 });
+test('알림함 모두 읽음 후 상단 배지가 새로고침 없이 사라진다', async ({ page }) => {
+  const alice = await socialUser('알림배지앨리스');
+  const bob = await socialUser('알림배지밥');
+  await befriend(alice, bob);
+
+  await loginPage(page, alice.username);
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await page.goto(`${BASE}/#알림함`);
+
+  const badge = page.locator('.topbar-bell-badge');
+  await expect(badge).toBeVisible();
+  await page.getByRole('button', { name: '모두 읽음', exact: true }).click();
+  await expect(page.getByText('미확인 0건', { exact: true })).toBeVisible();
+  await expect(badge).toHaveCount(0);
+
+  await alice.ctx.dispose();
+  await bob.ctx.dispose();
+});
