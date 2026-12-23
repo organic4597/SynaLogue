@@ -36,12 +36,19 @@ export function CommandPalette({
     if (!open) return;
     setQuery("");
     const dialog = dialogRef.current!;
+    const returnFocus = document.activeElement as HTMLElement | null;
+    const openedHash = location.hash;
     dialog.showModal();
     inputRef.current?.focus();
     api<NoteSummary[]>("/notes")
       .then((list) => setNotes((list ?? []).filter((n) => !n.trashed)))
       .catch(() => setNotes([]));
-    return () => dialog.close();
+    return () => {
+      dialog.close();
+      if (location.hash === openedHash && returnFocus?.isConnected) {
+        requestAnimationFrame(() => returnFocus.focus());
+      }
+    };
   }, [open]);
 
 
@@ -98,6 +105,8 @@ export function CommandPalette({
           <input
             ref={inputRef}
             type="search"
+            id="command-palette-search"
+            name="q"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="화면, 서버, 문서 제목 검색…"
