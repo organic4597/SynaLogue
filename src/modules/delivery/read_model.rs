@@ -196,7 +196,13 @@ enriched AS (
         u.status,
         u.occurred_at,
         u.link,
-        coalesce(st.is_read, false) AS is_read,
+        CASE
+            WHEN u.kind = 'group_invite'
+             AND st.is_read
+             AND st.updated_at < u.occurred_at
+            THEN false
+            ELSE coalesce(st.is_read, false)
+        END AS is_read,
         (cm.channel_id IS NOT NULL) AS muted
     FROM unified u
     LEFT JOIN app.user_profiles ap
