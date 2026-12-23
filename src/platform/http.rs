@@ -38,13 +38,13 @@ pub(crate) async fn security_headers(r: Request, next: Next) -> Response {
     if !h.contains_key("content-security-policy") {
         let connect_src = match std::env::var("SYNALOGUE_PUBLIC_ORIGIN") {
             Ok(origin) => format!(
-                "connect-src 'self' {}",
+                "connect-src 'self' {} https://cloudflareinsights.com",
                 origin.replacen("https://", "wss://", 1)
             ),
-            Err(_) => "connect-src 'self' ws: wss:".to_string(),
+            Err(_) => "connect-src 'self' ws: wss: https://cloudflareinsights.com".to_string(),
         };
         let csp = format!(
-            "frame-ancestors 'none'; base-uri 'self'; object-src 'none'; default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; {connect_src}; form-action 'self'"
+            "frame-ancestors 'none'; base-uri 'self'; object-src 'none'; default-src 'self'; script-src 'self' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; {connect_src}; form-action 'self'"
         );
         h.insert("content-security-policy", csp.parse().unwrap());
     }
