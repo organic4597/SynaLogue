@@ -145,6 +145,10 @@ function friendlyError(error: unknown, fallback: string): string {
   return error instanceof Error ? error.message : fallback;
 }
 
+function normalizeUsername(value: string): string {
+  return value.trim().replace(/^@/, '').toLowerCase();
+}
+
 function conversationName(conv: ConversationItem): string {
   if (conv.kind === 'direct') {
     return conv.direct_peer ? conv.direct_peer.display_name : '1:1 대화';
@@ -218,6 +222,7 @@ export default function Social({ me }: { me: Me }) {
   const [searchResults, setSearchResults] = useState<SearchUserItem[]>([]);
   const [searching, setSearching] = useState<boolean>(false);
   const [blockUsername, setBlockUsername] = useState<string>('');
+  const [blockSearchResults, setBlockSearchResults] = useState<SearchUserItem[]>([]);
 
   const [showNewGroup, setShowNewGroup] = useState<boolean>(false);
   const [groupTitle, setGroupTitle] = useState<string>('');
@@ -322,6 +327,40 @@ export default function Social({ me }: { me: Me }) {
       selectedConv.direct_peer &&
       !friends.some((f) => f.user_id === selectedConv.direct_peer?.user_id),
   );
+
+  const friendQuery = normalizeUsername(friendUsername);
+  const friendExact = searchResults.find((u) => u.username.toLowerCase() === friendQuery);
+  const friendRequestBlockReason =
+    friendQuery.length < 2
+      ? '아이디를 2자 이상 입력하세요.'
+      : friendQuery === me.username.toLowerCase()
+        ? '본인에게는 친구 요청을 보낼 수 없습니다.'
+        : blocks.some((b) => b.username.toLowerCase() === friendQuery)
+          ? '차단한 사용자입니다. 차단을 해제한 뒤 요청하세요.'
+          : friends.some((f) => f.username.toLowerCase() === friendQuery)
+            ? '이미 친구입니다.'
+            : outgoingReqs.some((r) => r.username.toLowerCase() === friendQuery)
+              ? '이미 친구 요청을 보냈습니다.'
+              : searching
+                ? '사용자 검색 중...'
+                : !friendExact
+                  ? '검색 결과에서 사용자를 선택하세요.'
+                  : null;
+
+  const blockQuery = normalizeUsername(blockUsername);
+  const blockExact = blockSearchResults.find(
+    (u) => u.username.toLowerCase() === blockQuery,
+  );
+  const blockReason =
+    blockQuery.length < 2
+      ? '아이디를 2자 이상 입력하세요.'
+      : blockQuery === me.username.toLowerCase()
+        ? '본인은 차단할 수 없습니다.'
+        : blocks.some((b) => b.username.toLowerCase() === blockQuery)
+          ? '이미 차단한 사용자입니다.'
+          : !blockExact
+            ? '검색 결과에서 사용자를 선택하세요.'
+            : null;
 
   const loadSocialLists = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
@@ -519,6 +558,23 @@ export default function Social({ me }: { me: Me }) {
     }
   };
 
+  const handleBlockSearch = async (query: string) => {
+    setBlockUsername(query);
+    const normalized = query.trim().replace(/^@/, '');
+    if (normalized.length < 2) {
+      setBlockSearchResults([]);
+      return;
+    }
+    try {
+      const res = await api<{ users: SearchUserItem[] }>(
+        `/social/users/search?q=${encodeURIComponent(normalized)}`,
+      );
+      setBlockSearchResults(res.users);
+    } catch {
+      setBlockSearchResults([]);
+    }
+  };
+
   const handleSendFriendRequest = async (payload: { username?: string; user_id?: string }) => {
     setError(null);
     setNotice(null);
@@ -599,6 +655,7 @@ export default function Social({ me }: { me: Me }) {
     try {
       await api('/social/blocks', 'POST', payload);
       setBlockUsername('');
+      setBlockSearchResults([]);
       setNotice('사용자를 차단했습니다.');
       await loadSocialLists(true);
     } catch (e) {
@@ -1384,8 +1441,8 @@ export default function Social({ me }: { me: Me }) {
               className="panel stack"
               onSubmit={(e) => {
                 e.preventDefault();
-                if (friendUsername.trim()) {
-                  void handleSendFriendRequest({ username: friendUsername.trim() });
+                if (friendExact && !friendRequestBlockReason) {
+                  void handleSendFriendRequest({ user_id: friendExact.user_id });
                 }
               }}
             >
@@ -1401,11 +1458,21 @@ export default function Social({ me }: { me: Me }) {
                 <button
                   type="submit"
                   className="primary"
-                  disabled={busyAction === 'friend-request' || !friendUsername.trim()}
+                  disabled={
+                    busyAction === 'friend-request' ||
+                    searching ||
+                    !friendExact ||
+                    Boolean(friendRequestBlockReason)
+                  }
                 >
                   <UserPlus size={14} /> 요청 보내기
                 </button>
               </div>
+              {friendUsername.trim() && friendRequestBlockReason && (
+                <p className="muted" role="status">
+                  {friendRequestBlockReason}
+                </p>
+              )}
               {searching && <p className="muted">사용자 검색 중...</p>}
               {searchResults.length > 0 && (
                 <div className="stack" aria-label="검색 결과">
@@ -1417,6 +1484,12 @@ export default function Social({ me }: { me: Me }) {
                       </span>
                       {u.is_friend ? (
                         <span className="muted">이미 친구</span>
+                      ) : u.username.toLowerCase() === me.username.toLowerCase() ? (
+                        <span className="muted">본인</span>
+                      ) : blocks.some((b) => b.user_id === u.user_id) ? (
+                        <span className="muted">차단됨</span>
+                      ) : outgoingReqs.some((r) => r.user_id === u.user_id) ? (
+                        <span className="muted">요청 보냄</span>
                       ) : (
                         <button
                           type="button"
@@ -1552,8 +1625,8 @@ export default function Social({ me }: { me: Me }) {
               className="panel stack"
               onSubmit={(e) => {
                 e.preventDefault();
-                if (blockUsername.trim()) {
-                  void handleBlockUser({ username: blockUsername.trim() });
+                if (blockExact && !blockReason) {
+                  void handleBlockUser({ user_id: blockExact.user_id });
                 }
               }}
             >
@@ -1564,16 +1637,34 @@ export default function Social({ me }: { me: Me }) {
                   value={blockUsername}
                   placeholder="차단할 사용자 아이디 입력"
                   aria-label="차단할 사용자 아이디"
-                  onChange={(e) => setBlockUsername(e.target.value)}
+                  onChange={(e) => void handleBlockSearch(e.target.value)}
                 />
                 <button
                   type="submit"
                   className="danger"
-                  disabled={busyAction === 'block' || !blockUsername.trim()}
+                  disabled={busyAction === 'block' || !blockExact || Boolean(blockReason)}
                 >
                   <ShieldBan size={14} /> 차단하기
                 </button>
               </div>
+              {blockUsername.trim() && blockReason && (
+                <p className="muted" role="status">
+                  {blockReason}
+                </p>
+              )}
+              {blockSearchResults.length > 0 && (
+                <div className="stack" aria-label="차단 사용자 검색 결과">
+                  {blockSearchResults.map((u) => (
+                    <button
+                      key={u.user_id}
+                      type="button"
+                      onClick={() => setBlockUsername(u.username)}
+                    >
+                      {u.display_name} (@{u.username})
+                    </button>
+                  ))}
+                </div>
+              )}
             </form>
 
             <div className="panel stack">
