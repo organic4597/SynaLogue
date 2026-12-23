@@ -145,6 +145,7 @@ pub(super) async fn unified_search(
         Some("message") => "message",
         Some("task") => "task",
         Some("decision") => "decision",
+        Some("note") => "note",
         _ => return Err(bad("검색 유형이 올바르지 않습니다.")),
     };
 
@@ -178,8 +179,13 @@ pub(super) async fn unified_search(
         && decision_filter.is_none();
     let include_tasks = (kind == "all" || kind == "task" || kind == "decision")
         && !(kind == "decision" && decision_param == Some(false));
+    let include_notes = (kind == "all" || kind == "note")
+        && server_id.is_none()
+        && channel_id.is_none()
+        && status_filter.is_none()
+        && decision_filter.is_none();
 
-    if !include_messages && !include_tasks {
+    if !include_messages && !include_tasks && !include_notes {
         tx.commit().await?;
         return Ok(Json(json!({ "items": [], "has_more": false })));
     }
@@ -295,6 +301,48 @@ pub(super) async fn unified_search(
                  FROM unnest($4::text[]) AS kw(term)
                 WHERE strpos(lower(t.title), kw.term) = 0
              )
+
+           UNION ALL
+
+           SELECT
+             'note'::text AS kind,
+             n.id AS target_id,
+             NULL::uuid AS server_id,
+             NULL::text AS server_name,
+             NULL::uuid AS channel_id,
+             NULL::text AS channel_name,
+             NULL::uuid AS project_id,
+             NULL::text AS project_name,
+             NULL::uuid AS message_id,
+             NULL::uuid AS task_id,
+             n.title,
+             n.body AS snippet,
+             NULL::bigint AS message_seq,
+             NULL::text AS status,
+             NULL::boolean AS decision,
+             NULL::date AS due,
+             n.owner_id AS actor_id,
+             ou.username AS actor_username,
+             ou.display_name AS actor_display_name,
+             NULL::uuid AS assignee_id,
+             NULL::text AS assignee_username,
+             NULL::text AS assignee_display_name,
+             NULL::uuid AS bookmark_id,
+             n.created_at,
+             CASE
+               WHEN $9 <> '' AND strpos(lower(n.title), $9) > 0 THEN 3
+               ELSE 1
+             END AS rank_score
+           FROM app.notes n
+           JOIN app.user_profiles ou
+             ON ou.user_id = n.owner_id
+           WHERE $11::boolean
+             AND n.trashed_at IS NULL
+             AND NOT EXISTS (
+               SELECT 1
+                 FROM unnest($4::text[]) AS kw(term)
+                WHERE strpos(lower(n.title || ' ' || n.body), kw.term) = 0
+             )
          )
          SELECT jsonb_build_object(
            'kind', h.kind,
@@ -322,7 +370,10 @@ pub(super) async fn unified_search(
            'bookmarked', h.bookmark_id IS NOT NULL,
            'bookmark_id', h.bookmark_id,
            'created_at', h.created_at,
-           'href', '#서버/' || h.server_id::text || '/' || h.channel_id::text
+           'href', CASE
+                  WHEN h.kind = 'note' THEN '#문서/' || h.target_id::text
+                  ELSE '#서버/' || h.server_id::text || '/' || h.channel_id::text
+                END
          )
          FROM hits h
          ORDER BY h.rank_score DESC, h.created_at DESC, h.target_id DESC
@@ -339,6 +390,7 @@ pub(super) async fn unified_search(
     .bind(limit + 1)
     .bind(&phrase)
     .bind(offset)
+    .bind(include_notes)
     .fetch_all(&mut *tx)
     .await?;
 

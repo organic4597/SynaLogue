@@ -6,6 +6,7 @@ import {
   BookmarkCheck,
   CheckSquare,
   ExternalLink,
+  FileText,
   MessageSquare,
   RefreshCw,
   RotateCcw,
@@ -16,7 +17,7 @@ import {
 import { api, type Me } from '../../lib/api';
 
 type ViewTab = 'search' | 'bookmarks';
-type KindFilter = 'all' | 'message' | 'task' | 'decision';
+type KindFilter = 'all' | 'message' | 'task' | 'decision' | 'note';
 type TaskStatus = '' | 'todo' | 'doing' | 'done';
 
 interface ScopeChannel {
@@ -38,12 +39,12 @@ interface ScopesResponse {
 }
 
 interface SearchHit {
-  kind: 'message' | 'task';
+  kind: 'message' | 'task' | 'note';
   target_id: string;
-  server_id: string;
-  server_name: string;
-  channel_id: string;
-  channel_name: string;
+  server_id: string | null;
+  server_name: string | null;
+  channel_id: string | null;
+  channel_name: string | null;
   project_id: string | null;
   project_name: string | null;
   message_id: string | null;
@@ -94,6 +95,7 @@ const KIND_OPTIONS: Array<{ value: KindFilter; label: string }> = [
   { value: 'message', label: '메시지' },
   { value: 'task', label: '작업' },
   { value: 'decision', label: '결정' },
+  { value: 'note', label: '문서' },
 ];
 
 const STATUS_OPTIONS: Array<{ value: TaskStatus; label: string }> = [
@@ -262,11 +264,19 @@ export default function Search({ me }: { me: Me }) {
     setChannelId('');
     setStatus('');
     setError('');
+    if (nextTab === 'bookmarks' && kind === 'note') {
+      setKind('all');
+    }
   };
 
   const handleKindChange = (nextKind: KindFilter) => {
     setKind(nextKind);
     if (nextKind === 'message') {
+      setStatus('');
+    }
+    if (nextKind === 'note') {
+      setServerId('');
+      setChannelId('');
       setStatus('');
     }
   };
@@ -384,7 +394,7 @@ export default function Search({ me }: { me: Me }) {
           <div className="stack">
             <span>유형</span>
             <div className="row" role="group" aria-label="유형 필터">
-              {KIND_OPTIONS.map((opt) => (
+              {KIND_OPTIONS.filter((opt) => tab === 'search' || opt.value !== 'note').map((opt) => (
                 <button
                   key={opt.value}
                   type="button"
@@ -398,7 +408,7 @@ export default function Search({ me }: { me: Me }) {
             </div>
           </div>
 
-          {tab === 'search' && kind !== 'message' && (
+          {tab === 'search' && kind !== 'message' && kind !== 'note' && (
             <div className="stack">
               <label htmlFor="search-status-select">작업 상태</label>
               <select
@@ -486,7 +496,7 @@ export default function Search({ me }: { me: Me }) {
           <div className="panel stack" role="status" aria-live="polite">
             <p className="muted" style={{ margin: 0 }}>
               {tab === 'search'
-                ? '조건에 맞는 메시지나 작업·결정이 없습니다.'
+                ? '조건에 맞는 메시지·작업·결정·문서가 없습니다.'
                 : '표시할 북마크가 없습니다. 검색 결과에서 항목을 북마크해 보세요.'}
             </p>
           </div>
@@ -495,19 +505,26 @@ export default function Search({ me }: { me: Me }) {
             {items.map((item) => {
               const key = itemKey(item);
               const isDecision = item.kind === 'task' && item.decision === true;
+              const isNote = item.kind === 'note';
               const isBusy = busyKey === key;
               const actorName = item.actor_display_name || item.actor_username || '알 수 없음';
               const assigneeName = item.assignee_display_name || item.assignee_username;
-              const channelHref = `#서버/${item.server_id}/${item.channel_id}`;
+              const itemHref = isNote
+                ? `#문서/${item.target_id}`
+                : `#서버/${item.server_id}/${item.channel_id}`;
 
               return (
-                <article key={item.bookmark_id ?? key} className="panel stack">
+                <article key={key} className="panel stack">
                   <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
                     <div className="row" style={{ alignItems: 'center' }}>
                       <span className="selected" style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', padding: '2px 8px', borderRadius: '6px' }}>
                         {item.kind === 'message' ? (
                           <>
                             <MessageSquare size={13} aria-hidden="true" /> 메시지
+                          </>
+                        ) : isNote ? (
+                          <>
+                            <FileText size={13} aria-hidden="true" /> 문서
                           </>
                         ) : isDecision ? (
                           <>
@@ -523,32 +540,45 @@ export default function Search({ me }: { me: Me }) {
                         <span className="muted">[{STATUS_LABELS[item.status]}]</span>
                       )}
                       <span className="muted">
-                        {item.server_name} / #{item.channel_name}
+                        {isNote
+                          ? '개인 문서'
+                          : `${item.server_name ?? ''} / #${item.channel_name ?? ''}`}
                         {item.project_name ? ` · ${item.project_name}` : ''}
                       </span>
                     </div>
 
-                    <button
-                      type="button"
-                      aria-pressed={item.bookmarked}
-                      aria-label={item.bookmarked ? '북마크 해제' : '북마크 추가'}
-                      className={item.bookmarked ? 'selected' : ''}
-                      disabled={isBusy}
-                      onClick={() => void handleToggleBookmark(item)}
-                    >
-                      {item.bookmarked ? (
-                        <>
-                          <BookmarkCheck size={14} aria-hidden="true" /> 북마크됨
-                        </>
-                      ) : (
-                        <>
-                          <Bookmark size={14} aria-hidden="true" /> 북마크
-                        </>
-                      )}
-                    </button>
+                    {!isNote && (
+                      <button
+                        type="button"
+                        aria-pressed={item.bookmarked}
+                        aria-label={item.bookmarked ? '북마크 해제' : '북마크 추가'}
+                        className={item.bookmarked ? 'selected' : ''}
+                        disabled={isBusy}
+                        onClick={() => void handleToggleBookmark(item)}
+                      >
+                        {item.bookmarked ? (
+                          <>
+                            <BookmarkCheck size={14} aria-hidden="true" /> 북마크됨
+                          </>
+                        ) : (
+                          <>
+                            <Bookmark size={14} aria-hidden="true" /> 북마크
+                          </>
+                        )}
+                      </button>
+                    )}
                   </div>
 
-                  {item.kind === 'task' ? (
+                  {isNote ? (
+                    <div className="stack">
+                      <h3 style={{ margin: 0 }}>{item.title}</h3>
+                      {item.snippet && (
+                        <p className="muted" style={{ margin: 0, whiteSpace: 'pre-wrap' }}>
+                          {item.snippet}
+                        </p>
+                      )}
+                    </div>
+                  ) : item.kind === 'task' ? (
                     <div className="stack">
                       <h3 style={{ margin: 0 }}>{item.title}</h3>
                       {item.snippet && (
@@ -570,8 +600,9 @@ export default function Search({ me }: { me: Me }) {
                       작성자: {actorName} · {formatDateTime(item.created_at)}
                       {item.message_seq !== null ? ` · #${item.message_seq}` : ''}
                     </span>
-                    <a href={channelHref} className="row" style={{ alignItems: 'center', gap: '4px' }}>
-                      채널로 이동 <ExternalLink size={13} aria-hidden="true" />
+                    <a href={itemHref} className="row" style={{ alignItems: 'center', gap: '4px' }}>
+                      {isNote ? '문서 열기' : '채널로 이동'}{' '}
+                      <ExternalLink size={13} aria-hidden="true" />
                     </a>
                   </div>
                 </article>
