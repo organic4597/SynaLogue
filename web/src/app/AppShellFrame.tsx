@@ -202,6 +202,7 @@ export function AppShellFrame({
   );
   const profileRef = useRef<HTMLDivElement>(null);
   const mobileMenuBtnRef = useRef<HTMLButtonElement>(null);
+  const mobileDrawerRef = useRef<HTMLDivElement>(null);
   const wasDrawerOpenRef = useRef(false);
   const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() =>
     typeof window !== "undefined" ? window.matchMedia("(max-width: 740px)").matches : false,
@@ -238,6 +239,39 @@ export function AppShellFrame({
       });
     }
     wasDrawerOpenRef.current = mobileDrawerOpen;
+  }, [mobileDrawerOpen]);
+
+  useEffect(() => {
+    if (!mobileDrawerOpen) return;
+    const drawer = mobileDrawerRef.current;
+    if (!drawer) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Tab") return;
+      const focusable = Array.from(
+        drawer.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ),
+      ).filter((el) => el.offsetParent !== null);
+      if (focusable.length === 0) {
+        e.preventDefault();
+        drawer.focus();
+        return;
+      }
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      const active = document.activeElement as HTMLElement | null;
+      if (e.shiftKey) {
+        if (!active || !drawer.contains(active) || active === first) {
+          e.preventDefault();
+          last.focus();
+        }
+      } else if (!active || !drawer.contains(active) || active === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener("keydown", onKeyDown, true);
+    return () => document.removeEventListener("keydown", onKeyDown, true);
   }, [mobileDrawerOpen]);
 
   const loadShellData = useCallback(() => {
@@ -834,7 +868,7 @@ export function AppShellFrame({
             if (e.target === e.currentTarget) setMobileDrawerOpen(false);
           }}
         >
-          <div className="mobile-drawer" role="dialog" aria-modal="true" aria-label="전체 메뉴">
+          <div className="mobile-drawer" ref={mobileDrawerRef} role="dialog" aria-modal="true" aria-label="전체 메뉴" tabIndex={-1}>
             <div className="row" style={{ justifyContent: "space-between" }}>
               <Brand />
               <button

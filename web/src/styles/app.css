@@ -2299,3 +2299,145 @@
     border-left: 3px solid var(--syna-border-strong);
   }
 }
+
+@layer app {
+  .version-panel-grid {
+    display: grid;
+    grid-template-columns: minmax(200px, 260px) minmax(0, 1fr);
+    gap: 0.75rem;
+  }
+
+  .version-panel-grid > * {
+    min-width: 0;
+  }
+
+  .version-panel-grid .row {
+    flex-wrap: wrap;
+  }
+
+  .version-diff {
+    font-family: var(--syna-font-mono);
+  }
+
+  .notifications-workspace {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-width: 0;
+  }
+
+  @media (max-width: 740px) {
+    .social-conversation-header {
+      max-height: none;
+      overflow: visible;
+      padding: 10px;
+      gap: 6px;
+    }
+
+    .social-conversation-header > .row:first-child {
+      align-items: flex-start;
+      gap: 6px;
+    }
+
+    .social-conversation-header h3 {
+      margin: 0;
+      font-size: 1rem;
+    }
+
+    .social-conversation-header [aria-label="현재 참여자 목록"],
+    .social-conversation-header [aria-label="초대 대기 목록"] {
+      flex-wrap: nowrap;
+      overflow-x: auto;
+      white-space: nowrap;
+      scrollbar-width: none;
+      font-size: 0.76rem;
+      padding-bottom: 2px;
+    }
+
+    .social-conversation-header [aria-label="현재 참여자 목록"] > span,
+    .social-conversation-header [aria-label="초대 대기 목록"] > span {
+      flex: 0 0 auto;
+    }
+
+    .social-composer {
+      padding: 8px;
+      gap: 6px;
+    }
+
+    .social-composer label {
+      gap: 0;
+    }
+
+    .social-composer label > span {
+      display: none;
+    }
+
+    .social-composer textarea {
+      min-height: 44px;
+      max-height: 96px;
+    }
+
+    .social-composer > .row > span.muted {
+      display: none;
+    }
+
+    .version-panel-grid {
+      grid-template-columns: 1fr;
+    }
+
+    .version-panel-grid [role="listbox"] {
+      max-height: 160px !important;
+    }
+
+    .version-panel-grid .version-detail-head {
+      align-items: flex-start;
+    }
+
+    .version-panel-grid .version-detail-head > .row {
+      width: 100%;
+    }
+
+    .version-panel-grid .version-detail-head button {
+      flex: 1 1 auto;
+      justify-content: center;
+      white-space: normal;
+    }
+
+    .version-panel-grid .version-diff {
+      max-height: 220px !important;
+    }
+
+    .shell-main:has(.notifications-workspace) {
+      height: calc(100dvh - 57px - env(safe-area-inset-bottom, 0px));
+      min-height: 0;
+      overflow: hidden;
+    }
+
+    .shell-main:has(.notifications-workspace) > .canvas {
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      overflow: hidden;
+      padding-bottom: 12px;
+    }
+
+    .notifications-workspace {
+      flex: 1;
+      min-height: 0;
+    }
+
+    .notifications-workspace > section {
+      display: flex;
+      flex: 1;
+      flex-direction: column;
+      min-height: 0;
+    }
+
+    .notifications-workspace [role="feed"] {
+      flex: 1;
+      min-height: 0;
+      max-height: none;
+      overflow-y: auto;
+    }
+  }
+}

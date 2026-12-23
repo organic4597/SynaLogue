@@ -56,6 +56,7 @@ import {
   Maximize2,
   Minimize2,
   MoreHorizontal,
+  Paperclip,
   Pencil,
   Plus,
   RefreshCw,
@@ -63,6 +64,7 @@ import {
   Save,
   Search,
   Send,
+  Share2,
   Trash2,
   Unlock,
   Upload,
@@ -1491,9 +1493,39 @@ export default function Editor({ me }: { me: Me }) {
   const importNewInputRef = useRef<HTMLInputElement | null>(null);
   const importReplaceInputRef = useRef<HTMLInputElement | null>(null);
   const optionsMenuRef = useRef<HTMLDetailsElement | null>(null);
+  const outlinePanelRef = useRef<HTMLElement | null>(null);
+  const linksPanelRef = useRef<HTMLDivElement | null>(null);
   const closeOptionsMenu = useCallback(() => {
     if (optionsMenuRef.current) optionsMenuRef.current.open = false;
   }, []);
+  const jumpToExtras = useCallback((id: string) => {
+    closeOptionsMenu();
+    window.requestAnimationFrame(() => {
+      const target = document.getElementById(id);
+      if (!target) return;
+      const details = target.closest('details');
+      if (details) details.open = true;
+      target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      target.focus({ preventScroll: true });
+    });
+  }, [closeOptionsMenu]);
+  useEffect(() => {
+    if (!outlineOpen && !linksPanelOpen) return;
+    if (outlineOpen) outlinePanelRef.current?.focus();
+    else linksPanelRef.current?.focus();
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (outlineOpen) setOutlineOpen(false);
+      if (linksPanelOpen) setLinksPanelOpen(false);
+      window.requestAnimationFrame(() => {
+        optionsMenuRef.current?.querySelector<HTMLElement>('summary')?.focus();
+      });
+    };
+    document.addEventListener('keydown', onKeyDown, true);
+    return () => document.removeEventListener('keydown', onKeyDown, true);
+  }, [outlineOpen, linksPanelOpen]);
   useEffect(() => {
     const onPointerDown = (e: MouseEvent) => {
       const el = optionsMenuRef.current;
@@ -3429,7 +3461,25 @@ export default function Editor({ me }: { me: Me }) {
         </div>
 
         {/* Sidebar filter tabs */}
-        <div className="row" role="tablist" aria-label="문서 분류" style={{ gap: '0.25rem' }}>
+        <div
+          className="row"
+          role="tablist"
+          aria-label="문서 분류"
+          style={{ gap: '0.25rem' }}
+          onKeyDown={(e) => {
+            const keys = ['active', 'shared', 'trash'] as const;
+            const current = keys.indexOf(sidebarTab);
+            let next = current;
+            if (e.key === 'ArrowRight') next = (current + 1) % keys.length;
+            else if (e.key === 'ArrowLeft') next = (current - 1 + keys.length) % keys.length;
+            else if (e.key === 'Home') next = 0;
+            else if (e.key === 'End') next = keys.length - 1;
+            else return;
+            e.preventDefault();
+            setSidebarTab(keys[next]);
+            document.getElementById(`sidebar-tab-${keys[next]}`)?.focus();
+          }}
+        >
           {(
             [
               ['active', `전체 (${sidebarCounts.active})`],
@@ -3439,9 +3489,11 @@ export default function Editor({ me }: { me: Me }) {
           ).map(([tabKey, label]) => (
             <button
               key={tabKey}
+              id={`sidebar-tab-${tabKey}`}
               type="button"
               role="tab"
               aria-selected={sidebarTab === tabKey}
+              tabIndex={sidebarTab === tabKey ? 0 : -1}
               className={sidebarTab === tabKey ? 'selected' : ''}
               onClick={() => setSidebarTab(tabKey)}
               style={{ flex: 1, fontSize: '0.78rem', padding: '0.3rem 0.4rem' }}
@@ -3980,6 +4032,19 @@ export default function Editor({ me }: { me: Me }) {
                         <span>링크 ({outgoingLinks.length}/{backlinks.length})</span>
                       </button>
 
+                      <button type="button" onClick={() => jumpToExtras('note-attachments-section')}>
+                        <Paperclip size={14} aria-hidden="true" />
+                        <span>첨부파일로 이동</span>
+                      </button>
+                      <button type="button" onClick={() => jumpToExtras('note-shares-section')}>
+                        <Share2 size={14} aria-hidden="true" />
+                        <span>공유 관리로 이동</span>
+                      </button>
+                      <button type="button" onClick={() => jumpToExtras('note-proposals-section')}>
+                        <Link2 size={14} aria-hidden="true" />
+                        <span>수정 제안으로 이동</span>
+                      </button>
+
                       {selectedNote.owner && (
                         <button
                           type="button"
@@ -4286,7 +4351,7 @@ export default function Editor({ me }: { me: Me }) {
             )}
 
             {outlineOpen && (
-              <nav className="writing-outline" aria-label="문서 목차">
+              <nav className="writing-outline" aria-label="문서 목차" ref={outlinePanelRef} tabIndex={-1}>
                 <div className="writing-outline-head">
                   <strong>목차</strong>
                   <button
@@ -4460,7 +4525,7 @@ export default function Editor({ me }: { me: Me }) {
 
             {/* Wiki Links & Backlinks Panel */}
             {linksPanelOpen && (
-              <div className="panel stack" style={{ padding: '0.75rem', gap: '0.75rem' }}>
+              <div className="panel stack link-panel" ref={linksPanelRef} tabIndex={-1} style={{ padding: '0.75rem', gap: '0.75rem' }}>
                 <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
                   <strong style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
                     <Link2 size={15} aria-hidden="true" />
@@ -4571,13 +4636,7 @@ export default function Editor({ me }: { me: Me }) {
                 ) : versions.length === 0 ? (
                   <p className="muted">저장된 이전 버전이 없습니다.</p>
                 ) : (
-                  <div
-                    style={{
-                      display: 'grid',
-                      gridTemplateColumns: 'minmax(200px, 260px) 1fr',
-                      gap: '0.75rem',
-                    }}
-                  >
+                  <div className="version-panel-grid">
                     <div
                       className="stack scroll"
                       style={{ maxHeight: '300px', gap: '0.3rem' }}
@@ -4622,7 +4681,7 @@ export default function Editor({ me }: { me: Me }) {
                     {selectedCompareVersionObj && versionDiff && (
                       <div className="stack" style={{ minWidth: 0, gap: '0.5rem' }}>
                         <div
-                          className="row"
+                          className="row version-detail-head"
                           style={{ justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}
                         >
                           <span style={{ fontSize: '0.85rem' }}>
@@ -4666,12 +4725,12 @@ export default function Editor({ me }: { me: Me }) {
                         )}
 
                         <div
-                          className="scroll"
+                          className="scroll version-diff"
                           style={{
                             maxHeight: '260px',
                             border: '1px solid var(--syna-border)',
                             borderRadius: '6px',
-                            fontFamily: 'monospace',
+                            fontFamily: 'var(--syna-font-mono)',
                             fontSize: '0.8rem',
                           }}
                         >

@@ -796,7 +796,7 @@ export default function Extras({ me, note, refresh, proposalRevision }: ExtrasPr
   return (
     <aside className="stack" aria-label="노트 부가 기능">
       {/* 1. Attachments Section */}
-      <section className="panel stack" aria-labelledby={`${attPanelId}-btn`}>
+      <section id="note-attachments-section" tabIndex={-1} className="panel stack" aria-labelledby={`${attPanelId}-btn`}>
         <div className="row" style={{ alignItems: 'center', justifyContent: 'space-between' }}>
           <button
             id={`${attPanelId}-btn`}
@@ -1069,7 +1069,7 @@ export default function Extras({ me, note, refresh, proposalRevision }: ExtrasPr
       </section>
 
       {/* 2. Shares Section (UI for existing /notes/{id}/shares API) */}
-      <section className="panel stack" aria-labelledby={`${sharePanelId}-btn`}>
+      <section id="note-shares-section" tabIndex={-1} className="panel stack" aria-labelledby={`${sharePanelId}-btn`}>
         <div className="row" style={{ alignItems: 'center', justifyContent: 'space-between' }}>
           <button
             id={`${sharePanelId}-btn`}
@@ -1281,7 +1281,7 @@ export default function Extras({ me, note, refresh, proposalRevision }: ExtrasPr
       </section>
 
       {/* 3. Proposals Review Section (UI for existing /notes/{id}/proposals API) */}
-      <section className="panel stack" aria-labelledby={`${propPanelId}-btn`}>
+      <section id="note-proposals-section" tabIndex={-1} className="panel stack" aria-labelledby={`${propPanelId}-btn`}>
         <div className="row" style={{ alignItems: 'center', justifyContent: 'space-between' }}>
           <button
             id={`${propPanelId}-btn`}

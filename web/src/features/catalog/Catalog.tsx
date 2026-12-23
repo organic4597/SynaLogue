@@ -409,6 +409,52 @@ export default function Catalog({ me }: { me: Me }) {
     setFilters((prev) => ({ ...prev, ...patch }));
   };
 
+  const activeFilterChips: Array<{ key: string; label: string; clear: () => void }> = [];
+  if (filters.status) {
+    activeFilterChips.push({
+      key: 'status',
+      label: `상태: ${STATUS_LABELS[filters.status]}`,
+      clear: () => updateFilters({ status: '' }),
+    });
+  }
+  if (filters.tag) {
+    activeFilterChips.push({
+      key: 'tag',
+      label: `태그: #${filters.tag}`,
+      clear: () => updateFilters({ tag: '' }),
+    });
+  }
+  if (filters.due !== 'all') {
+    activeFilterChips.push({
+      key: 'due',
+      label: `마감일: ${DUE_LABELS[filters.due]}`,
+      clear: () => updateFilters({ due: 'all' }),
+    });
+  }
+  if (filters.folderScope) {
+    activeFilterChips.push({
+      key: 'folder',
+      label: `폴더: ${filters.folderScope === '__root__' ? '최상위' : filters.folderScope}`,
+      clear: () => updateFilters({ folderScope: '' }),
+    });
+  }
+  if (filters.includeTrashed) {
+    activeFilterChips.push({
+      key: 'trashed',
+      label: '휴지통 포함',
+      clear: () => updateFilters({ includeTrashed: false }),
+    });
+  }
+  const clearFilters = () =>
+    updateFilters({
+      q: '',
+      status: '',
+      tag: '',
+      due: 'all',
+      folderScope: '',
+      includeTrashed: false,
+    });
+
   const toggleFolder = (folderPath: string) => {
     setExpanded((prev) => {
       const next = new Set(prev);
@@ -1204,6 +1250,25 @@ export default function Catalog({ me }: { me: Me }) {
           휴지통 포함
         </label>
       </div>
+
+      {activeFilterChips.length > 0 && (
+        <div className="cat-active-filters" role="group" aria-label="활성 필터">
+          {activeFilterChips.map((chip) => (
+            <button
+              key={chip.key}
+              type="button"
+              className="cat-filter-chip"
+              onClick={chip.clear}
+              aria-label={`${chip.label} 해제`}
+            >
+              {chip.label} <span aria-hidden="true">×</span>
+            </button>
+          ))}
+          <button type="button" className="cat-toolbar-btn" onClick={clearFilters}>
+            <RotateCcw size={13} aria-hidden="true" /> 필터 초기화
+          </button>
+        </div>
+      )}
 
       {filters.folderScope && (
         <div className="cat-scope-bar">

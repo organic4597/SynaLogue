@@ -4,8 +4,10 @@
     color-scheme: light;
     --syna-font-sans: "Pretendard Variable", "Pretendard", Inter, var(--font-family-body, system-ui),
       "Apple SD Gothic Neo", "Malgun Gothic", -apple-system, BlinkMacSystemFont, sans-serif;
-    --syna-font-serif: "Noto Serif KR", "Nanum Myeongjo", "AppleMyungjo", "Batang", Georgia, "Times New Roman", serif;
-    --syna-font-mono: "JetBrains Mono Variable", "JetBrains Mono", var(--font-family-code, ui-monospace),
+    --syna-font-serif: "Noto Serif KR", "Nanum Myeongjo", "AppleMyungjo", "Batang", "Pretendard Variable",
+      "Pretendard", "Apple SD Gothic Neo", "Malgun Gothic", Georgia, "Times New Roman", serif;
+    --syna-font-mono: "JetBrains Mono Variable", "JetBrains Mono", "Pretendard Variable", "Pretendard",
+      "Apple SD Gothic Neo", "Malgun Gothic", var(--font-family-code, ui-monospace),
       SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
     /* Loadstar / Linear Bento Light Palette */

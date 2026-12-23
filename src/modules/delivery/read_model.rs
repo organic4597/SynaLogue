@@ -100,7 +100,7 @@ friend_items AS (
         NULL::text AS body,
         fr.status AS status,
         coalesce(uuid_extract_timestamp(fr.id), to_timestamp(0)) AS occurred_at,
-        '#대화'::text AS link
+        '#대화?tab=friends'::text AS link
     FROM app.social_friend_requests fr
     WHERE fr.recipient_id = app.current_user_id()
       AND lower(fr.status) = 'pending'
@@ -120,7 +120,7 @@ social_message_items AS (
         left(m.body, 200) AS body,
         NULL::text AS status,
         m.created_at::timestamptz AS occurred_at,
-        '#대화'::text AS link
+        ('#대화/' || m.conversation_id::text) AS link
     FROM app.social_messages m
     JOIN app.social_conversations c
       ON c.id = m.conversation_id
@@ -142,7 +142,7 @@ group_invite_items AS (
         NULL::text AS body,
         m.status AS status,
         m.updated_at::timestamptz AS occurred_at,
-        '#대화'::text AS link
+        ('#대화/' || c.id::text) AS link
     FROM app.social_conversation_members m
     JOIN app.social_conversations c
       ON c.id = m.conversation_id
@@ -161,7 +161,7 @@ friend_accept_items AS (
         NULL::text AS body,
         fr.status AS status,
         coalesce(fr.responded_at, fr.created_at)::timestamptz AS occurred_at,
-        '#대화'::text AS link
+        ('#대화?peer=' || fr.recipient_id::text) AS link
     FROM app.social_friend_requests fr
     WHERE fr.sender_id = app.current_user_id()
       AND fr.status = 'accepted'

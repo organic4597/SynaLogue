@@ -107,6 +107,26 @@
   font-size: 0.82rem;
 }
 
+.cat-active-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.cat-filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 30px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--syna-border-strong);
+  background: var(--syna-bg-subtle);
+  color: var(--syna-ink-secondary);
+  font-size: 0.8rem;
+}
+
 .cat-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 320px;
@@ -396,6 +416,50 @@
   padding: 5px 8px;
   border-radius: 6px;
   word-break: break-all;
+}
+
+@media (max-width: 740px) {
+  .cat-tree-row.is-file {
+    flex-wrap: wrap;
+    row-gap: 4px;
+    align-items: flex-start;
+    padding-top: 6px;
+    padding-bottom: 6px;
+  }
+
+  .cat-tree-row.is-file .cat-tree-file-icon {
+    margin-top: 4px;
+  }
+
+  .cat-tree-row.is-file .cat-tree-name {
+    flex: 1 1 calc(100% - 30px);
+    min-width: 60px;
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    overflow-wrap: anywhere;
+  }
+
+  .cat-tree-row.is-file .cat-tree-meta {
+    flex: 1 0 calc(100% - 26px);
+    margin-left: 21px;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+  }
+
+  .cat-tree-row.is-file .cat-tree-date {
+    min-width: 0;
+    text-align: left;
+  }
+
+  .cat-tree-row.is-file .cat-row-quick-btn {
+    opacity: 1;
+    width: 44px;
+    height: 44px;
+    min-width: 44px !important;
+    min-height: 44px !important;
+    margin-left: auto;
+  }
 }
 
 /* Right-click Context Menu */
