@@ -1504,6 +1504,8 @@ export default function Editor({ me }: { me: Me }) {
 
   const selectedIdRef = useRef<string | null>(null);
   const selectedNoteRef = useRef<Note | null>(null);
+  const editingNoteRef = useRef<Note | null>(null);
+  const skipNextHashFlushRef = useRef(false);
   const leaseRef = useRef<EditLease | null>(null);
   const titleRef = useRef('');
   const bodyRef = useRef('');
@@ -1911,6 +1913,11 @@ export default function Editor({ me }: { me: Me }) {
       const parts = decodeURIComponent(location.hash.slice(1)).split('/');
       if (parts[0] === '문서' && parts[1]) {
         const nextId = parts[1];
+        if (skipNextHashFlushRef.current) {
+          skipNextHashFlushRef.current = false;
+          setSelectedId(nextId);
+          return;
+        }
         void flushSaveRef.current().finally(() => {
           setSelectedId(nextId);
         });
@@ -2008,8 +2015,9 @@ export default function Editor({ me }: { me: Me }) {
       manual?: boolean;
       forceText?: { title: string; body: string };
       flush?: boolean;
+      noteOverride?: Note;
     }) => {
-      const note = selectedNoteRef.current;
+      const note = options?.noteOverride ?? selectedNoteRef.current;
       saveSucceededRef.current = false;
       if (!note || !note.can_edit || note.trashed) return;
 
@@ -2118,6 +2126,7 @@ export default function Editor({ me }: { me: Me }) {
         setAllNotes((prev) => prev.map((n) => (n.id === mergedUpdated.id ? mergedUpdated : n)));
         if (selectedIdRef.current === mergedUpdated.id) {
           selectedNoteRef.current = mergedUpdated;
+          editingNoteRef.current = mergedUpdated;
         }
 
         setByteMetaMap((prev) => {
@@ -2199,6 +2208,7 @@ export default function Editor({ me }: { me: Me }) {
 
     const note = selectedNote;
     if (!note) {
+      editingNoteRef.current = null;
       setTitle('');
       setBody('');
       syncEditorContent('');
@@ -2225,6 +2235,7 @@ export default function Editor({ me }: { me: Me }) {
             body: hydrated.body,
           });
           selectedNoteRef.current = hydrated;
+          editingNoteRef.current = hydrated;
           setNotes((prev) => prev.map((n) => (n.id === hydrated.id ? hydrated : n)));
           setAllNotes((prev) => prev.map((n) => (n.id === hydrated.id ? hydrated : n)));
           const fullAnalyzed = analyzeTextFormat(hydrated.body);
@@ -2270,6 +2281,7 @@ export default function Editor({ me }: { me: Me }) {
     }
 
     setLoadingBody(false);
+    editingNoteRef.current = note;
     const analyzed = analyzeTextFormat(note.body);
     setTitle(note.title);
     setBody(analyzed.text);
@@ -2402,6 +2414,8 @@ export default function Editor({ me }: { me: Me }) {
     void performSave({ manual: true });
   };
   flushSaveRef.current = async () => {
+    const noteAtStart = editingNoteRef.current;
+    if (!noteAtStart) return;
     if (autosaveTimerRef.current) {
       clearTimeout(autosaveTimerRef.current);
       autosaveTimerRef.current = null;
@@ -2409,9 +2423,26 @@ export default function Editor({ me }: { me: Me }) {
     const currentBody = viewRef.current?.state.doc.toString() ?? bodyRef.current;
     await performSave({
       flush: true,
+      noteOverride: noteAtStart,
       forceText: { title: titleRef.current, body: currentBody },
     });
   };
+
+  const selectNoteWithFlush = useCallback((nextId: string | null) => {
+    if (!nextId) {
+      setSelectedId(null);
+      return;
+    }
+    if (nextId !== selectedIdRef.current) {
+      void flushSaveRef.current();
+    }
+    setSelectedId(nextId);
+    const nextHash = `문서/${nextId}`;
+    if (decodeURIComponent(location.hash.slice(1)) !== nextHash) {
+      skipNextHashFlushRef.current = true;
+      location.hash = nextHash;
+    }
+  }, []);
 
   // Cursor / selection movement only refreshes activity timestamp (never acquires a lease)
   onUserActivityRef.current = () => {
@@ -2732,8 +2763,7 @@ export default function Editor({ me }: { me: Me }) {
           newNoteId.current = created.id;
           setViewMode('edit');
         }
-        setSelectedId(created.id);
-        location.hash = `문서/${created.id}`;
+        selectNoteWithFlush(created.id);
         setNotice(`새 문서 "${created.title}"을(를) 만들었습니다.`);
         return created;
       } catch (err) {
@@ -2781,7 +2811,7 @@ export default function Editor({ me }: { me: Me }) {
       await load();
       if (!trashed) {
         setSidebarTab('active');
-        setSelectedId(note.id);
+        selectNoteWithFlush(note.id);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : '휴지통 처리에 실패했습니다.');
@@ -2944,8 +2974,7 @@ export default function Editor({ me }: { me: Me }) {
       const found = resolveWikiTarget(wikiLookupRef.current, target);
       if (found) {
         setSidebarTab(found.trashed ? 'trash' : 'active');
-        setSelectedId(found.id);
-        location.hash = `문서/${found.id}`;
+        selectNoteWithFlush(found.id);
         if (found.vault_path) {
           const parts = found.vault_path.split('/');
           if (parts.length > 1) {
@@ -2963,7 +2992,8 @@ export default function Editor({ me }: { me: Me }) {
       const targetParts = target.split('/').filter(Boolean);
       const cleanName =
         targetParts[targetParts.length - 1]?.replace(/\.md$/i, '').trim() || target.trim();
-      const targetFolder = targetParts.slice(0, -1).join('/');
+      const targetFolder =
+        targetParts.length > 1 ? targetParts.slice(0, -1).join('/') : undefined;
       const created = await createNote(
         cleanName,
         `# ${cleanName}\n\n`,
@@ -3016,7 +3046,16 @@ export default function Editor({ me }: { me: Me }) {
       return;
     }
 
+    if (
+      !window.confirm(
+        `현재 서버 v${fresh.version}에 복구 초안(기준 v${currentConflict.baseVersion})을 덮어씁니다. 최신 서버 변경이 사라질 수 있습니다. 계속할까요?`,
+      )
+    ) {
+      return;
+    }
+
     selectedNoteRef.current = fresh;
+    editingNoteRef.current = fresh;
     setNotes((prev) => prev.map((n) => (n.id === fresh.id ? fresh : n)));
     setAllNotes((prev) => prev.map((n) => (n.id === fresh.id ? fresh : n)));
 
@@ -3070,6 +3109,7 @@ export default function Editor({ me }: { me: Me }) {
     }
 
     selectedNoteRef.current = fresh;
+    editingNoteRef.current = fresh;
     setNotes((prev) => prev.map((n) => (n.id === fresh.id ? fresh : n)));
     setAllNotes((prev) => prev.map((n) => (n.id === fresh.id ? fresh : n)));
     const analyzed = analyzeTextFormat(fresh.body);
@@ -3338,8 +3378,7 @@ export default function Editor({ me }: { me: Me }) {
             conflictPrefix={CONFLICT_PREFIX}
             externalExpandFolder={expandFolderTarget}
             onSelectNote={(n) => {
-              location.hash = `문서/${n.id}`;
-              setSelectedId(n.id);
+              selectNoteWithFlush(n.id);
               closeMobileDrawer();
             }}
           />
@@ -4367,7 +4406,7 @@ export default function Editor({ me }: { me: Me }) {
                           <button
                             key={bl.note.id}
                             type="button"
-                            onClick={() => setSelectedId(bl.note.id)}
+                            onClick={() => selectNoteWithFlush(bl.note.id)}
                             className="panel stack"
                             style={{ textAlign: 'left', padding: '0.45rem 0.6rem', gap: '0.2rem' }}
                           >
