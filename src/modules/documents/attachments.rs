@@ -318,6 +318,17 @@ async fn upload_attachment(
     if over_quota(quota, actual_bytes) {
         return Err(conflict("저장 용량 한도를 초과했습니다."));
     }
+    let duplicate_name: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM app.team_files WHERE server_id = $1 AND message_id = $2 AND channel_id IS NULL AND filename = $3)",
+    )
+    .bind(access.vault_id)
+    .bind(note_id)
+    .bind(&filename)
+    .fetch_one(&mut *tx)
+    .await?;
+    if duplicate_name {
+        return Err(conflict("같은 이름의 첨부파일이 이미 있습니다."));
+    }
     let inserted = sqlx::query(
         "WITH ins AS (INSERT INTO app.team_files (server_id, channel_id, message_id, uploader_id, filename, content_type, size_bytes, sha256, data) VALUES ($1, NULL, $2, $3, $4, $5, $6, encode(sha256($7), 'hex'), $7) RETURNING id, message_id, filename, content_type, size_bytes, created_at, uploader_id) SELECT ins.id, jsonb_build_object('id', ins.id, 'note_id', ins.message_id, 'filename', ins.filename, 'content_type', ins.content_type, 'size_bytes', ins.size_bytes, 'created_at', ins.created_at, 'uploader_username', p.username, 'uploader_display_name', p.display_name) AS attachment FROM ins LEFT JOIN app.user_profiles p ON p.user_id = ins.uploader_id",
     ).bind(access.vault_id).bind(note_id).bind(uid).bind(&filename).bind(&content_type).bind(actual_bytes).bind(data.as_slice())

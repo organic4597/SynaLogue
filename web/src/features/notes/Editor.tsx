@@ -1329,6 +1329,7 @@ export default function Editor({ me }: { me: Me }) {
   const [allNotes, setAllNotes] = useState<Note[]>([]);
   const [notes, setNotes] = useState<Note[]>([]);
   const [searchQ, setSearchQ] = useState('');
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>('active');
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
@@ -1351,6 +1352,9 @@ export default function Editor({ me }: { me: Me }) {
 
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [conflictOpen, setConflictOpen] = useState(false);
+  const [conflictResolving, setConflictResolving] = useState(false);
+  const [conflictServer, setConflictServer] = useState<Note | null>(null);
+  const [conflictServerError, setConflictServerError] = useState(false);
 
   const [versionsOpen, setVersionsOpen] = useState(false);
   const [versionsLoading, setVersionsLoading] = useState(false);
@@ -1735,6 +1739,27 @@ export default function Editor({ me }: { me: Me }) {
     if (!selectedNote || !currentConflictRaw) return null;
     return parseConflictDraft(currentConflictRaw, selectedNote.title);
   }, [selectedNote, currentConflictRaw]);
+
+  useEffect(() => {
+    if (!selectedNote || !currentConflictRaw) {
+      setConflictServer(null);
+      setConflictServerError(false);
+      return;
+    }
+    let cancelled = false;
+    setConflictServer(null);
+    setConflictServerError(false);
+    void api<Note>(`/notes/${encodeURIComponent(selectedNote.id)}`)
+      .then((fresh) => {
+        if (!cancelled && selectedIdRef.current === fresh.id) setConflictServer(fresh);
+      })
+      .catch(() => {
+        if (!cancelled) setConflictServerError(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [currentConflictRaw, selectedNote?.id, selectedNote?.version]);
 
   const syncEditorContent = useCallback((nextText: string) => {
     const view = viewRef.current;
@@ -2150,6 +2175,7 @@ export default function Editor({ me }: { me: Me }) {
         const stillDirty =
           titleRef.current !== updated.title || bodyRef.current !== latestNormalized;
         setSaveStatus(stillDirty ? 'dirty' : 'saved');
+        window.dispatchEvent(new Event('profile-updated'));
         if (options?.flush && selectedIdRef.current !== note.id) {
           void releaseLeaseApi(note.id, activeLease);
         }
@@ -2892,24 +2918,27 @@ export default function Editor({ me }: { me: Me }) {
 
   const toggleFormatOption = (kind: 'bom' | 'eol') => {
     if (!selectedNote) return;
-    setByteMetaMap((prev) => {
-      const cur = prev[selectedNote.id] ?? {
-        rawBytes: null,
-        originalNormalized: body,
-        hasBom: false,
-        lineEnding: 'lf' as const,
-      };
-      return {
-        ...prev,
-        [selectedNote.id]: {
-          ...cur,
-          rawBytes: null, // User explicitly altered format
-          hasBom: kind === 'bom' ? !cur.hasBom : cur.hasBom,
-          lineEnding:
-            kind === 'eol' ? (cur.lineEnding === 'crlf' ? 'lf' : 'crlf') : cur.lineEnding,
-        },
-      };
-    });
+    const cur = byteMetaMap[selectedNote.id] ?? {
+      rawBytes: null,
+      originalNormalized: body,
+      hasBom: false,
+      lineEnding: 'lf' as const,
+    };
+    const next = {
+      ...cur,
+      rawBytes: null, // User explicitly altered format
+      hasBom: kind === 'bom' ? !cur.hasBom : cur.hasBom,
+      lineEnding:
+        kind === 'eol' ? (cur.lineEnding === 'crlf' ? 'lf' : 'crlf') : cur.lineEnding,
+    };
+    setByteMetaMap((prev) => ({ ...prev, [selectedNote.id]: next }));
+    setSaveStatus('dirty');
+    scheduleAutosave();
+    setNotice(
+      kind === 'bom'
+        ? `UTF-8 BOM을 ${next.hasBom ? '켰습니다' : '껐습니다'}. 저장·내보내기에 적용됩니다.`
+        : `줄바꿈 형식을 ${next.lineEnding.toUpperCase()}로 변경했습니다. 저장·내보내기에 적용됩니다.`,
+    );
   };
 
   const loadVersions = useCallback(async (noteId: string) => {
@@ -3034,7 +3063,7 @@ export default function Editor({ me }: { me: Me }) {
 
   // Conflict resolution actions
   const handleResolveOverwrite = async () => {
-    if (!selectedNote || !currentConflict) return;
+    if (!selectedNote || !currentConflict || conflictResolving) return;
     const noteId = selectedNote.id;
     setError(null);
     await load();
@@ -3054,34 +3083,44 @@ export default function Editor({ me }: { me: Me }) {
       return;
     }
 
-    selectedNoteRef.current = fresh;
-    editingNoteRef.current = fresh;
-    setNotes((prev) => prev.map((n) => (n.id === fresh.id ? fresh : n)));
-    setAllNotes((prev) => prev.map((n) => (n.id === fresh.id ? fresh : n)));
+    setConflictResolving(true);
+    try {
+      selectedNoteRef.current = fresh;
+      editingNoteRef.current = fresh;
+      setNotes((prev) => prev.map((n) => (n.id === fresh.id ? fresh : n)));
+      setAllNotes((prev) => prev.map((n) => (n.id === fresh.id ? fresh : n)));
 
-    const normalized = analyzeTextFormat(currentConflict.body).text;
-    titleRef.current = currentConflict.title;
-    bodyRef.current = normalized;
-    setTitle(currentConflict.title);
-    setBody(normalized);
-    syncEditorContent(normalized);
+      const normalized = analyzeTextFormat(currentConflict.body).text;
+      titleRef.current = currentConflict.title;
+      bodyRef.current = normalized;
+      setTitle(currentConflict.title);
+      setBody(normalized);
+      syncEditorContent(normalized);
 
-    if (!fresh.approval_required && !leaseRef.current) {
-      const acquired = await acquireLease(fresh);
-      if (!acquired) return;
+      if (!fresh.approval_required && !leaseRef.current) {
+        const acquired = await acquireLease(fresh);
+        if (!acquired) {
+          setError(
+            '다른 세션이 편집 잠금을 보유 중입니다. 잠금이 해제된 뒤 다시 시도해 주세요. 충돌 초안은 유지됩니다.',
+          );
+          return;
+        }
+      }
+      await performSave({
+        manual: true,
+        forceText: { title: currentConflict.title, body: normalized },
+      });
+      if (!saveSucceededRef.current) {
+        setError('복구 초안을 최신 버전에 저장하지 못했습니다. 초안을 유지합니다.');
+        return;
+      }
+      await deleteConflictDraft(noteId);
+      await load();
+      if (versionsOpen) await loadVersions(noteId);
+      setNotice('복구 초안을 최신 버전에 반영하고 초안을 정리했습니다.');
+    } finally {
+      setConflictResolving(false);
     }
-    await performSave({
-      manual: true,
-      forceText: { title: currentConflict.title, body: normalized },
-    });
-    if (!saveSucceededRef.current) {
-      setError('복구 초안을 최신 버전에 저장하지 못했습니다. 초안을 유지합니다.');
-      return;
-    }
-    await deleteConflictDraft(noteId);
-    await load();
-    if (versionsOpen) await loadVersions(noteId);
-    setNotice('복구 초안을 최신 버전에 반영하고 초안을 정리했습니다.');
   };
 
   const handleResolveSaveAsNew = async () => {
@@ -3192,11 +3231,11 @@ export default function Editor({ me }: { me: Me }) {
   }, [selectedCompareVersionObj, body]);
 
   const conflictDiff = useMemo(() => {
-    if (!currentConflict || !selectedNote) return null;
-    const srv = analyzeTextFormat(selectedNote.body).text;
+    if (!currentConflict || !conflictServer) return null;
+    const srv = analyzeTextFormat(conflictServer.body).text;
     const drf = analyzeTextFormat(currentConflict.body).text;
     return computeLineDiff(srv, drf);
-  }, [currentConflict, selectedNote]);
+  }, [currentConflict, conflictServer]);
 
   const docStats = useMemo(() => {
     const lines = body ? body.split('\n').length : 0;
@@ -3321,16 +3360,46 @@ export default function Editor({ me }: { me: Me }) {
             style={{ position: 'absolute', left: '0.55rem', pointerEvents: 'none', opacity: 0.6 }}
           />
           <input
+            ref={searchInputRef}
             type="search"
+            id="document-search-input"
+            name="q"
             value={searchQ}
             onChange={(e) => handleSearchChange(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter') void load(searchQ);
+              if (e.key === 'Escape' && searchQ) {
+                e.preventDefault();
+                e.stopPropagation();
+                handleSearchChange('');
+              }
             }}
             placeholder="문서 제목/내용 검색..."
             aria-label="문서 검색"
-            style={{ width: '100%', paddingLeft: '1.8rem' }}
+            style={{ width: '100%', paddingLeft: '1.8rem', paddingRight: '1.8rem' }}
           />
+          {searchQ && (
+            <button
+              type="button"
+              aria-label="문서 검색어 지우기"
+              onClick={() => {
+                handleSearchChange('');
+                searchInputRef.current?.focus();
+              }}
+              style={{
+                position: 'absolute',
+                right: '0.35rem',
+                minHeight: 0,
+                minWidth: 0,
+                padding: '0.2rem',
+                border: 0,
+                background: 'transparent',
+                boxShadow: 'none',
+              }}
+            >
+              <X size={14} aria-hidden="true" />
+            </button>
+          )}
         </div>
 
         {/* Sidebar filter tabs */}
@@ -3613,9 +3682,11 @@ export default function Editor({ me }: { me: Me }) {
                     <button
                       type="button"
                       className="primary"
+                      disabled={conflictResolving}
+                      aria-busy={conflictResolving}
                       onClick={() => void handleResolveOverwrite()}
                     >
-                      내 초안으로 최신 버전에 저장
+                      {conflictResolving ? '최신 버전에 저장 중...' : '내 초안으로 최신 버전에 저장'}
                     </button>
                   )}
                   <button type="button" onClick={() => void handleResolveSaveAsNew()}>
@@ -3629,6 +3700,14 @@ export default function Editor({ me }: { me: Me }) {
                     서버 버전 유지 (초안 삭제)
                   </button>
                 </div>}
+
+                {conflictOpen && !conflictDiff && (
+                  <p className="muted" role="status">
+                    {conflictServerError
+                      ? '비교할 최신 서버 버전을 불러오지 못했습니다. 새로고침 후 다시 시도하세요.'
+                      : '비교할 최신 서버 버전을 불러오는 중입니다.'}
+                  </p>
+                )}
 
                 {conflictOpen && conflictDiff && (
                   <div
@@ -3940,6 +4019,7 @@ export default function Editor({ me }: { me: Me }) {
                   <FormatButtons viewRef={viewRef} />
                   <button
                     type="button"
+                    aria-label="슬래시 블록 삽입 메뉴"
                     onClick={() => {
                       const view = viewRef.current;
                       if (!view || view.state.readOnly) return;
@@ -3960,24 +4040,28 @@ export default function Editor({ me }: { me: Me }) {
                   </button>
                   <button
                     type="button"
+                    aria-label="정보 콜아웃 삽입"
                     onClick={() => applySlashItem(SLASH_ITEMS.find((i) => i.id === 'callout-info')!)}
                   >
                     콜아웃
                   </button>
                   <button
                     type="button"
+                    aria-label="토글 블록 삽입"
                     onClick={() => applySlashItem(SLASH_ITEMS.find((i) => i.id === 'toggle')!)}
                   >
                     토글
                   </button>
                   <button
                     type="button"
+                    aria-label="2단 컬럼 블록 삽입"
                     onClick={() => applySlashItem(SLASH_ITEMS.find((i) => i.id === 'columns')!)}
                   >
                     2단 컬럼
                   </button>
                   <button
                     type="button"
+                    aria-label="위키 링크 삽입"
                     onClick={() => applySlashItem(SLASH_ITEMS.find((i) => i.id === 'wikilink')!)}
                   >
                     [[링크]]
@@ -3988,6 +4072,7 @@ export default function Editor({ me }: { me: Me }) {
                       if (viewRef.current) moveLinesInView(viewRef.current, 'up');
                     }}
                     title="현재 줄 위로 이동 (Alt+↑)"
+                    aria-label="현재 줄 위로 이동"
                   >
                     <ArrowUp size={12} aria-hidden="true" /> 줄
                   </button>
@@ -3997,6 +4082,7 @@ export default function Editor({ me }: { me: Me }) {
                       if (viewRef.current) moveLinesInView(viewRef.current, 'down');
                     }}
                     title="현재 줄 아래로 이동 (Alt+↓)"
+                    aria-label="현재 줄 아래로 이동"
                   >
                     <ArrowDown size={12} aria-hidden="true" /> 줄
                   </button>
@@ -4006,6 +4092,7 @@ export default function Editor({ me }: { me: Me }) {
                       if (viewRef.current) moveBlockInView(viewRef.current, 'up');
                     }}
                     title="현재 블록 위로 이동 (Shift+Alt+↑)"
+                    aria-label="현재 블록 위로 이동"
                   >
                     <ArrowUp size={12} aria-hidden="true" /> 블록
                   </button>
@@ -4015,12 +4102,15 @@ export default function Editor({ me }: { me: Me }) {
                       if (viewRef.current) moveBlockInView(viewRef.current, 'down');
                     }}
                     title="현재 블록 아래로 이동 (Shift+Alt+↓)"
+                    aria-label="현재 블록 아래로 이동"
                   >
                     <ArrowDown size={12} aria-hidden="true" /> 블록
                   </button>
                   <button
                     type="button"
                     onClick={() => toggleFormatOption('bom')}
+                    aria-label="UTF-8 BOM 포함 여부 전환"
+                    aria-pressed={Boolean(currentByteMeta?.hasBom)}
                     title="내보내기/저장 시 UTF-8 BOM 포함 여부 전환"
                   >
                     BOM: {currentByteMeta?.hasBom ? '켬' : '끔'}
@@ -4028,6 +4118,7 @@ export default function Editor({ me }: { me: Me }) {
                   <button
                     type="button"
                     onClick={() => toggleFormatOption('eol')}
+                    aria-label="줄바꿈 형식 전환"
                     title="내보내기/저장 시 줄바꿈 형식 전환"
                   >
                     줄바꿈: {(currentByteMeta?.lineEnding ?? 'lf').toUpperCase()}
