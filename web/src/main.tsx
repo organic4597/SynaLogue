@@ -82,14 +82,13 @@ function App() {
 
   function load() {
     fail("");
-    api<Me>("/me")
+    api<Me | null>("/me?optional=1")
       .then((u) => {
-        applyUserPrefs(u);
+        if (u) applyUserPrefs(u);
+        else set(null);
       })
       .catch((e) => {
-        if ((e as Error).message !== "로그인이 필요합니다.") {
-          fail((e as Error).message);
-        }
+        fail((e as Error).message);
         set(null);
       });
   }

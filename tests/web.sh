@@ -66,6 +66,9 @@ headers=$(mktemp)
 code=$(curl -sS -o "$tmp" -w '%{http_code}' "$base/api/v1/me")
 [[ $code == 401 ]]
 grep -q '"error"' "$tmp"
+code=$(curl -sS -o "$tmp" -w '%{http_code}' "$base/api/v1/me?optional=1")
+[[ $code == 200 ]]
+grep -qx 'null' "$tmp"
 code=$(curl -sS -o "$tmp" -w '%{http_code}' -H 'Content-Type: application/json' -d '{}' "$base/api/v1/login")
 [[ $code == 403 ]]
 grep -q '"error"' "$tmp"
@@ -81,6 +84,8 @@ grep -qi '^Referrer-Policy: no-referrer' "$headers"
 curl -sS -D "$headers" -o /dev/null "$base/"
 grep -qi '^Content-Type: text/html' "$headers"
 grep -qi '^Content-Security-Policy:' "$headers"
+grep -qi 'script-src.*static.cloudflareinsights.com' "$headers"
+curl -fsS -o /dev/null "$base/favicon.svg"
 echo 'PASS: HTTP contract characterization'
 
 (cd web && npm test -- --workers=1 "$@")
