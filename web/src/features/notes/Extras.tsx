@@ -221,6 +221,8 @@ export default function Extras({ me, note, refresh, proposalRevision }: ExtrasPr
   const uploadAbortRef = useRef<AbortController | null>(null);
   const downloadAbortRef = useRef<AbortController | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const deleteTriggerRefs = useRef(new Map<string, HTMLButtonElement>());
+  const deleteConfirmRef = useRef<HTMLButtonElement | null>(null);
 
   const [openAttachments, setOpenAttachments] = useState(true);
   const [openShares, setOpenShares] = useState(false);
@@ -394,6 +396,23 @@ export default function Extras({ me, note, refresh, proposalRevision }: ExtrasPr
   }, [loadAttachments]);
 
   useEffect(() => {
+    const refreshQuota = () => void loadAttachments();
+    window.addEventListener('profile-updated', refreshQuota);
+    return () => window.removeEventListener('profile-updated', refreshQuota);
+  }, [loadAttachments]);
+
+  useEffect(() => {
+    if (!confirmDeleteId) return;
+    const frame = requestAnimationFrame(() => deleteConfirmRef.current?.focus());
+    return () => cancelAnimationFrame(frame);
+  }, [confirmDeleteId]);
+
+  const closeDeleteConfirm = (attachmentId: string) => {
+    setConfirmDeleteId(null);
+    requestAnimationFrame(() => deleteTriggerRefs.current.get(attachmentId)?.focus());
+  };
+
+  useEffect(() => {
     void loadShares();
   }, [loadShares]);
 
@@ -500,6 +519,7 @@ export default function Extras({ me, note, refresh, proposalRevision }: ExtrasPr
       if (payload.quota !== undefined) {
         setQuota(payload.quota);
       }
+      window.dispatchEvent(new Event('profile-updated'));
       setSelectedFile(null);
       if (fileInputRef.current) {
         fileInputRef.current.value = '';
@@ -601,6 +621,7 @@ export default function Extras({ me, note, refresh, proposalRevision }: ExtrasPr
         setQuota(res.quota);
       }
       setConfirmDeleteId(null);
+      window.dispatchEvent(new Event('profile-updated'));
       setAttNotice(`"${item.filename}" 첨부파일을 삭제했습니다.`);
     } catch (err) {
       if (activeNoteIdRef.current !== targetNoteId) return;
@@ -990,6 +1011,10 @@ export default function Extras({ me, note, refresh, proposalRevision }: ExtrasPr
                               <button
                                 type="button"
                                 className="danger"
+                                ref={(node) => {
+                                  if (node) deleteTriggerRefs.current.set(att.id, node);
+                                  else deleteTriggerRefs.current.delete(att.id);
+                                }}
                                 onClick={() => setConfirmDeleteId(att.id)}
                                 disabled={Boolean(deletingId)}
                                 aria-label={`${att.filename} 삭제`}
@@ -1001,10 +1026,22 @@ export default function Extras({ me, note, refresh, proposalRevision }: ExtrasPr
                             )}
 
                             {note.owner && isConfirming && (
-                              <div className="row" style={{ alignItems: 'center', gap: '0.25rem' }}>
+                              <div
+                                className="row"
+                                role="group"
+                                aria-label={`${att.filename} 삭제 확인`}
+                                style={{ alignItems: 'center', gap: '0.25rem' }}
+                                onKeyDown={(event) => {
+                                  if (event.key !== 'Escape') return;
+                                  event.preventDefault();
+                                  event.stopPropagation();
+                                  closeDeleteConfirm(att.id);
+                                }}
+                              >
                                 <button
                                   type="button"
                                   className="danger"
+                                  ref={deleteConfirmRef}
                                   onClick={() => void handleDeleteAttachment(att)}
                                   disabled={isDeleting}
                                 >
@@ -1012,7 +1049,7 @@ export default function Extras({ me, note, refresh, proposalRevision }: ExtrasPr
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() => setConfirmDeleteId(null)}
+                                  onClick={() => closeDeleteConfirm(att.id)}
                                   disabled={isDeleting}
                                 >
                                   취소
