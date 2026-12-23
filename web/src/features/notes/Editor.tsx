@@ -2459,15 +2459,19 @@ export default function Editor({ me }: { me: Me }) {
       setSelectedId(null);
       return;
     }
+    const navigate = () => {
+      setSelectedId(nextId);
+      const nextHash = `문서/${nextId}`;
+      if (decodeURIComponent(location.hash.slice(1)) !== nextHash) {
+        skipNextHashFlushRef.current = true;
+        location.hash = nextHash;
+      }
+    };
     if (nextId !== selectedIdRef.current) {
-      void flushSaveRef.current();
+      void flushSaveRef.current().finally(navigate);
+      return;
     }
-    setSelectedId(nextId);
-    const nextHash = `문서/${nextId}`;
-    if (decodeURIComponent(location.hash.slice(1)) !== nextHash) {
-      skipNextHashFlushRef.current = true;
-      location.hash = nextHash;
-    }
+    navigate();
   }, []);
 
   // Cursor / selection movement only refreshes activity timestamp (never acquires a lease)
