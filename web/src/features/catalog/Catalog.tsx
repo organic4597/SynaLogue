@@ -246,6 +246,11 @@ export default function Catalog({ me }: { me: Me }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [clearedAttributes, setClearedAttributes] = useState<{
+    status: CatalogStatus;
+    tags: string[];
+    dueDate: string;
+  } | null>(null);
 
   // Drag & drop state
   const [dragging, setDragging] = useState<DragPayload | null>(null);
@@ -349,6 +354,7 @@ export default function Catalog({ me }: { me: Me }) {
     setEditDueDate(selectedItem.due_date ?? '');
     setEditTags(selectedItem.tags);
     setTagDraft('');
+    setClearedAttributes(null);
   }, [selectedItem]);
 
   const updateFilters = (patch: Partial<FilterState>) => {
@@ -612,7 +618,7 @@ export default function Catalog({ me }: { me: Me }) {
     }
   };
 
-  const handleResetCatalog = () => {
+  const handleRevertCatalogEdits = () => {
     if (!selectedItem) return;
     setEditTitle(selectedItem.title);
     setEditFolder(noteFolderOf(selectedItem));
@@ -633,14 +639,40 @@ export default function Catalog({ me }: { me: Me }) {
     ) {
       return;
     }
+    const previous = {
+      status: selectedItem.status,
+      tags: selectedItem.tags,
+      dueDate: selectedItem.due_date ?? '',
+    };
     setSaving(true);
     setError(null);
     try {
       await api(`/catalog/notes/${selectedItem.id}`, 'DELETE');
-      setNotice('상태·태그·마감일을 비웠습니다.');
+      setClearedAttributes(previous);
+      setNotice('상태·태그·마감일을 비웠습니다. 실행 취소할 수 있습니다.');
       await loadAll(filters);
     } catch (err) {
       setError(err instanceof Error ? err.message : '속성을 비우지 못했습니다.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleUndoClearAttributes = async () => {
+    if (!selectedItem || !clearedAttributes) return;
+    setSaving(true);
+    setError(null);
+    try {
+      await api(`/catalog/notes/${selectedItem.id}`, 'PUT', {
+        status: clearedAttributes.status,
+        tags: clearedAttributes.tags,
+        due_date: clearedAttributes.dueDate || null,
+      });
+      setClearedAttributes(null);
+      setNotice('속성 비우기를 실행 취소했습니다.');
+      await loadAll(filters);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '실행 취소에 실패했습니다.');
     } finally {
       setSaving(false);
     }
@@ -899,7 +931,7 @@ export default function Catalog({ me }: { me: Me }) {
               {STATUS_LABELS[item.status]}
             </span>
           )}
-          {item.tags.slice(0, 2).map((t) => (
+          {item.tags.map((t) => (
             <span key={t} className="cat-tag-chip">
               #{t}
             </span>
@@ -1238,7 +1270,7 @@ export default function Catalog({ me }: { me: Me }) {
                     <div className="row" style={{ gap: 6 }}>
                       <button
                         type="button"
-                        onClick={handleResetCatalog}
+                        onClick={handleRevertCatalogEdits}
                         disabled={saving}
                         style={{ fontSize: '0.8rem', padding: '5px 9px' }}
                       >
@@ -1253,6 +1285,16 @@ export default function Catalog({ me }: { me: Me }) {
                       >
                         속성 비우기
                       </button>
+                      {clearedAttributes && (
+                        <button
+                          type="button"
+                          onClick={() => void handleUndoClearAttributes()}
+                          disabled={saving}
+                          style={{ fontSize: '0.8rem', padding: '5px 9px' }}
+                        >
+                          실행 취소
+                        </button>
+                      )}
                     </div>
                     <button type="submit" className="primary" disabled={saving}>
                       {saving ? '저장 중...' : '속성 저장'}
