@@ -119,8 +119,9 @@ pub(crate) async fn publish_native_note_if_synced(
     .fetch_optional(&mut **tx)
     .await?;
 
-    let vault_path = match existing_link {
-        Some((_, ref p)) => {
+    let previous_doc_id = existing_link.as_ref().map(|(doc_id, _)| doc_id.clone());
+    let vault_path = match existing_link.as_ref() {
+        Some((_, p)) => {
             VaultPath::parse(p).unwrap_or_else(|_| safe_note_vault_path(title, note_id))
         }
         None => safe_note_vault_path(title, note_id),
@@ -171,12 +172,40 @@ pub(crate) async fn publish_native_note_if_synced(
     )
     .await?;
 
+    // A catalog move changes the path-derived doc_id. Retire the old path
+    // atomically with publishing the new one so LiveSync clients remove it.
+    if let Some(old_doc_id) = previous_doc_id.as_deref()
+        && old_doc_id != encoded.entry.id.as_str()
+    {
+        let old_winner: Option<(String, bool)> = sqlx::query_as(
+            "SELECT winner_rev, deleted
+               FROM app.couch_documents
+              WHERE vault_id = $1 AND doc_id = $2",
+        )
+        .bind(vault_id)
+        .bind(old_doc_id)
+        .fetch_optional(&mut **tx)
+        .await?;
+
+        if let Some((old_rev, false)) = old_winner {
+            store::put_new_edit(
+                tx,
+                &principal,
+                old_doc_id,
+                Some(old_rev.as_str()),
+                true,
+                serde_json::json!({}),
+            )
+            .await?;
+        }
+    }
+
     sqlx::query(
         "INSERT INTO app.couch_note_links
              (vault_id, owner_id, doc_id, note_id, path, last_synced_rev, last_synced_body, updated_at)
          VALUES ($1, $2, $3, $4, $5, $6, $7, now())
-         ON CONFLICT (vault_id, doc_id) DO UPDATE SET
-             note_id = excluded.note_id,
+         ON CONFLICT (vault_id, note_id) DO UPDATE SET
+             doc_id = excluded.doc_id,
              path = excluded.path,
              last_synced_rev = excluded.last_synced_rev,
              last_synced_body = excluded.last_synced_body,
