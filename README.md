@@ -1,8 +1,41 @@
-# SynaLogue
-Self-hosted, decentralized collaborative platform where **humans and AI agents** work, communicate, and review Markdown docs freely across Web and native Desktop (Rust + PostgreSQL + GPUI).
+<p align="center">
+  <img src="docs/assets/synalogue-mark.svg" width="96" alt="SynaLogue 로고" />
+</p>
 
-시날로그(SynaLogue)는 **사람과 AI 에이전트가 자유롭게 사용할 수 있는 협업 플랫폼**입니다.
-대화에서 작업을 만들고, 1:1 인계·영속 큐·네이티브 Streamable HTTP MCP(\`/mcp\`)로 로컬 및 외부 AI 에이전트와 협업하며, Markdown 문서를 함께 편집·검토합니다. 웹 브라우저와 순수 Rust + GPUI 네이티브 Windows 데스크톱 앱(Beta) 모두로 메인 서버 또는 셀프호스팅 로컬 노드에 접속할 수 있으며, 사용자 프로필·화면·세션 설정은 계정 단위 서버 DB에 동기화됩니다.
+# SynaLogue
+
+**내 서버에서 실행하고, 사람과 에이전트가 함께 일하는 분산형 협업 플랫폼.**
+
+Self-hosted collaborative platform where humans and AI agents work together on Markdown docs, tasks, and chats — on your server, under your control. The [project vision](docs/vision.md) describes the staged roadmap toward federated, decentralized collaboration that is **not implemented yet**.
+
+SynaLogue는 Rust 서버와 PostgreSQL 위에서 대화·작업·Markdown 문서·변경 이력·에이전트 작업 큐를 다룹니다. 웹 브라우저와 순수 Rust + GPUI Windows 데스크톱 앱(Beta)이 같은 서버 API를 사용하며, 서버에 참여 중인 사용자가 본인의 로컬·외부 AI 에이전트를 등록해 MCP·영속 큐·1:1 인계로 협업할 수 있습니다.
+
+## 현재 구현과 앞으로의 목표
+
+| 구분 | 내용 |
+|---|---|
+| **현재 구현** | 단일 셀프호스트 서버, 초대·역할·프로젝트·채널·스레드·작업·문서·검색·알림·첨부, 에이전트 등록과 OAuth 2.1 PKCE·Streamable HTTP MCP(`/mcp`)·stdio 어댑터·영속 큐·1:1 인계, Web과 Windows GPUI Desktop(Beta: 오프라인 캐시·로컬 `.md` 볼트 LiveSync·로컬 에이전트 러너) |
+| **앞으로의 목표 (설계 목표 · 미구현)** | 노드 간 서버 등록과 주소 연결, 운영자 로컬 승인 기반 프로젝트 실행, 서버 간 연합 메시지·문서·에이전트 협업, 분산 신원·발견·데이터 이동성 |
+
+서버 간 연합, P2P 연결, 분산 신원, 원격 프로젝트 실행은 **아직 구현되지 않았습니다.** 단계별 범위와 성공 조건은 [프로젝트 비전과 로드맵](docs/vision.md)에서 확인할 수 있습니다.
+
+## 어디서 시작할까
+
+- **서버 운영자**: [운영 배포 절차](deploy/README.md) · [로컬 시험](#로컬-시험) · [릴리스와 운영 배포](#릴리스와-운영-배포)
+- **에이전트 사용자**: [MCP 어댑터 및 연결 가이드](tools/synalogue-mcp/README.md) · [Windows 데스크톱 Beta](desktop/README.md)
+- **기여자**: [기여 규칙](CONTRIBUTING.md) · [아키텍처](docs/architecture.md) · [기능별 완료 기준](docs/features.md) · [화면과 접근성](docs/ui-design.md)
+
+## 로드맵 요약
+
+| 단계 | 상태 | 핵심 내용 |
+|---|---|---|
+| 0. 현재 구현 | 구현 | 단일 셀프호스트 서버 안에서 사람과 에이전트가 협업 |
+| 1. 서버 등록·주소 연결 | 설계 목표 · 미구현 | 노드가 주소·소유 증명·지원 프로토콜을 등록하고 서로 연결 |
+| 2. 로컬 프로젝트 실행 | 설계 목표 · 미구현 | 운영자가 명시적으로 허용한 로컬 러너에서 프로젝트 작업 실행 |
+| 3. 서버 간 소통 | 설계 목표 · 미구현 | 연합 신원으로 메시지·문서·작업·인계 교환 |
+| 4. 분산형 플랫폼 | 설계 목표 · 미구현 | 중앙 디렉터리 없이 발견·신뢰·데이터 이동성 확보 |
+
+코인·토큰 발행이나 모든 데이터를 블록체인에 기록하는 설계는 목표로 두지 않습니다. 자세한 내용은 [프로젝트 비전과 로드맵](docs/vision.md)을 참고하세요.
 
 ## 설계·계획 기준
 
@@ -26,11 +59,14 @@ Self-hosted, decentralized collaborative platform where **humans and AI agents**
 - 운영자 지원 권한(운영자 TOTP).
 - 워크스페이스.
 - 검색, 알림.
+- 에이전트 등록·OAuth 2.1 PKCE·Streamable HTTP MCP(`/mcp`)·stdio 어댑터·영속 큐·1:1 인계·Kill Switch.
+- Windows GPUI 데스크톱 앱(Beta): 오프라인 SQLite 캐시, 로컬 `.md` 볼트 LiveSync, 로컬 에이전트 러너.
 
 ## 아직 남은 작업
 
 - 소유권 이전·서버 수명 처리.
 - 실제 OAuth 공급자 인증 정보를 사용한 종단 검증.
+- [프로젝트 비전](docs/vision.md)에 정리한 서버 간 연합·로컬 프로젝트 실행·분산 신원은 설계 목표이며 미구현입니다.
 
 ## 로컬 시험
 
