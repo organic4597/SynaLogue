@@ -43,6 +43,8 @@ test("가입 후 한글 문서 작성과 화면 전환", async ({ page }) => {
       await expect(page.getByRole("heading",{name,level:1})).toBeVisible();
       await expect(page.getByText("화면을 여는 중…")).toHaveCount(0);
       if(width===390){
+        // Let the 150ms enter animation finish so axe measures final contrast.
+        await page.waitForTimeout(200);
         const result=await new AxeBuilder({page}).withTags(["wcag2a","wcag2aa","wcag21aa","wcag22aa"]).analyze();
         expect.soft(result.violations.map(v=>[v.id,v.nodes.map(n=>n.target).slice(0,3)]),name).toEqual([]);
       }

@@ -1,0 +1,114 @@
+@layer app {
+  .syna-skeleton {
+    display: inline-block;
+    border-radius: 6px;
+    background: var(--syna-bg-muted);
+    vertical-align: middle;
+  }
+
+  .syna-skeleton-line {
+    height: 12px;
+  }
+
+  .syna-skeleton-pill {
+    height: 28px;
+    border-radius: 999px;
+  }
+
+  .syna-skeleton-avatar {
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    flex: none;
+  }
+
+  .syna-skeleton-rect {
+    min-height: 80px;
+    border-radius: var(--syna-panel-radius);
+  }
+
+  .syna-skeleton-text {
+    display: grid;
+    gap: 8px;
+    width: 100%;
+  }
+
+  .syna-skeleton-list {
+    display: grid;
+    gap: 14px;
+    width: 100%;
+  }
+
+  .syna-skeleton-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    min-width: 0;
+  }
+
+  .syna-skeleton-row-body {
+    display: grid;
+    gap: 7px;
+    flex: 1;
+    min-width: 0;
+  }
+
+  .syna-skeleton-panel {
+    display: grid;
+    gap: 16px;
+    width: 100%;
+    padding: 16px;
+    border: 1px solid var(--syna-border);
+    border-radius: var(--syna-panel-radius);
+    background: var(--syna-bg-surface);
+  }
+
+  .syna-skeleton-panel-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .syna-skeleton-panel-body {
+    min-width: 0;
+  }
+
+  .syna-skeleton-page {
+    display: grid;
+    gap: 18px;
+    width: 100%;
+    max-width: clamp(960px, 76vw, 1680px);
+    margin-inline: auto;
+    padding-block: 8px;
+  }
+
+  .syna-skeleton-page-head {
+    display: grid;
+    gap: 10px;
+  }
+
+  .syna-skeleton-page-tools {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    @keyframes syna-skeleton-shimmer {
+      0% { background-position: 200% 0; }
+      100% { background-position: -200% 0; }
+    }
+
+    .syna-skeleton {
+      background: linear-gradient(
+        90deg,
+        var(--syna-bg-muted) 0%,
+        color-mix(in srgb, var(--syna-bg-surface) 75%, var(--syna-bg-muted)) 50%,
+        var(--syna-bg-muted) 100%
+      );
+      background-size: 220% 100%;
+      animation: syna-skeleton-shimmer 1.6s ease-in-out infinite;
+    }
+  }
+}

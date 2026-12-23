@@ -3,6 +3,7 @@ import { Badge } from '@astryxdesign/core/Badge';
 import { Bot, CalendarRange, Trash2, Undo2 } from 'lucide-react';
 import { ServerAgentsPanel, type ServerAgent } from '../agents/ServerAgentsPanel';
 import { TeamSkeleton } from './TeamSkeleton';
+import { SkeletonList } from '../../app/Skeleton';
 import { TaskHandoffBox, type HandoffItem } from '../agents/TaskHandoffBox';
 import Teamfiles from "./Teamfiles";
 import Threads from "./Threads";
@@ -183,6 +184,7 @@ export default function Team({ me }: { me: Me }) {
   const [servers, setServers] = useState<Server[]>([]);
   const [selectedServerId, setSelectedServerId] = useState<string | null>(null);
   const [detail, setDetail] = useState<ServerDetail | null>(null);
+  const [detailServerId, setDetailServerId] = useState<string | null>(null);
   const [selectedChannelId, setSelectedChannelId] = useState<string | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [serverAgents, setServerAgents] = useState<ServerAgent[]>([]);
@@ -354,9 +356,13 @@ export default function Team({ me }: { me: Me }) {
   }, [detail]);
 
   const selectedChannel = useMemo(
-    () => (selectedChannelId ? channelMap.get(selectedChannelId) ?? null : null),
-    [channelMap, selectedChannelId]
+    () =>
+      selectedChannelId && detailServerId === selectedServerId
+        ? channelMap.get(selectedChannelId) ?? null
+        : null,
+    [channelMap, selectedChannelId, detailServerId, selectedServerId]
   );
+  const activeChannelId = selectedChannel?.id ?? null;
 
   const selectedProject = useMemo(
     () => (selectedChannel?.project_id ? projectMap.get(selectedChannel.project_id) ?? null : null),
@@ -474,6 +480,7 @@ export default function Team({ me }: { me: Me }) {
       detailCacheRef.current.set(sid, data);
       if (reqId !== detailReqRef.current) return;
       setDetail(data);
+      setDetailServerId(sid);
       api<ServerAgent[]>(`/servers/${sid}/agents`)
         .then((list) => {
           agentsCacheRef.current.set(sid, list);
@@ -586,6 +593,7 @@ export default function Team({ me }: { me: Me }) {
     pendingClientIdRef.current = null;
     if (!selectedServerId) {
       setDetail(null);
+      setDetailServerId(null);
       setSelectedChannelId(null);
       setMessages([]);
       setLoadingDetail(false);
@@ -594,6 +602,7 @@ export default function Team({ me }: { me: Me }) {
     const cached = detailCacheRef.current.get(selectedServerId) ?? null;
     if (cached) {
       setDetail(cached);
+      setDetailServerId(selectedServerId);
       setServerAgents(agentsCacheRef.current.get(selectedServerId) ?? []);
       setHandoffs(handoffsCacheRef.current.get(selectedServerId) ?? []);
       const requestedChan = decodeURIComponent(location.hash.slice(1)).split('/')[2];
@@ -613,6 +622,7 @@ export default function Team({ me }: { me: Me }) {
       return;
     }
     setDetail(null);
+    setDetailServerId(null);
     setSelectedChannelId(null);
     setMessages([]);
     setLoadingDetail(true);
@@ -624,30 +634,30 @@ export default function Team({ me }: { me: Me }) {
     setReplyTo(null);
     setTaskDraft(null);
     pendingClientIdRef.current = null;
-    if (!selectedServerId || !selectedChannelId) {
+    if (!selectedServerId || !activeChannelId) {
       setMessages([]);
       return;
     }
-    const cacheKey = `${selectedServerId}:${selectedChannelId}`;
+    const cacheKey = `${selectedServerId}:${activeChannelId}`;
     const cachedMsgs = !appliedQuery ? msgCacheRef.current.get(cacheKey) : undefined;
     if (cachedMsgs) {
       setMessages(cachedMsgs);
-      void loadMessages(selectedServerId, selectedChannelId, appliedQuery, true);
+      void loadMessages(selectedServerId, activeChannelId, appliedQuery, true);
       return;
     }
     setMessages([]);
-    void loadMessages(selectedServerId, selectedChannelId, appliedQuery, false);
-  }, [selectedServerId, selectedChannelId, appliedQuery, loadMessages]);
+    void loadMessages(selectedServerId, activeChannelId, appliedQuery, false);
+  }, [selectedServerId, activeChannelId, appliedQuery, loadMessages]);
 
   useEffect(() => {
-    if (!selectedServerId || !selectedChannelId || appliedQuery || maxSeq <= 0) return;
-    const key = `${selectedServerId}:${selectedChannelId}`;
+    if (!selectedServerId || !activeChannelId || appliedQuery || maxSeq <= 0) return;
+    const key = `${selectedServerId}:${activeChannelId}`;
     if ((lastReadSentRef.current[key] ?? 0) >= maxSeq) return;
     lastReadSentRef.current[key] = maxSeq;
-    void api(`/servers/${selectedServerId}/channels/${selectedChannelId}/read`, 'POST', {
+    void api(`/servers/${selectedServerId}/channels/${activeChannelId}/read`, 'POST', {
       seq: maxSeq,
     }).catch(() => {});
-  }, [selectedServerId, selectedChannelId, maxSeq, appliedQuery]);
+  }, [selectedServerId, activeChannelId, maxSeq, appliedQuery]);
 
   const refreshActive = useCallback(
     async (silent = true) => {
@@ -655,12 +665,12 @@ export default function Team({ me }: { me: Me }) {
       await loadServers(silent);
       if (selectedServerId) {
         await loadDetail(selectedServerId, silent);
-        if (selectedChannelId) {
-          await loadMessages(selectedServerId, selectedChannelId, appliedQuery, silent);
+        if (activeChannelId) {
+          await loadMessages(selectedServerId, activeChannelId, appliedQuery, silent);
         }
       }
     },
-    [loadServers, loadDetail, loadMessages, selectedServerId, selectedChannelId, appliedQuery]
+    [loadServers, loadDetail, loadMessages, selectedServerId, activeChannelId, appliedQuery]
   );
 
   useEffect(() => {
@@ -1729,7 +1739,7 @@ export default function Team({ me }: { me: Me }) {
             </header>
 
             {activeTab === 'chat' && (
-              <div className="channel-conversation">
+              <div className="channel-conversation syna-enter">
                 {!selectedChannel ? (
                   <div className="panel">
                     <p className="muted">접근 가능한 채널을 선택하세요.</p>
@@ -1752,6 +1762,8 @@ export default function Team({ me }: { me: Me }) {
                     >
                       <input
                         type="search"
+                        id="channel-message-search"
+                        name="q"
                         value={searchInput}
                         onChange={(e) => setSearchInput(e.target.value)}
                         placeholder="이 채널에서 메시지 검색..."
@@ -1782,7 +1794,7 @@ export default function Team({ me }: { me: Me }) {
                     </div>
                     <div className="message-log stack" aria-label="메시지 목록" aria-live="polite">
                       {loadingMessages && messages.length === 0 ? (
-                        <p className="muted">메시지를 불러오는 중...</p>
+                        <SkeletonList rows={4} label="메시지를 불러오는 중…" />
                       ) : messages.length === 0 ? (
                         <p className="muted">
                           {appliedQuery
@@ -2043,7 +2055,7 @@ export default function Team({ me }: { me: Me }) {
             )}
 
             {activeTab === 'timeline' && selectedServer && detail && (
-              <div className="scroll">
+              <div className="scroll syna-enter">
                 <TimelineDashboard
                   displayName={me.display_name || me.username}
                   members={detail.members}
@@ -2062,7 +2074,7 @@ export default function Team({ me }: { me: Me }) {
             )}
 
             {activeTab === 'tasks' && selectedServer && detail && (
-              <div className="scroll">
+              <div className="scroll syna-enter">
                 <TasksWorkspace
                   serverId={selectedServer.id}
                   members={detail.members}
@@ -2087,7 +2099,7 @@ export default function Team({ me }: { me: Me }) {
             )}
 
             {activeTab === 'agents' && selectedServer && detail && (
-              <div className="panel scroll">
+              <div className="panel scroll syna-enter">
                 <ServerAgentsPanel
                   serverId={selectedServer.id}
                   uid={me.id}
@@ -2099,7 +2111,7 @@ export default function Team({ me }: { me: Me }) {
             )}
 
             {activeTab === 'projects' && selectedServer && detail && (
-              <div className="scroll">
+              <div className="scroll syna-enter">
                 {(() => {
                   const activeProjIdx = selectedProjectId
                     ? detail.projects.findIndex((p) => p.id === selectedProjectId)
@@ -2300,7 +2312,7 @@ export default function Team({ me }: { me: Me }) {
             )}
 
             {activeTab === 'members' && selectedServer && detail && (
-              <div className="scroll">
+              <div className="scroll syna-enter">
                 <TeamWorkloadView
                   meId={me.id}
                   isOwner={isOwner}

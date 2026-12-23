@@ -33,6 +33,7 @@ import {
   X,
 } from 'lucide-react';
 import { api, type Me } from '../../lib/api';
+import { SkeletonList } from '../../app/Skeleton';
 import './catalog.css';
 
 type CatalogStatus = 'none' | 'todo' | 'in_progress' | 'done' | 'archived';
@@ -178,6 +179,20 @@ function formatShortDate(iso: string): string {
   return `${mm}-${dd}`;
 }
 
+function isValidIsoDate(value: string): boolean {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return (
+    date.getUTCFullYear() === year &&
+    date.getUTCMonth() === month - 1 &&
+    date.getUTCDate() === day
+  );
+}
+
 function buildFolderTree(items: CatalogItem[], extraFolders: string[]): { root: FolderNode; allFolderPaths: string[] } {
   interface MutableFolder {
     name: string;
@@ -235,6 +250,7 @@ export default function Catalog({ me }: { me: Me }) {
   const [items, setItems] = useState<CatalogItem[]>([]);
   const [availableTags, setAvailableTags] = useState<string[]>([]);
   const [views, setViews] = useState<SavedView[]>([]);
+  const [deletedView, setDeletedView] = useState<SavedView | null>(null);
   const [activeViewId, setActiveViewId] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<Set<string>>(() => loadExpanded());
@@ -245,6 +261,11 @@ export default function Catalog({ me }: { me: Me }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [clearedAttributes, setClearedAttributes] = useState<{
+    status: CatalogStatus;
+    tags: string[];
+    dueDate: string;
+  } | null>(null);
 
   // Drag & drop state
   const [dragging, setDragging] = useState<DragPayload | null>(null);
@@ -254,6 +275,8 @@ export default function Catalog({ me }: { me: Me }) {
   const [ctxMenu, setCtxMenu] = useState<ContextMenuState | null>(null);
   const [modal, setModal] = useState<ModalState | null>(null);
   const modalInputRef = useRef<HTMLInputElement | null>(null);
+  const ctxMenuRef = useRef<HTMLDivElement | null>(null);
+  const modalReturnFocusRef = useRef<HTMLElement | null>(null);
 
   // Inspector edit fields
   const [editTitle, setEditTitle] = useState('');
@@ -303,10 +326,28 @@ export default function Catalog({ me }: { me: Me }) {
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setCtxMenu(null);
+      if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
+      const menuItems = Array.from(
+        ctxMenuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? [],
+      );
+      if (menuItems.length === 0) return;
+      e.preventDefault();
+      const current = menuItems.indexOf(document.activeElement as HTMLButtonElement);
+      const next =
+        e.key === 'Home'
+          ? 0
+          : e.key === 'End'
+            ? menuItems.length - 1
+            : (current + (e.key === 'ArrowDown' ? 1 : -1) + menuItems.length) % menuItems.length;
+      menuItems[next]?.focus();
     };
+    const frame = requestAnimationFrame(() => {
+      ctxMenuRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus();
+    });
     window.addEventListener('mousedown', onDown);
     window.addEventListener('keydown', onKey);
     return () => {
+      cancelAnimationFrame(frame);
       window.removeEventListener('mousedown', onDown);
       window.removeEventListener('keydown', onKey);
     };
@@ -314,8 +355,12 @@ export default function Catalog({ me }: { me: Me }) {
 
   useEffect(() => {
     if (modal) {
-      window.setTimeout(() => modalInputRef.current?.focus(), 20);
+      modalReturnFocusRef.current = document.activeElement as HTMLElement | null;
+      const timer = window.setTimeout(() => modalInputRef.current?.focus(), 20);
+      return () => window.clearTimeout(timer);
     }
+    modalReturnFocusRef.current?.focus();
+    modalReturnFocusRef.current = null;
   }, [modal]);
 
   const scopedItems = useMemo(() => {
@@ -348,6 +393,7 @@ export default function Catalog({ me }: { me: Me }) {
     setEditDueDate(selectedItem.due_date ?? '');
     setEditTags(selectedItem.tags);
     setTagDraft('');
+    setClearedAttributes(null);
   }, [selectedItem]);
 
   const updateFilters = (patch: Partial<FilterState>) => {
@@ -561,6 +607,12 @@ export default function Catalog({ me }: { me: Me }) {
   const handleSaveInspector = async (e: FormEvent) => {
     e.preventDefault();
     if (!selectedItem) return;
+    const dueDate = editDueDate.trim();
+    if (dueDate && !isValidIsoDate(dueDate)) {
+      setError('마감일은 YYYY-MM-DD 형식의 실제 날짜로 입력하세요. 기존 값은 유지됩니다.');
+      setNotice(null);
+      return;
+    }
     setSaving(true);
     setError(null);
     setNotice(null);
@@ -597,7 +649,7 @@ export default function Catalog({ me }: { me: Me }) {
 
       await api(`/catalog/notes/${selectedItem.id}`, 'PUT', {
         status: editStatus,
-        due_date: editDueDate || null,
+        due_date: dueDate || null,
         tags: mergedTags,
       });
 
@@ -611,16 +663,61 @@ export default function Catalog({ me }: { me: Me }) {
     }
   };
 
-  const handleResetCatalog = async () => {
+  const handleRevertCatalogEdits = () => {
     if (!selectedItem) return;
+    setEditTitle(selectedItem.title);
+    setEditFolder(noteFolderOf(selectedItem));
+    setEditStatus(selectedItem.status);
+    setEditDueDate(selectedItem.due_date ?? '');
+    setEditTags(selectedItem.tags);
+    setTagDraft('');
+    setError(null);
+    setNotice('저장된 속성으로 되돌렸습니다.');
+  };
+
+  const handleClearAttributes = async () => {
+    if (!selectedItem) return;
+    if (
+      !window.confirm(
+        `"${selectedItem.title}"의 상태·태그·마감일을 모두 비웁니다. 계속할까요?`,
+      )
+    ) {
+      return;
+    }
+    const previous = {
+      status: selectedItem.status,
+      tags: selectedItem.tags,
+      dueDate: selectedItem.due_date ?? '',
+    };
     setSaving(true);
     setError(null);
     try {
       await api(`/catalog/notes/${selectedItem.id}`, 'DELETE');
-      setNotice('상태·태그·마감일을 초기화했습니다.');
+      setClearedAttributes(previous);
+      setNotice('상태·태그·마감일을 비웠습니다. 실행 취소할 수 있습니다.');
       await loadAll(filters);
     } catch (err) {
-      setError(err instanceof Error ? err.message : '초기화에 실패했습니다.');
+      setError(err instanceof Error ? err.message : '속성을 비우지 못했습니다.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleUndoClearAttributes = async () => {
+    if (!selectedItem || !clearedAttributes) return;
+    setSaving(true);
+    setError(null);
+    try {
+      await api(`/catalog/notes/${selectedItem.id}`, 'PUT', {
+        status: clearedAttributes.status,
+        tags: clearedAttributes.tags,
+        due_date: clearedAttributes.dueDate || null,
+      });
+      setClearedAttributes(null);
+      setNotice('속성 비우기를 실행 취소했습니다.');
+      await loadAll(filters);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '실행 취소에 실패했습니다.');
     } finally {
       setSaving(false);
     }
@@ -655,15 +752,42 @@ export default function Catalog({ me }: { me: Me }) {
   };
 
   const handleDeleteView = async (view: SavedView) => {
+    if (!window.confirm(`보기 "${view.name}"을(를) 삭제할까요?`)) return;
     setSaving(true);
     setError(null);
     try {
       await api(`/catalog/views/${view.id}`, 'DELETE');
       setViews((prev) => prev.filter((v) => v.id !== view.id));
       if (activeViewId === view.id) setActiveViewId(null);
-      setNotice(`보기 "${view.name}"을(를) 삭제했습니다.`);
+      setDeletedView(view);
+      setNotice(`보기 "${view.name}"을(를) 삭제했습니다. 실행 취소할 수 있습니다.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : '보기를 삭제하지 못했습니다.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleRestoreDeletedView = async () => {
+    if (!deletedView) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const restored = await api<SavedView>('/catalog/views', 'POST', {
+        name: deletedView.name,
+        query_text: deletedView.query_text,
+        status_filter: deletedView.status_filter,
+        tag_filter: deletedView.tag_filter,
+        due_filter: deletedView.due_filter,
+        parent_note_id: deletedView.parent_note_id,
+        include_trashed: deletedView.include_trashed,
+        sort_by: deletedView.sort_by,
+      });
+      setViews((prev) => [restored, ...prev]);
+      setDeletedView(null);
+      setNotice(`보기 "${restored.name}"을(를) 복원했습니다.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '보기를 복원하지 못했습니다.');
     } finally {
       setSaving(false);
     }
@@ -773,6 +897,26 @@ export default function Catalog({ me }: { me: Me }) {
 
   const autoExpandSearch = Boolean(filters.q.trim() || filters.status || filters.tag || filters.due !== 'all');
 
+  const handleDeleteFolder = (folder: string) => {
+    const hasNotes = items.some(
+      (item) =>
+        !item.trashed &&
+        (noteFolderOf(item) === folder || noteFolderOf(item).startsWith(`${folder}/`)),
+    );
+    if (hasNotes) {
+      setError('문서가 남아 있는 폴더는 삭제할 수 없습니다. 문서를 먼저 이동하거나 삭제하세요.');
+      return;
+    }
+    if (!window.confirm(`빈 폴더 "${folder}"를 삭제할까요?`)) return;
+    setExtraFolders((prev) =>
+      prev.filter((p) => p !== folder && !p.startsWith(`${folder}/`)),
+    );
+    if (filters.folderScope === folder) {
+      updateFilters({ folderScope: '' });
+    }
+    setNotice(`"${folder}" 폴더를 삭제했습니다.`);
+  };
+
   const renderFolder = (folder: FolderNode, depth: number) => {
     const isOpen = autoExpandSearch || expanded.has(folder.path);
     const isDrop = dropTarget === folder.path;
@@ -798,6 +942,16 @@ export default function Catalog({ me }: { me: Me }) {
           }}
           onDrop={(e) => void handleDropOnFolder(e, folder.path)}
           onClick={() => toggleFolder(folder.path)}
+          tabIndex={0}
+          onKeyDown={(e) => {
+            if (e.key === 'Delete') {
+              e.preventDefault();
+              handleDeleteFolder(folder.path);
+            } else if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              toggleFolder(folder.path);
+            }
+          }}
           onContextMenu={(e) =>
             openContextMenu(e, {
               kind: 'folder',
@@ -879,7 +1033,7 @@ export default function Catalog({ me }: { me: Me }) {
               {STATUS_LABELS[item.status]}
             </span>
           )}
-          {item.tags.slice(0, 2).map((t) => (
+          {item.tags.map((t) => (
             <span key={t} className="cat-tag-chip">
               #{t}
             </span>
@@ -960,6 +1114,7 @@ export default function Catalog({ me }: { me: Me }) {
             type="button"
             className="cat-toolbar-btn"
             onClick={() => setInspectorOpen((v) => !v)}
+            aria-pressed={inspectorOpen}
             title={inspectorOpen ? '속성 패널 숨기기' : '속성 패널 열기'}
           >
             {inspectorOpen ? (
@@ -977,6 +1132,8 @@ export default function Catalog({ me }: { me: Me }) {
           <Search size={14} className="cat-search-icon" aria-hidden="true" />
           <input
             type="search"
+            id="catalog-search-input"
+            name="q"
             value={filters.q}
             onChange={(e) => updateFilters({ q: e.target.value })}
             placeholder="제목, 폴더 경로, 태그로 빠르게 찾기..."
@@ -985,6 +1142,8 @@ export default function Catalog({ me }: { me: Me }) {
         </div>
 
         <select
+          id="catalog-status-filter"
+          name="status"
           aria-label="상태 필터"
           value={filters.status}
           onChange={(e) => updateFilters({ status: e.target.value as '' | CatalogStatus })}
@@ -998,6 +1157,8 @@ export default function Catalog({ me }: { me: Me }) {
         </select>
 
         <select
+          id="catalog-tag-filter"
+          name="tag"
           aria-label="태그 필터"
           value={filters.tag}
           onChange={(e) => updateFilters({ tag: e.target.value })}
@@ -1011,6 +1172,8 @@ export default function Catalog({ me }: { me: Me }) {
         </select>
 
         <select
+          id="catalog-due-filter"
+          name="due"
           aria-label="마감일 필터"
           value={filters.due}
           onChange={(e) => updateFilters({ due: e.target.value as DueFilter })}
@@ -1025,6 +1188,7 @@ export default function Catalog({ me }: { me: Me }) {
         <label className="row" style={{ gap: 5, fontSize: '0.82rem', cursor: 'pointer', whiteSpace: 'nowrap' }}>
           <input
             type="checkbox"
+            name="include_trashed"
             checked={filters.includeTrashed}
             onChange={(e) => updateFilters({ includeTrashed: e.target.checked })}
           />
@@ -1089,11 +1253,11 @@ export default function Catalog({ me }: { me: Me }) {
             )}
           </div>
 
-          <div className="cat-tree-body" role="tree" aria-label="노트 폴더 계층">
+          <div className="cat-tree-body syna-enter" role="tree" aria-label="노트 폴더 계층">
             {loading && scopedItems.length === 0 ? (
-              <p className="muted" style={{ padding: '16px 12px' }}>
-                문서 트리를 불러오는 중입니다...
-              </p>
+              <div style={{ padding: '8px 12px' }}>
+                <SkeletonList rows={6} label="문서 트리를 불러오는 중…" />
+              </div>
             ) : treeRoot.folders.length === 0 && treeRoot.files.length === 0 ? (
               <p className="muted" style={{ padding: '16px 12px' }}>
                 조건에 맞는 문서나 폴더가 없습니다.
@@ -1174,10 +1338,18 @@ export default function Catalog({ me }: { me: Me }) {
                   <label>
                     마감일
                     <input
-                      type="date"
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="off"
+                      maxLength={10}
+                      placeholder="YYYY-MM-DD"
+                      title="마감일은 YYYY-MM-DD 형식의 실제 날짜로 입력하세요."
+                      aria-label="마감일"
                       value={editDueDate}
+                      aria-invalid={Boolean(editDueDate && !isValidIsoDate(editDueDate))}
                       onChange={(e) => setEditDueDate(e.target.value)}
                     />
+                    <span className="muted">예: 2026-12-31 · 잘못된 날짜는 저장하지 않습니다.</span>
                   </label>
 
                   <div className="stack" style={{ gap: 5 }}>
@@ -1215,15 +1387,35 @@ export default function Catalog({ me }: { me: Me }) {
                   </div>
 
                   <div className="row" style={{ justifyContent: 'space-between', gap: 6, marginTop: 4 }}>
-                    <button
-                      type="button"
-                      className="danger"
-                      onClick={() => void handleResetCatalog()}
-                      disabled={saving}
-                      style={{ fontSize: '0.8rem', padding: '5px 9px' }}
-                    >
-                      초기화
-                    </button>
+                    <div className="row" style={{ gap: 6 }}>
+                      <button
+                        type="button"
+                        onClick={handleRevertCatalogEdits}
+                        disabled={saving}
+                        style={{ fontSize: '0.8rem', padding: '5px 9px' }}
+                      >
+                        변경 취소
+                      </button>
+                      <button
+                        type="button"
+                        className="danger"
+                        onClick={() => void handleClearAttributes()}
+                        disabled={saving}
+                        style={{ fontSize: '0.8rem', padding: '5px 9px' }}
+                      >
+                        속성 비우기
+                      </button>
+                      {clearedAttributes && (
+                        <button
+                          type="button"
+                          onClick={() => void handleUndoClearAttributes()}
+                          disabled={saving}
+                          style={{ fontSize: '0.8rem', padding: '5px 9px' }}
+                        >
+                          실행 취소
+                        </button>
+                      )}
+                    </div>
                     <button type="submit" className="primary" disabled={saving}>
                       {saving ? '저장 중...' : '속성 저장'}
                     </button>
@@ -1283,6 +1475,16 @@ export default function Catalog({ me }: { me: Me }) {
                   ))}
                 </div>
               )}
+              {deletedView && (
+                <button
+                  type="button"
+                  className="cat-toolbar-btn"
+                  onClick={() => void handleRestoreDeletedView()}
+                  disabled={saving}
+                >
+                  "{deletedView.name}" 보기 복원
+                </button>
+              )}
             </div>
           </aside>
         )}
@@ -1291,6 +1493,7 @@ export default function Catalog({ me }: { me: Me }) {
       {/* Right-Click Context Menu */}
       {ctxMenu && (
         <div
+          ref={ctxMenuRef}
           className="cat-ctx-menu"
           role="menu"
           style={{ left: `${ctxMenu.x}px`, top: `${ctxMenu.y}px` }}
@@ -1417,6 +1620,18 @@ export default function Catalog({ me }: { me: Me }) {
                 role="menuitem"
                 className="cat-ctx-item"
                 onClick={() => {
+                  const folder = ctxMenu.folderPath;
+                  setCtxMenu(null);
+                  handleDeleteFolder(folder);
+                }}
+              >
+                <Trash2 size={14} aria-hidden="true" /> 빈 폴더 삭제
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="cat-ctx-item"
+                onClick={() => {
                   const fromFolder = ctxMenu.folderPath;
                   setCtxMenu(null);
                   setModal({ kind: 'rename-folder', fromFolder, value: fromFolder });
@@ -1474,8 +1689,37 @@ export default function Catalog({ me }: { me: Me }) {
             if (e.target === e.currentTarget) setModal(null);
           }}
         >
-          <form className="cat-modal" onSubmit={(e) => void handleModalSubmit(e)}>
-            <h3>
+          <form
+            className="cat-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="cat-modal-title"
+            onSubmit={(e) => void handleModalSubmit(e)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.preventDefault();
+                setModal(null);
+                return;
+              }
+              if (e.key !== 'Tab') return;
+              const focusable = Array.from(
+                e.currentTarget.querySelectorAll<HTMLElement>(
+                  'input, button, [tabindex]:not([tabindex="-1"])',
+                ),
+              ).filter((el) => !el.hasAttribute('disabled'));
+              if (focusable.length === 0) return;
+              const first = focusable[0];
+              const last = focusable[focusable.length - 1];
+              if (e.shiftKey && document.activeElement === first) {
+                e.preventDefault();
+                last.focus();
+              } else if (!e.shiftKey && document.activeElement === last) {
+                e.preventDefault();
+                first.focus();
+              }
+            }}
+          >
+            <h3 id="cat-modal-title">
               {modal.kind === 'rename-file'
                 ? '문서 이름 변경'
                 : modal.kind === 'move-file'

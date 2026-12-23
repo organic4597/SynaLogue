@@ -14,6 +14,7 @@ use super::shared::{check_block_status, fetch_active_members_json, is_friend};
 pub(super) struct PollMessagesQuery {
     after_seq: Option<i64>,
     limit: Option<i64>,
+    tail: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -57,33 +58,65 @@ pub(super) async fn poll_messages(
     let effective_after = requested_after.max(my_join_seq);
     let limit = q.limit.unwrap_or(50).clamp(1, 100);
 
-    let rows: Vec<Value> = sqlx::query_scalar(
-        "SELECT jsonb_build_object(
-            'id', msg.id,
-            'conversation_id', msg.conversation_id,
-            'seq', msg.seq,
-            'sender_id', msg.sender_id,
-            'sender_username', p.username,
-            'sender_display_name', p.display_name,
-            'client_msg_id', msg.client_msg_id,
-            'body', msg.body,
-            'created_at', msg.created_at
+    let tail = q.tail.unwrap_or(false);
+    let mut rows: Vec<Value> = if tail {
+        sqlx::query_scalar(
+            "SELECT jsonb_build_object(
+                'id', msg.id,
+                'conversation_id', msg.conversation_id,
+                'seq', msg.seq,
+                'sender_id', msg.sender_id,
+                'sender_username', p.username,
+                'sender_display_name', p.display_name,
+                'client_msg_id', msg.client_msg_id,
+                'body', msg.body,
+                'created_at', msg.created_at
+            )
+            FROM app.social_messages msg
+            JOIN app.user_profiles p ON p.user_id = msg.sender_id
+            WHERE msg.conversation_id = $1
+              AND msg.seq > $2
+            ORDER BY msg.seq DESC
+            LIMIT $3",
         )
-        FROM app.social_messages msg
-        JOIN app.user_profiles p ON p.user_id = msg.sender_id
-        WHERE msg.conversation_id = $1
-          AND msg.seq > $2
-        ORDER BY msg.seq ASC
-        LIMIT $3",
-    )
-    .bind(conv_id)
-    .bind(effective_after)
-    .bind(limit + 1)
-    .fetch_all(&mut *tx)
-    .await?;
+        .bind(conv_id)
+        .bind(my_join_seq)
+        .bind(limit + 1)
+        .fetch_all(&mut *tx)
+        .await?
+    } else {
+        sqlx::query_scalar(
+            "SELECT jsonb_build_object(
+                'id', msg.id,
+                'conversation_id', msg.conversation_id,
+                'seq', msg.seq,
+                'sender_id', msg.sender_id,
+                'sender_username', p.username,
+                'sender_display_name', p.display_name,
+                'client_msg_id', msg.client_msg_id,
+                'body', msg.body,
+                'created_at', msg.created_at
+            )
+            FROM app.social_messages msg
+            JOIN app.user_profiles p ON p.user_id = msg.sender_id
+            WHERE msg.conversation_id = $1
+              AND msg.seq > $2
+            ORDER BY msg.seq ASC
+            LIMIT $3",
+        )
+        .bind(conv_id)
+        .bind(effective_after)
+        .bind(limit + 1)
+        .fetch_all(&mut *tx)
+        .await?
+    };
 
     let has_more = (rows.len() as i64) > limit;
-    let messages: Vec<Value> = rows.into_iter().take(limit as usize).collect();
+    rows.truncate(limit as usize);
+    if tail {
+        rows.reverse();
+    }
+    let messages = rows;
     let members = fetch_active_members_json(&mut tx, conv_id).await?;
 
     tx.commit().await?;

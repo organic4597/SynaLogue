@@ -7,6 +7,8 @@ import "@fontsource-variable/jetbrains-mono";
 import "./styles/tokens.css";
 import "./styles/app.css";
 import "./styles/p0.css";
+import "./styles/motion.css";
+import "./styles/skeleton.css";
 
 import { lazy, Suspense, useEffect, useState, type ComponentType } from "react";
 import { createRoot } from "react-dom/client";
@@ -14,6 +16,7 @@ import { api, type Me } from "./lib/api";
 import { ThemeProvider, useColorMode } from "./app/ThemeContext";
 import { InspectorProvider } from "./app/InspectorContext";
 import { AppShellFrame } from "./app/AppShellFrame";
+import { SkeletonPage } from "./app/Skeleton";
 import { LoginView } from "./app/LoginView";
 import { HomeView } from "./app/HomeView";
 import { AdminView } from "./app/AdminView";
@@ -40,8 +43,21 @@ function App() {
   const { setPreference } = useColorMode();
   const [me, set] = useState<Me | null | undefined>(undefined);
   const [page, nav] = useState(route);
+  const [routeKey, setRouteKey] = useState(() => location.hash);
   const [error, fail] = useState("");
   const [wsConnected, setWsConnected] = useState(false);
+  const [networkOnline, setNetworkOnline] = useState(() => navigator.onLine);
+
+  useEffect(() => {
+    const online = () => setNetworkOnline(true);
+    const offline = () => setNetworkOnline(false);
+    window.addEventListener("online", online);
+    window.addEventListener("offline", offline);
+    return () => {
+      window.removeEventListener("online", online);
+      window.removeEventListener("offline", offline);
+    };
+  }, []);
 
   function applyUserPrefs(u: Me) {
     if (u.preferences) {
@@ -54,24 +70,34 @@ function App() {
       } catch {
         // ignore storage errors
       }
+      const startPage = u.preferences.start_page ?? "홈";
+      if (!location.hash && startPage !== "홈") {
+        location.hash = `#${startPage}`;
+        nav(startPage);
+        setRouteKey(`#${startPage}`);
+      }
     }
     set(u);
   }
 
   function load() {
     fail("");
-    api<Me>("/me")
-      .then(applyUserPrefs)
+    api<Me | null>("/me?optional=1")
+      .then((u) => {
+        if (u) applyUserPrefs(u);
+        else set(null);
+      })
       .catch((e) => {
-        if ((e as Error).message !== "로그인이 필요합니다.") {
-          fail((e as Error).message);
-        }
+        fail((e as Error).message);
         set(null);
       });
   }
 
   useEffect(() => {
-    const hash = () => nav(route());
+    const hash = () => {
+      nav(route());
+      setRouteKey(location.hash);
+    };
     const expired = () => set(null);
     window.addEventListener("hashchange", hash);
     const onProfile = () => load();
@@ -114,7 +140,11 @@ function App() {
   }, [me]);
 
   if (me === undefined) {
-    return <main className="loading-shell">세션 확인 중…</main>;
+    return (
+      <main className="loading-shell">
+        <SkeletonPage label="세션 확인 중…" />
+      </main>
+    );
   }
 
   if (!me) {
@@ -156,8 +186,10 @@ function App() {
     <AppShellFrame
       me={me}
       page={activePage}
+      routeKey={routeKey}
       pageKeys={Object.keys(pages)}
       wsConnected={wsConnected}
+      networkOnline={networkOnline}
       error={error}
       onLogout={async () => {
         try {
@@ -169,7 +201,7 @@ function App() {
         }
       }}
     >
-      <Suspense fallback={<div className="route-loading muted" role="status">화면을 여는 중…</div>}>
+      <Suspense fallback={<SkeletonPage label="화면을 여는 중…" />}>
         <Page key={me.id} me={me} />
       </Suspense>
     </AppShellFrame>

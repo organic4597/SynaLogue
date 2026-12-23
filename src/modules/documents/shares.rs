@@ -1,5 +1,5 @@
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -18,10 +18,17 @@ pub(super) struct UpsertShareInput {
     hours: Option<i32>,
 }
 
+#[derive(Deserialize, Default)]
+pub(super) struct ShareListQuery {
+    #[serde(default)]
+    include_expiry: bool,
+}
+
 pub(super) async fn list_shares(
     State(a): State<App>,
     h: HeaderMap,
     Path(note_id): Path<Uuid>,
+    Query(query): Query<ShareListQuery>,
 ) -> Result<Json<Value>, Error> {
     let (mut tx, uid) = auth(&a, &h).await?;
 
@@ -35,14 +42,24 @@ pub(super) async fn list_shares(
         return Err(forbidden());
     }
 
-    let shares: Value = sqlx::query_scalar::<_, Value>(
+    let share_json = if query.include_expiry {
+        "jsonb_build_object( \
+             'user_id', s.grantee_user_id, \
+             'username', p.username, \
+             'edit', s.can_edit, \
+             'expires_at', s.expires_at \
+         )"
+    } else {
+        "jsonb_build_object( \
+             'user_id', s.grantee_user_id, \
+             'username', p.username, \
+             'edit', s.can_edit \
+         )"
+    };
+    let shares_sql = format!(
         "SELECT coalesce( \
              jsonb_agg( \
-                 jsonb_build_object( \
-                     'user_id', s.grantee_user_id, \
-                     'username', p.username, \
-                     'edit', s.can_edit \
-                 ) \
+                 {share_json} \
                  ORDER BY p.username ASC \
              ), \
              '[]'::jsonb \
@@ -51,11 +68,12 @@ pub(super) async fn list_shares(
          JOIN app.user_profiles p ON p.user_id = s.grantee_user_id \
          WHERE s.note_id = $1 \
            AND s.revoked_at IS NULL \
-           AND (s.expires_at IS NULL OR s.expires_at > now())",
-    )
-    .bind(note_id)
-    .fetch_one(&mut *tx)
-    .await?;
+           AND (s.expires_at IS NULL OR s.expires_at > now())"
+    );
+    let shares: Value = sqlx::query_scalar::<_, Value>(&shares_sql)
+        .bind(note_id)
+        .fetch_one(&mut *tx)
+        .await?;
 
     tx.commit().await?;
     Ok(Json(shares))

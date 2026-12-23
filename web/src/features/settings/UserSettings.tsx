@@ -7,6 +7,7 @@ import {
   useState,
   type ChangeEvent,
   type FormEvent,
+  type KeyboardEvent,
 } from 'react';
 import {
   Bot,
@@ -24,6 +25,7 @@ import {
 import { Badge } from '@astryxdesign/core/Badge';
 import { api, type Me, type UserPreferences } from '../../lib/api';
 import { useColorMode } from '../../app/ThemeContext';
+import { SkeletonPanel } from '../../app/Skeleton';
 import './UserSettings.css';
 
 const AccountDelete = lazy(() => import('../security/AccountDelete'));
@@ -387,6 +389,27 @@ export default function UserSettings({ me }: { me: Me }) {
   const usedBytes = data?.profile.used ?? me.used ?? 0;
   const quotaBytes = Math.max(1, data?.profile.quota ?? me.quota ?? 1);
   const quotaPct = Math.min(100, Math.round((usedBytes / quotaBytes) * 100));
+  const tabOrder: TabKey[] = ['profile', 'appearance', 'workspace', 'security', 'agents'];
+
+  const handleTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+    event.preventDefault();
+    const tabs = Array.from(
+      event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>(
+        '[role="tab"]',
+      ) ?? [],
+    );
+    const current = tabs.indexOf(event.currentTarget);
+    const next =
+      event.key === 'Home'
+        ? 0
+        : event.key === 'End'
+          ? tabs.length - 1
+          : (current + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
+    tabs[next]?.focus();
+    const nextTab = tabOrder[next];
+    if (nextTab) setTab(nextTab);
+  };
 
   return (
     <section className="stack user-settings-page" aria-labelledby="user-settings-title">
@@ -403,6 +426,8 @@ export default function UserSettings({ me }: { me: Me }) {
         <button
           type="button"
           role="tab"
+          onKeyDown={handleTabKeyDown}
+          tabIndex={tab === 'profile' ? 0 : -1}
           aria-selected={tab === 'profile'}
           className={tab === 'profile' ? 'selected' : 'ghost'}
           onClick={() => setTab('profile')}
@@ -412,6 +437,8 @@ export default function UserSettings({ me }: { me: Me }) {
         <button
           type="button"
           role="tab"
+          onKeyDown={handleTabKeyDown}
+          tabIndex={tab === 'appearance' ? 0 : -1}
           aria-selected={tab === 'appearance'}
           className={tab === 'appearance' ? 'selected' : 'ghost'}
           onClick={() => setTab('appearance')}
@@ -421,6 +448,8 @@ export default function UserSettings({ me }: { me: Me }) {
         <button
           type="button"
           role="tab"
+          onKeyDown={handleTabKeyDown}
+          tabIndex={tab === 'workspace' ? 0 : -1}
           aria-selected={tab === 'workspace'}
           className={tab === 'workspace' ? 'selected' : 'ghost'}
           onClick={() => setTab('workspace')}
@@ -430,6 +459,8 @@ export default function UserSettings({ me }: { me: Me }) {
         <button
           type="button"
           role="tab"
+          onKeyDown={handleTabKeyDown}
+          tabIndex={tab === 'security' ? 0 : -1}
           aria-selected={tab === 'security'}
           className={tab === 'security' ? 'selected' : 'ghost'}
           onClick={() => setTab('security')}
@@ -439,6 +470,8 @@ export default function UserSettings({ me }: { me: Me }) {
         <button
           type="button"
           role="tab"
+          onKeyDown={handleTabKeyDown}
+          tabIndex={tab === 'agents' ? 0 : -1}
           aria-selected={tab === 'agents'}
           className={tab === 'agents' ? 'selected' : 'ghost'}
           onClick={() => setTab('agents')}
@@ -455,11 +488,11 @@ export default function UserSettings({ me }: { me: Me }) {
       {notice && <p role="status">{notice}</p>}
 
       {loading && !data ? (
-        <p className="muted">설정을 불러오는 중…</p>
+        <SkeletonPanel label="설정을 불러오는 중…" />
       ) : (
         <>
           {tab === 'profile' && (
-            <form className="panel stack user-settings-card" onSubmit={(e) => void saveProfile(e)}>
+            <form className="panel stack user-settings-card syna-enter" onSubmit={(e) => void saveProfile(e)}>
               <div className="settings-avatar-block">
                 <span
                   className="settings-avatar-preview"
@@ -564,7 +597,7 @@ export default function UserSettings({ me }: { me: Me }) {
 
           {tab === 'appearance' && (
             <form
-              className="panel stack user-settings-card"
+              className="panel stack user-settings-card syna-enter"
               onSubmit={(e) => void saveAppearancePreferences(e)}
             >
               <div>
@@ -707,7 +740,7 @@ export default function UserSettings({ me }: { me: Me }) {
 
           {tab === 'workspace' && (
             <form
-              className="panel stack user-settings-card"
+              className="panel stack user-settings-card syna-enter"
               onSubmit={(e) => void saveWorkspacePreferences(e)}
             >
               <div>
@@ -841,7 +874,7 @@ export default function UserSettings({ me }: { me: Me }) {
           )}
 
           {tab === 'security' && (
-            <div className="stack" style={{ gap: 16 }}>
+            <div className="stack syna-enter" style={{ gap: 16 }}>
               <section className="panel stack user-settings-card" aria-label="개인 저장 용량">
                 <div className="row" style={{ justifyContent: 'space-between' }}>
                   <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
@@ -906,8 +939,10 @@ export default function UserSettings({ me }: { me: Me }) {
           )}
 
           {tab === 'agents' && (
-            <Suspense fallback={<p className="muted">에이전트 화면을 여는 중…</p>}>
-              <MyAgentsPage me={me} />
+            <Suspense fallback={<SkeletonPanel label="에이전트 화면을 여는 중…" />}>
+              <div className="syna-enter">
+                <MyAgentsPage me={me} />
+              </div>
             </Suspense>
           )}
         </>

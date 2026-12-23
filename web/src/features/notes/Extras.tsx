@@ -28,6 +28,7 @@ import {
   X,
 } from 'lucide-react';
 import { api, type Me } from '../../lib/api';
+import { SkeletonList } from '../../app/Skeleton';
 
 type NoteContext = {
   id: string;
@@ -42,6 +43,7 @@ type ExtrasProps = {
   me: Me;
   note: NoteContext;
   refresh: () => void;
+  proposalRevision: number;
 };
 
 type AttachmentItem = {
@@ -83,6 +85,7 @@ type ShareItem = {
   user_id: string;
   username: string;
   edit: boolean;
+  expires_at?: string | null;
 };
 
 type ProposalItem = {
@@ -97,6 +100,16 @@ type DiffLine = {
   kind: 'same' | 'add' | 'del';
   text: string;
 };
+
+function formatShareExpiry(value: string | null | undefined): string {
+  if (!value) return '무기한';
+  const expires = new Date(value);
+  if (Number.isNaN(expires.getTime())) return '만료 시각 확인 불가';
+  const remainingMs = expires.getTime() - Date.now();
+  if (remainingMs <= 0) return '만료됨';
+  const hours = Math.ceil(remainingMs / 3_600_000);
+  return `${expires.toLocaleString('ko-KR')} 만료 · ${hours}시간 남음`;
+}
 
 const MAX_ATTACHMENT_BYTES = 100 * 1024 * 1024;
 const MAX_DIFF_LINES = 400;
@@ -197,7 +210,7 @@ function buildLineDiff(beforeText: string, afterText: string): { lines: DiffLine
   return { lines, truncated: false };
 }
 
-export default function Extras({ me, note, refresh }: ExtrasProps) {
+export default function Extras({ me, note, refresh, proposalRevision }: ExtrasProps) {
   const baseId = useId();
   const activeNoteIdRef = useRef<string>(note.id);
   activeNoteIdRef.current = note.id;
@@ -208,6 +221,8 @@ export default function Extras({ me, note, refresh }: ExtrasProps) {
   const uploadAbortRef = useRef<AbortController | null>(null);
   const downloadAbortRef = useRef<AbortController | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const deleteTriggerRefs = useRef(new Map<string, HTMLButtonElement>());
+  const deleteConfirmRef = useRef<HTMLButtonElement | null>(null);
 
   const [openAttachments, setOpenAttachments] = useState(true);
   const [openShares, setOpenShares] = useState(false);
@@ -292,7 +307,7 @@ export default function Extras({ me, note, refresh }: ExtrasProps) {
     setSharesError(null);
     try {
       const res = await api<ShareItem[]>(
-        `/notes/${encodeURIComponent(targetNoteId)}/shares`,
+        `/notes/${encodeURIComponent(targetNoteId)}/shares?include_expiry=true`,
       );
       if (activeNoteIdRef.current !== targetNoteId || seq !== shareSeqRef.current) return;
       setShares(Array.isArray(res) ? res : []);
@@ -381,12 +396,29 @@ export default function Extras({ me, note, refresh }: ExtrasProps) {
   }, [loadAttachments]);
 
   useEffect(() => {
+    const refreshQuota = () => void loadAttachments();
+    window.addEventListener('profile-updated', refreshQuota);
+    return () => window.removeEventListener('profile-updated', refreshQuota);
+  }, [loadAttachments]);
+
+  useEffect(() => {
+    if (!confirmDeleteId) return;
+    const frame = requestAnimationFrame(() => deleteConfirmRef.current?.focus());
+    return () => cancelAnimationFrame(frame);
+  }, [confirmDeleteId]);
+
+  const closeDeleteConfirm = (attachmentId: string) => {
+    setConfirmDeleteId(null);
+    requestAnimationFrame(() => deleteTriggerRefs.current.get(attachmentId)?.focus());
+  };
+
+  useEffect(() => {
     void loadShares();
   }, [loadShares]);
 
   useEffect(() => {
     void loadProposals();
-  }, [loadProposals]);
+  }, [loadProposals, proposalRevision]);
 
   useEffect(() => {
     return () => {
@@ -487,6 +519,7 @@ export default function Extras({ me, note, refresh }: ExtrasProps) {
       if (payload.quota !== undefined) {
         setQuota(payload.quota);
       }
+      window.dispatchEvent(new Event('profile-updated'));
       setSelectedFile(null);
       if (fileInputRef.current) {
         fileInputRef.current.value = '';
@@ -588,6 +621,7 @@ export default function Extras({ me, note, refresh }: ExtrasProps) {
         setQuota(res.quota);
       }
       setConfirmDeleteId(null);
+      window.dispatchEvent(new Event('profile-updated'));
       setAttNotice(`"${item.filename}" 첨부파일을 삭제했습니다.`);
     } catch (err) {
       if (activeNoteIdRef.current !== targetNoteId) return;
@@ -657,6 +691,13 @@ export default function Extras({ me, note, refresh }: ExtrasProps) {
 
   const handleRevokeShare = async (share: ShareItem) => {
     if (!note.owner || note.trashed || revokingUserId) return;
+    if (
+      !window.confirm(
+        `@${share.username} 사용자의 공유를 해제할까요? 해제하면 해당 사용자의 접근이 즉시 차단됩니다.`,
+      )
+    ) {
+      return;
+    }
 
     const targetNoteId = note.id;
     setRevokingUserId(share.user_id);
@@ -890,9 +931,7 @@ export default function Extras({ me, note, refresh }: ExtrasProps) {
                 )}
 
                 {attLoading && attachments.length === 0 ? (
-                  <p className="muted" role="status" style={{ fontSize: '0.85rem', margin: 0 }}>
-                    첨부파일을 불러오는 중...
-                  </p>
+                  <SkeletonList rows={2} avatar={false} label="첨부파일을 불러오는 중…" />
                 ) : attachments.length === 0 ? (
                   <p className="muted" style={{ fontSize: '0.85rem', margin: 0 }}>
                     첨부된 파일이 없습니다.
@@ -972,6 +1011,10 @@ export default function Extras({ me, note, refresh }: ExtrasProps) {
                               <button
                                 type="button"
                                 className="danger"
+                                ref={(node) => {
+                                  if (node) deleteTriggerRefs.current.set(att.id, node);
+                                  else deleteTriggerRefs.current.delete(att.id);
+                                }}
                                 onClick={() => setConfirmDeleteId(att.id)}
                                 disabled={Boolean(deletingId)}
                                 aria-label={`${att.filename} 삭제`}
@@ -983,10 +1026,22 @@ export default function Extras({ me, note, refresh }: ExtrasProps) {
                             )}
 
                             {note.owner && isConfirming && (
-                              <div className="row" style={{ alignItems: 'center', gap: '0.25rem' }}>
+                              <div
+                                className="row"
+                                role="group"
+                                aria-label={`${att.filename} 삭제 확인`}
+                                style={{ alignItems: 'center', gap: '0.25rem' }}
+                                onKeyDown={(event) => {
+                                  if (event.key !== 'Escape') return;
+                                  event.preventDefault();
+                                  event.stopPropagation();
+                                  closeDeleteConfirm(att.id);
+                                }}
+                              >
                                 <button
                                   type="button"
                                   className="danger"
+                                  ref={deleteConfirmRef}
                                   onClick={() => void handleDeleteAttachment(att)}
                                   disabled={isDeleting}
                                 >
@@ -994,7 +1049,7 @@ export default function Extras({ me, note, refresh }: ExtrasProps) {
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() => setConfirmDeleteId(null)}
+                                  onClick={() => closeDeleteConfirm(att.id)}
                                   disabled={isDeleting}
                                 >
                                   취소
@@ -1160,9 +1215,7 @@ export default function Extras({ me, note, refresh }: ExtrasProps) {
                 )}
 
                 {sharesLoading && shares.length === 0 ? (
-                  <p className="muted" role="status" style={{ fontSize: '0.85rem', margin: 0 }}>
-                    공유 목록을 불러오는 중...
-                  </p>
+                  <SkeletonList rows={2} label="공유 목록을 불러오는 중…" />
                 ) : shares.length === 0 ? (
                   <p className="muted" style={{ fontSize: '0.85rem', margin: 0 }}>
                     현재 공유 중인 사용자가 없습니다.
@@ -1197,6 +1250,9 @@ export default function Extras({ me, note, refresh }: ExtrasProps) {
                             <strong>@{share.username}</strong>
                             <span className="muted" style={badgeStyle}>
                               {share.edit ? '편집 가능' : '읽기 전용'}
+                            </span>
+                            <span className="muted" style={{ fontSize: '0.78rem' }}>
+                              {formatShareExpiry(share.expires_at)}
                             </span>
                           </div>
                           <button
@@ -1292,9 +1348,7 @@ export default function Extras({ me, note, refresh }: ExtrasProps) {
                 )}
 
                 {proposalsLoading && proposals.length === 0 ? (
-                  <p className="muted" role="status" style={{ fontSize: '0.85rem', margin: 0 }}>
-                    수정 제안을 불러오는 중...
-                  </p>
+                  <SkeletonList rows={2} label="수정 제안을 불러오는 중…" />
                 ) : proposals.length === 0 ? (
                   <p className="muted" style={{ fontSize: '0.85rem', margin: 0 }}>
                     대기 중인 수정 제안이 없습니다.

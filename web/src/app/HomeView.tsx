@@ -13,6 +13,7 @@ import {
   Share2,
 } from "lucide-react";
 import { api, type Me } from "../lib/api";
+import { SkeletonList, SkeletonPanel } from "./Skeleton";
 import type { NotificationItem } from "../features/notifications/Notifications";
 
 const Workspace = lazy(() => import("../features/workspace/Workspace"));
@@ -56,6 +57,7 @@ export function HomeView({ me }: { me: Me }) {
   const [inbox, setInbox] = useState<NotificationsPayload | null>(null);
   const [inboxErr, setInboxErr] = useState("");
   const [servers, setServers] = useState<ServerBrief[]>([]);
+  const [serversLoaded, setServersLoaded] = useState(false);
   const [myAgentsCount, setMyAgentsCount] = useState<number>(0);
 
   useEffect(() => {
@@ -81,7 +83,10 @@ export function HomeView({ me }: { me: Me }) {
         .then((res) => {
           if (alive) setServers(Array.isArray(res) ? res : (res?.servers ?? []));
         })
-        .catch(() => {});
+        .catch(() => {})
+        .finally(() => {
+          if (alive) setServersLoaded(true);
+        });
 
       api<{ agents: unknown[] }>("/me/agents")
         .then((res) => {
@@ -176,7 +181,7 @@ export function HomeView({ me }: { me: Me }) {
             {notesErr ? (
               <p role="alert">{notesErr}</p>
             ) : notes === null ? (
-              <div className="home-empty">문서를 불러오고 있습니다…</div>
+              <SkeletonList rows={4} label="문서를 불러오는 중…" />
             ) : ownNotes.length > 0 ? (
               <div className="home-grouped-list">
                 {ownNotes.slice(0, 8).map((n) => (
@@ -249,7 +254,7 @@ export function HomeView({ me }: { me: Me }) {
             {inboxErr ? (
               <p role="alert">{inboxErr}</p>
             ) : inbox === null ? (
-              <div className="home-empty">알림을 불러오고 있습니다…</div>
+              <SkeletonList rows={3} label="알림을 불러오는 중…" />
             ) : unreadItems.length > 0 ? (
               <div className="home-grouped-list">
                 {unreadItems.map((item) => (
@@ -284,7 +289,9 @@ export function HomeView({ me }: { me: Me }) {
                 서버 공간 <ChevronRight size={15} aria-hidden="true" />
               </a>
             </div>
-            {servers.length === 0 ? (
+            {!serversLoaded ? (
+              <SkeletonList rows={2} label="서버를 불러오는 중…" />
+            ) : servers.length === 0 ? (
               <div className="home-empty">
                 <p style={{ margin: "0 0 8px" }}>참여 중인 팀 서버가 없습니다.</p>
                 <a href="#서버/new" className="home-section-link">
@@ -321,7 +328,7 @@ export function HomeView({ me }: { me: Me }) {
         </div>
       </div>
 
-      <Suspense fallback={null}>
+      <Suspense fallback={<SkeletonPanel label="작업 공간을 여는 중…" />}>
         <Workspace me={me} />
       </Suspense>
     </section>

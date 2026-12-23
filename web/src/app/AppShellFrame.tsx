@@ -33,6 +33,8 @@ import { StatusDot } from "@astryxdesign/core/StatusDot";
 import { api, type Me } from "../lib/api";
 import { Brand } from "./LoginView";
 import { CommandPalette } from "./CommandPalette";
+import { useSoftEnter } from "./useSoftEnter";
+import { SkeletonList } from "./Skeleton";
 import { useColorMode } from "./ThemeContext";
 import { useWorkspaceShell } from "./InspectorContext";
 import { MyAgentsSection } from "../features/agents/MyAgentsSection";
@@ -100,20 +102,26 @@ function serverInitials(name: string, allNames: string[]) {
 export function AppShellFrame({
   me,
   page,
+  routeKey,
   pageKeys,
   wsConnected,
+  networkOnline,
   error,
   onLogout,
   children,
 }: {
   me: Me;
   page: string;
+  routeKey: string;
   pageKeys: string[];
   wsConnected: boolean;
+  networkOnline: boolean;
   error: string;
   onLogout: () => Promise<void>;
   children: ReactNode;
 }) {
+  const canvasRef = useSoftEnter<HTMLDivElement>(routeKey);
+  const live = networkOnline && wsConnected;
   const {
     sidebarCollapsed,
     toggleSidebar,
@@ -386,7 +394,7 @@ export function AppShellFrame({
           gap: 8,
         }}
       >
-        <Suspense fallback={<small className="muted">불러오는 중…</small>}>
+        <Suspense fallback={<SkeletonList rows={2} avatar={false} label="계정 정보를 여는 중…" />}>
           <AccountDelete me={me} />
         </Suspense>
       </div>
@@ -703,15 +711,27 @@ export function AppShellFrame({
 
           <div className="topbar-right">
             <span
-              className={`sync-pill${wsConnected ? "" : " is-offline-text"}`}
-              title={wsConnected ? "실시간 동기화 연결됨" : "재연결 대기 중"}
+              className={`sync-pill${live ? "" : " is-offline-text"}`}
+              title={
+                !networkOnline
+                  ? "네트워크 연결 끊김"
+                  : wsConnected
+                    ? "실시간 동기화 연결됨"
+                    : "재연결 대기 중"
+              }
             >
               <StatusDot
-                variant={wsConnected ? "success" : "warning"}
-                label={wsConnected ? "실시간 동기화 연결됨" : "재연결 대기 중"}
+                variant={live ? "success" : "warning"}
+                label={
+                  !networkOnline
+                    ? "네트워크 연결 끊김"
+                    : wsConnected
+                      ? "실시간 동기화 연결됨"
+                      : "재연결 대기 중"
+                }
               />
               <span className="sync-pill-text">
-                {wsConnected ? "온라인" : "재연결 중"}
+                {!networkOnline ? "오프라인" : wsConnected ? "온라인" : "재연결 중"}
               </span>
             </span>
 
@@ -763,7 +783,7 @@ export function AppShellFrame({
           </div>
         </div>
 
-        <div className="canvas">
+        <div className="canvas" ref={canvasRef}>
           {error && (
             <p role="alert" style={{ marginBottom: 14 }}>
               {error}

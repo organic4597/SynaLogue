@@ -150,8 +150,17 @@ async fn logout(State(a): State<App>, h: HeaderMap) -> Result<Response, Error> {
     tx.commit().await?;
     Ok(([("set-cookie", session_cookie("", 0))], Json(json!({}))).into_response())
 }
-async fn me(State(a): State<App>, h: HeaderMap) -> Result<Json<Value>, Error> {
-    let (mut tx, id) = auth(&a, &h).await?;
+async fn me(
+    State(a): State<App>,
+    h: HeaderMap,
+    axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> Result<Json<Value>, Error> {
+    let optional = params.get("optional").is_some_and(|value| value == "1");
+    let (mut tx, id) = match auth(&a, &h).await {
+        Ok(session) => session,
+        Err(_) if optional => return Ok(Json(Value::Null)),
+        Err(err) => return Err(err),
+    };
     let prefs = super::settings::load_preferences_json(&mut tx, id).await?;
     let v: Value = sqlx::query_scalar(
         "SELECT to_jsonb(p)||jsonb_build_object(

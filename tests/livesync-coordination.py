@@ -363,4 +363,56 @@ legacy_deleted = psql_query(
 )
 assert legacy_deleted == "t", repr(legacy_deleted)
 
+# 9. Moving a synced note changes its path-derived doc_id. The next native save
+# must not violate (vault_id, note_id), and LiveSync must receive the old-path tombstone.
+st, movable = web_req(
+    "POST",
+    "/api/v1/notes",
+    {"title": "이동동기화", "body": "before\n"},
+)
+assert st in (200, 201), (st, movable)
+movable_id = movable["id"]
+
+st, moved = web_req(
+    "POST",
+    f"/api/v1/catalog/notes/{movable_id}/move",
+    {"vault_path": "archive/이동동기화.md"},
+)
+assert st == 200, (st, moved)
+assert moved["vault_path"] == "archive/이동동기화.md", moved
+
+st, moved_lease = web_req(
+    "POST", f"/api/v1/notes/{movable_id}/edit-leases", {}
+)
+assert st in (200, 201), (st, moved_lease)
+
+st, saved = web_req(
+    "PUT",
+    f"/api/v1/notes/{movable_id}",
+    {"title": "이동동기화", "body": "after\n"},
+    {
+        "If-Match": "1",
+        "X-Edit-Lease": f"{moved_lease['id']}:{moved_lease['fencing']}",
+        "Idempotency-Key": "coord-move-1",
+    },
+)
+assert st == 200, (st, saved)
+assert saved["version"] == 2, saved
+
+link = psql_query(
+    f"SELECT doc_id || '|' || path FROM app.couch_note_links "
+    f"WHERE note_id = '{movable_id}'"
+)
+assert link == "archive/이동동기화.md|archive/이동동기화.md", link
+
+old_deleted = psql_query(
+    "SELECT deleted FROM app.couch_documents WHERE doc_id = '이동동기화.md'"
+)
+new_deleted = psql_query(
+    "SELECT deleted FROM app.couch_documents "
+    "WHERE doc_id = 'archive/이동동기화.md'"
+)
+assert old_deleted == "t", old_deleted
+assert new_deleted == "f", new_deleted
+
 print("ALL_LIVESYNC_COORDINATION_CHECKS_PASSED")
