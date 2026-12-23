@@ -276,6 +276,7 @@ export default function Catalog({ me }: { me: Me }) {
   const [modal, setModal] = useState<ModalState | null>(null);
   const modalInputRef = useRef<HTMLInputElement | null>(null);
   const ctxMenuRef = useRef<HTMLDivElement | null>(null);
+  const ctxMenuReturnFocusRef = useRef<HTMLElement | null>(null);
   const modalReturnFocusRef = useRef<HTMLElement | null>(null);
 
   // Inspector edit fields
@@ -325,7 +326,12 @@ export default function Catalog({ me }: { me: Me }) {
       setCtxMenu(null);
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setCtxMenu(null);
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setCtxMenu(null);
+        requestAnimationFrame(() => ctxMenuReturnFocusRef.current?.focus());
+        return;
+      }
       if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
       const menuItems = Array.from(
         ctxMenuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? [],
@@ -355,7 +361,9 @@ export default function Catalog({ me }: { me: Me }) {
 
   useEffect(() => {
     if (modal) {
-      modalReturnFocusRef.current = document.activeElement as HTMLElement | null;
+      if (!modalReturnFocusRef.current?.isConnected) {
+        modalReturnFocusRef.current = document.activeElement as HTMLElement | null;
+      }
       const timer = window.setTimeout(() => modalInputRef.current?.focus(), 20);
       return () => window.clearTimeout(timer);
     }
@@ -890,6 +898,7 @@ export default function Catalog({ me }: { me: Me }) {
   ) => {
     e.preventDefault();
     e.stopPropagation();
+    ctxMenuReturnFocusRef.current = e.currentTarget as HTMLElement;
     const x = Math.min(e.clientX, window.innerWidth - 230);
     const y = Math.min(e.clientY, window.innerHeight - 280);
     setCtxMenu({ ...state, x: Math.max(8, x), y: Math.max(8, y) } as ContextMenuState);
@@ -1520,6 +1529,7 @@ export default function Catalog({ me }: { me: Me }) {
                 onClick={() => {
                   const item = ctxMenu.item;
                   setCtxMenu(null);
+                  modalReturnFocusRef.current = ctxMenuReturnFocusRef.current;
                   setModal({ kind: 'rename-file', item, value: item.title });
                 }}
               >
@@ -1532,6 +1542,7 @@ export default function Catalog({ me }: { me: Me }) {
                 onClick={() => {
                   const item = ctxMenu.item;
                   setCtxMenu(null);
+                  modalReturnFocusRef.current = ctxMenuReturnFocusRef.current;
                   setModal({ kind: 'move-file', item, value: noteFolderOf(item) });
                 }}
               >
@@ -1544,6 +1555,7 @@ export default function Catalog({ me }: { me: Me }) {
                 onClick={() => {
                   const folder = noteFolderOf(ctxMenu.item);
                   setCtxMenu(null);
+                  modalReturnFocusRef.current = ctxMenuReturnFocusRef.current;
                   setModal({ kind: 'new-file', folder, value: '' });
                 }}
               >
@@ -1598,6 +1610,7 @@ export default function Catalog({ me }: { me: Me }) {
                 onClick={() => {
                   const folder = ctxMenu.folderPath;
                   setCtxMenu(null);
+                  modalReturnFocusRef.current = ctxMenuReturnFocusRef.current;
                   setModal({ kind: 'new-file', folder, value: '' });
                 }}
               >
@@ -1610,6 +1623,7 @@ export default function Catalog({ me }: { me: Me }) {
                 onClick={() => {
                   const parentFolder = ctxMenu.folderPath;
                   setCtxMenu(null);
+                  modalReturnFocusRef.current = ctxMenuReturnFocusRef.current;
                   setModal({ kind: 'new-folder', parentFolder, value: '' });
                 }}
               >
@@ -1634,6 +1648,7 @@ export default function Catalog({ me }: { me: Me }) {
                 onClick={() => {
                   const fromFolder = ctxMenu.folderPath;
                   setCtxMenu(null);
+                  modalReturnFocusRef.current = ctxMenuReturnFocusRef.current;
                   setModal({ kind: 'rename-folder', fromFolder, value: fromFolder });
                 }}
               >

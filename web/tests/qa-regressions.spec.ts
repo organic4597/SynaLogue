@@ -644,6 +644,7 @@ test('저장된 보기 삭제는 확인 후 실행 취소로 복원할 수 있�
   await page.goto(`${BASE}/#정리`);
   const properties = page.getByRole('button', { name: '속성', exact: true });
   if ((await properties.getAttribute('aria-pressed')) !== 'true') await properties.click();
+  await expect(properties).toHaveAttribute('aria-pressed', 'true');
   const view = page.getByRole('button', { name, exact: true });
   await expect(view).toBeVisible();
 
@@ -658,6 +659,8 @@ test('저장된 보기 삭제는 확인 후 실행 취소로 복원할 수 있�
   await expect(undo).toBeVisible();
   await undo.click();
   await expect(page.getByRole('button', { name, exact: true })).toBeVisible();
+  await properties.click();
+  await expect(properties).toHaveAttribute('aria-pressed', 'false');
 });
 
 test('모바일 소셜 입력 검증과 터치 대상은 44px 이상이다', async ({ page }) => {
@@ -761,11 +764,231 @@ test('알림함 모두 읽음 후 상단 배지가 새로고침 없이 사라진
   await page.goto(`${BASE}/#알림함`);
 
   const badge = page.locator('.topbar-bell-badge');
+  const railBadge = page.locator('.rail-badge');
   await expect(badge).toBeVisible();
+  await expect(railBadge).toBeVisible();
   await page.getByRole('button', { name: '모두 읽음', exact: true }).click();
   await expect(page.getByText('미확인 0건', { exact: true })).toBeVisible();
   await expect(badge).toHaveCount(0);
+  await expect(railBadge).toHaveCount(0);
 
   await alice.ctx.dispose();
   await bob.ctx.dispose();
+});
+
+test.describe('2차 검증', () => {
+  test('A11Y-003/004 컨텍스트 메뉴와 모달은 Escape 후 트리거로 포커스를 복원한다', async ({
+    page,
+  }) => {
+    const username = tag();
+    await signup(page.request, username, '컨텍스트포커스 테스터');
+    const folderName = `포커스폴더-${tag()}`;
+    await page.goto(`${BASE}/#정리`);
+    await page.getByRole('button', { name: '새 폴더', exact: true }).click();
+    await page.getByPlaceholder('새 폴더 이름').fill(folderName);
+    await page.getByRole('button', { name: '확인', exact: true }).click();
+
+    const folder = page.locator(`[data-cat-folder-path="${folderName}"]`);
+    await folder.focus();
+    await page.keyboard.press('Shift+F10');
+    const menu = page.getByRole('menu');
+    await expect(menu).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(menu).toHaveCount(0);
+    await expect(folder).toBeFocused();
+
+    await folder.focus();
+    await page.keyboard.press('Shift+F10');
+    await page.getByRole('menuitem', { name: '폴더 이름 / 경로 변경' }).click();
+    const dialog = page.getByRole('dialog', { name: '폴더 이름 / 경로 변경' });
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole('textbox')).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await expect(folder).toBeFocused();
+  });
+
+  test('A11Y-002 첨부 삭제 확인은 포커스를 가두고 Escape로 트리거에 복귀한다', async ({
+    page,
+  }) => {
+    const username = tag();
+    await signup(page.request, username, '첨부포커스 테스터');
+    const note = await createNote(page, '첨부 포커스 문서', '본문');
+    const filename = 'focus.txt';
+    const uploaded = await page.request.post(`${API}/notes/${note.id}/attachments`, {
+      headers: HEADERS,
+      multipart: {
+        file: { name: filename, mimeType: 'text/plain', buffer: Buffer.from('focus') },
+      },
+    });
+    expect(uploaded.ok(), await uploaded.text()).toBeTruthy();
+
+    await page.goto(`${BASE}/#문서/${note.id}`);
+    const remove = page.getByRole('button', { name: `${filename} 삭제`, exact: true });
+    await remove.click();
+    const confirm = page.getByRole('button', { name: '삭제 확인', exact: true });
+    await expect(confirm).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('group', { name: `${filename} 삭제 확인` })).toHaveCount(0);
+    await expect(remove).toBeFocused();
+  });
+
+  test('A11Y-005 빠른 이동을 Escape로 닫으면 열기 버튼으로 포커스가 돌아온다', async ({
+    page,
+  }) => {
+    const username = tag();
+    await signup(page.request, username, '빠른이동포커스 테스터');
+    await page.goto(`${BASE}/#문서`);
+    const open = page.getByRole('button', { name: '빠른 이동 열기', exact: true });
+    await open.click();
+    await expect(page.getByRole('dialog', { name: '빠른 이동' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog', { name: '빠른 이동' })).toHaveCount(0);
+    await expect(open).toBeFocused();
+  });
+
+  test('A11Y-008 북마크 토글 후에도 같은 결과의 버튼에 포커스가 남는다', async ({ page }) => {
+    const alice = await socialUser('북마크포커스');
+    const term = `북마크${tag()}`;
+    const serverRes = await alice.ctx.post(`${API}/servers`, {
+      data: { name: `검색-${tag()}` },
+    });
+    expect(serverRes.ok(), await serverRes.text()).toBeTruthy();
+    const server = (await serverRes.json()) as { id: string };
+    const channelRes = await alice.ctx.post(`${API}/servers/${server.id}/channels`, {
+      data: { name: `채널-${tag()}`, project_id: null },
+    });
+    expect(channelRes.ok(), await channelRes.text()).toBeTruthy();
+    const channel = (await channelRes.json()) as { id: string };
+    const messageRes = await alice.ctx.post(
+      `${API}/servers/${server.id}/channels/${channel.id}/messages`,
+      { data: { body: `${term} 본문`, client_id: randomUUID() } },
+    );
+    expect(messageRes.ok(), await messageRes.text()).toBeTruthy();
+
+    await loginPage(page, alice.username);
+    await page.goto(`${BASE}/#검색`);
+    await page.getByRole('searchbox', { name: '검색어 입력' }).fill(term);
+    await page.getByRole('button', { name: '검색', exact: true }).click();
+    const add = page.getByRole('button', { name: '북마크 추가', exact: true });
+    await expect(add).toBeVisible();
+    await add.click();
+    const remove = page.getByRole('button', { name: '북마크 해제', exact: true });
+    await expect(remove).toBeVisible();
+    await expect(remove).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('button', { name: '북마크 추가', exact: true })).toBeFocused();
+
+    await alice.ctx.dispose();
+  });
+
+  test('CAT-002 빈 폴더는 Delete와 확인으로 삭제할 수 있다', async ({ page }) => {
+    const username = tag();
+    await signup(page.request, username, '빈폴더 테스터');
+    const name = `빈폴더-${tag()}`;
+    await page.goto(`${BASE}/#정리`);
+    await page.getByRole('button', { name: '새 폴더', exact: true }).click();
+    await page.getByPlaceholder('새 폴더 이름').fill(name);
+    await page.getByRole('button', { name: '확인', exact: true }).click();
+
+    const folder = page.locator(`[data-cat-folder-path="${name}"]`);
+    await expect(folder).toBeVisible();
+    page.once('dialog', (dialog) => void dialog.accept());
+    await folder.focus();
+    await page.keyboard.press('Delete');
+    await expect(page.locator(`[data-cat-folder-path="${name}"]`)).toHaveCount(0);
+  });
+
+  test('CAT-009 문서 행은 태그를 두 개로 잘라내지 않는다', async ({ page }) => {
+    const username = tag();
+    await signup(page.request, username, '태그표시 테스터');
+    const note = await createNote(page, '태그 표시 문서', '본문');
+    const tags = ['알파', '베타', '감마'];
+    const updated = await page.request.put(`${API}/catalog/notes/${note.id}`, {
+      headers: HEADERS,
+      data: { tags },
+    });
+    expect(updated.ok(), await updated.text()).toBeTruthy();
+
+    await page.goto(`${BASE}/#정리`);
+    const row = page.locator(`[data-cat-note-id="${note.id}"]`);
+    for (const name of tags) {
+      await expect(row.getByText(`#${name}`, { exact: true })).toBeVisible();
+    }
+  });
+
+  test('DOC-011 변경 제안 제출 후 미제출 상태가 남지 않는다', async ({ page }) => {
+    const alice = await socialUser('제안앨리스');
+    const noteRes = await alice.ctx.post(`${API}/notes`, {
+      data: { title: '제안 상태 문서', body: '원본', approval_required: true },
+    });
+    expect(noteRes.ok(), await noteRes.text()).toBeTruthy();
+    const note = (await noteRes.json()) as { id: string };
+
+    await loginPage(page, alice.username);
+    await page.goto(`${BASE}/#문서/${note.id}`);
+    const body = page.getByRole('textbox', { name: '마크다운 본문' });
+    await body.click();
+    await page.keyboard.press('Control+End');
+    await page.keyboard.insertText(' 제안 변경');
+    await page.getByRole('button', { name: '변경 제안 제출', exact: true }).click();
+
+    await expect(page.getByText('변경 없음', { exact: true })).toBeVisible();
+    await expect(page.getByText('미제출 변경 있음', { exact: true })).toHaveCount(0);
+
+    await alice.ctx.dispose();
+  });
+
+  test('DOC-048 음수 만료 시간은 한국어 인라인 오류로 안내한다', async ({ page }) => {
+    const username = tag();
+    await signup(page.request, username, '만료검증 테스터');
+    const note = await createNote(page, '만료 검증 문서', '본문');
+    await page.goto(`${BASE}/#문서/${note.id}`);
+    await page.getByRole('button', { name: '공유 관리 0명', exact: true }).click();
+    await page.getByLabel('사용자명', { exact: true }).fill('nobody');
+    await page.getByLabel('만료 시간 (시간)', { exact: true }).fill('-1');
+    await page.getByRole('button', { name: '공유 추가', exact: true }).click();
+    await expect(page.getByRole('alert')).toContainText('만료 시간은 1 이상의 정수');
+  });
+
+  test('SOC-001 그룹 재초대 알림은 이전 읽음 상태와 분리된다', async () => {
+    const alice = await socialUser('재초대앨리스');
+    const bob = await socialUser('재초대밥');
+    await befriend(alice, bob);
+    const groupRes = await alice.ctx.post(`${API}/social/conversations/group`, {
+      data: { title: `재초대-${tag()}`, member_ids: [bob.id] },
+    });
+    expect(groupRes.ok(), await groupRes.text()).toBeTruthy();
+    const group = (await groupRes.json()) as { conversation: { id: string } };
+    const groupId = group.conversation.id;
+
+    const initial = (await (
+      await bob.ctx.get(`${API}/notifications`)
+    ).json()) as { unread_count: number; items: Array<{ kind: string; source_id: string }> };
+    expect(initial.items.some((item) => item.kind === 'group_invite')).toBe(true);
+    const readAll = await bob.ctx.post(`${API}/notifications/read-all`, { data: {} });
+    expect(readAll.ok(), await readAll.text()).toBeTruthy();
+
+    const left = await bob.ctx.post(`${API}/social/conversations/${groupId}/leave`);
+    expect(left.ok(), await left.text()).toBeTruthy();
+    const reinvite = await alice.ctx.post(`${API}/social/conversations/${groupId}/invite`, {
+      data: { user_ids: [bob.id] },
+    });
+    expect(reinvite.ok(), await reinvite.text()).toBeTruthy();
+
+    const after = (await (
+      await bob.ctx.get(`${API}/notifications`)
+    ).json()) as {
+      unread_count: number;
+      items: Array<{ kind: string; source_id: string; is_read: boolean }>;
+    };
+    const invite = after.items.find(
+      (item) => item.kind === 'group_invite' && item.source_id === groupId,
+    );
+    expect(invite?.is_read).toBe(false);
+    expect(after.unread_count).toBeGreaterThan(0);
+
+    await alice.ctx.dispose();
+    await bob.ctx.dispose();
+  });
 });

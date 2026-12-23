@@ -1349,6 +1349,12 @@ export default function Editor({ me }: { me: Me }) {
   const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
   const [proposalSubmitting, setProposalSubmitting] = useState(false);
   const [proposalRevision, setProposalRevision] = useState(0);
+  const [submittedProposal, setSubmittedProposal] = useState<{
+    noteId: string;
+    version: number;
+    title: string;
+    body: string;
+  } | null>(null);
 
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [conflictOpen, setConflictOpen] = useState(false);
@@ -1633,7 +1639,17 @@ export default function Editor({ me }: { me: Me }) {
   );
 
   const isDirty = Boolean(
-    selectedNote && (title !== selectedNote.title || body !== serverNormalizedBody),
+    selectedNote &&
+      (title !==
+        (submittedProposal?.noteId === selectedNote.id &&
+        submittedProposal.version === selectedNote.version
+          ? submittedProposal.title
+          : selectedNote.title) ||
+        body !==
+          (submittedProposal?.noteId === selectedNote.id &&
+          submittedProposal.version === selectedNote.version
+            ? analyzeTextFormat(submittedProposal.body).text
+            : serverNormalizedBody)),
   );
 
   const wikiLookup = useMemo(() => buildWikiLookup(allNotes), [allNotes]);
@@ -2089,6 +2105,12 @@ export default function Editor({ me }: { me: Me }) {
           saveSucceededRef.current = true;
           setSaveStatus('saved');
           setLastSavedAt(new Date().toLocaleTimeString('ko-KR'));
+          setSubmittedProposal({
+            noteId: note.id,
+            version: note.version,
+            title: curTitle,
+            body: curBody,
+          });
           setNotice('변경 제안이 제출되었습니다. 문서 소유자의 승인 후 반영됩니다.');
           setProposalRevision((v) => v + 1);
           void load();

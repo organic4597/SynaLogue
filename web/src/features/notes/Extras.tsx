@@ -1115,7 +1115,12 @@ export default function Extras({ me, note, refresh, proposalRevision }: ExtrasPr
               </p>
             ) : (
               <>
-                <form onSubmit={(e) => void handleCreateShare(e)} className="stack" style={{ gap: '0.5rem' }}>
+                <form
+                  noValidate
+                  onSubmit={(e) => void handleCreateShare(e)}
+                  className="stack"
+                  style={{ gap: '0.5rem' }}
+                >
                   <div className="row" style={{ alignItems: 'flex-end', gap: '0.5rem' }}>
                     <div className="stack" style={{ gap: '0.2rem', flex: '1 1 150px' }}>
                       <label htmlFor={shareUserInputId} style={{ fontSize: '0.82rem' }}>
