@@ -2054,3 +2054,12 @@
     font-size: 17px;
   }
 }
+
+@layer app {
+  @media (max-width: 740px) {
+    .social-workspace button,
+    .mobile-drawer button {
+      min-height: 44px;
+    }
+  }
+}
