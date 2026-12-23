@@ -26,7 +26,7 @@ sql -c "SET ROLE synalogue_owner; SELECT app.set_server_secret('$server_secret')
 sql <<'SQL'
 WITH issuer AS (INSERT INTO app.users DEFAULT VALUES RETURNING id)
 INSERT INTO app.signup_invites(code_hash,max_uses,expires_at,created_by)
-SELECT sha256('dev-only'),100,now()+interval '1 day',id FROM issuer;
+SELECT sha256('dev-only'),1000,now()+interval '1 day',id FROM issuer;
 SQL
 port=$(docker port "$db" 5432/tcp)
 export DATABASE_URL="postgres://synalogue_app:$secret@$port/postgres"
