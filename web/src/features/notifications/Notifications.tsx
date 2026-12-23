@@ -18,7 +18,14 @@ import {
 } from 'lucide-react';
 import { api, type Me } from '../../lib/api';
 
-export type NotificationKind = 'mention' | 'reply' | 'task' | 'friend_request';
+export type NotificationKind =
+  | 'mention'
+  | 'reply'
+  | 'task'
+  | 'friend_request'
+  | 'message'
+  | 'group_invite'
+  | 'friend_accept';
 type FilterKind = 'all' | NotificationKind;
 
 export interface NotificationCounts {
@@ -27,6 +34,9 @@ export interface NotificationCounts {
   reply: number;
   task: number;
   friend_request: number;
+  message: number;
+  group_invite: number;
+  friend_accept: number;
 }
 
 export interface NotificationItem {
@@ -94,6 +104,9 @@ const EMPTY_COUNTS: NotificationCounts = {
   reply: 0,
   task: 0,
   friend_request: 0,
+  message: 0,
+  group_invite: 0,
+  friend_accept: 0,
 };
 
 const FILTER_OPTIONS: ReadonlyArray<{
@@ -105,6 +118,9 @@ const FILTER_OPTIONS: ReadonlyArray<{
   { key: 'reply', label: '답장' },
   { key: 'task', label: '할당된 작업' },
   { key: 'friend_request', label: '친구 요청' },
+  { key: 'message', label: '메시지' },
+  { key: 'group_invite', label: '그룹 초대' },
+  { key: 'friend_accept', label: '친구 수락' },
 ];
 
 const TASK_STATUS_LABELS: Record<string, string> = {
@@ -131,6 +147,12 @@ function kindLabel(kind: NotificationKind): string {
       return '작업';
     case 'friend_request':
       return '친구 요청';
+    case 'message':
+      return '메시지';
+    case 'group_invite':
+      return '그룹 초대';
+    case 'friend_accept':
+      return '친구 수락';
   }
 }
 
@@ -144,6 +166,12 @@ function KindIcon({ kind }: { kind: FilterKind }) {
       return <CheckSquare size={15} aria-hidden="true" />;
     case 'friend_request':
       return <UserPlus size={15} aria-hidden="true" />;
+    case 'group_invite':
+      return <UserPlus size={15} aria-hidden="true" />;
+    case 'friend_accept':
+      return <Check size={15} aria-hidden="true" />;
+    case 'message':
+      return <Bell size={15} aria-hidden="true" />;
     default:
       return <Bell size={15} aria-hidden="true" />;
   }
@@ -200,7 +228,10 @@ function countsChanged(a: NotificationCounts, b: NotificationCounts): boolean {
     a.mention !== b.mention ||
     a.reply !== b.reply ||
     a.task !== b.task ||
-    a.friend_request !== b.friend_request
+    a.friend_request !== b.friend_request ||
+    a.message !== b.message ||
+    a.group_invite !== b.group_invite ||
+    a.friend_accept !== b.friend_accept
   );
 }
 
@@ -789,6 +820,29 @@ export default function Notifications({ me }: { me: Me }) {
                         <strong>{actorLabel}</strong>님이 친구 요청을 보냈습니다.
                       </div>
                     )}
+
+                    {item.kind === 'message' && (
+                      <>
+                        <div>
+                          <strong>{actorLabel}</strong>님이{' '}
+                          {item.title ?? '대화'}에 메시지를 보냈습니다.
+                        </div>
+                        {item.body && <p style={{ margin: 0 }}>{item.body}</p>}
+                      </>
+                    )}
+
+                    {item.kind === 'group_invite' && (
+                      <div>
+                        <strong>{actorLabel}</strong>님이{' '}
+                        <strong>{item.title || '그룹 대화'}</strong>에 초대했습니다.
+                      </div>
+                    )}
+
+                    {item.kind === 'friend_accept' && (
+                      <div>
+                        <strong>{actorLabel}</strong>님이 친구 요청을 수락했습니다.
+                      </div>
+                    )}
                   </div>
 
                   <div
@@ -806,7 +860,12 @@ export default function Notifications({ me }: { me: Me }) {
                       }}
                     >
                       <ExternalLink size={14} aria-hidden="true" />
-                      {item.kind === 'friend_request' ? '대화로 이동' : '서버로 이동'}
+                      {item.kind === 'friend_request' ||
+                      item.kind === 'message' ||
+                      item.kind === 'group_invite' ||
+                      item.kind === 'friend_accept'
+                        ? '대화로 이동'
+                        : '서버로 이동'}
                     </a>
 
                     <div className="row" style={{ alignItems: 'center', gap: '0.4rem' }}>

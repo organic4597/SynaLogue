@@ -67,7 +67,10 @@ summary AS (
         count(*) FILTER (WHERE NOT is_read AND NOT muted AND kind = 'mention')::bigint AS mention_unread,
         count(*) FILTER (WHERE NOT is_read AND NOT muted AND kind = 'reply')::bigint AS reply_unread,
         count(*) FILTER (WHERE NOT is_read AND NOT muted AND kind = 'task')::bigint AS task_unread,
-        count(*) FILTER (WHERE NOT is_read AND NOT muted AND kind = 'friend_request')::bigint AS friend_unread
+        count(*) FILTER (WHERE NOT is_read AND NOT muted AND kind = 'friend_request')::bigint AS friend_unread,
+        count(*) FILTER (WHERE NOT is_read AND NOT muted AND kind = 'message')::bigint AS message_unread,
+        count(*) FILTER (WHERE NOT is_read AND NOT muted AND kind = 'group_invite')::bigint AS group_invite_unread,
+        count(*) FILTER (WHERE NOT is_read AND NOT muted AND kind = 'friend_accept')::bigint AS friend_accept_unread
     FROM enriched
 ),
 filtered AS (
@@ -122,7 +125,10 @@ SELECT jsonb_build_object(
         'mention', s.mention_unread,
         'reply', s.reply_unread,
         'task', s.task_unread,
-        'friend_request', s.friend_unread
+        'friend_request', s.friend_unread,
+        'message', s.message_unread,
+        'group_invite', s.group_invite_unread,
+        'friend_accept', s.friend_accept_unread
     ),
     'muted_channels', coalesce((
         SELECT jsonb_agg(
