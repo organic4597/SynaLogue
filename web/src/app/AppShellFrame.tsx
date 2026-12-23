@@ -257,6 +257,14 @@ export function AppShellFrame({
   useEffect(() => {
     loadShellData();
     const onSync = () => loadShellData();
+    // Keep the lazy notification page out of the shell bundle; it emits this
+    // event after mark-read mutations so the rail/topbar badge can stay live.
+    const onNotificationsSync = (e: Event) => {
+      const detail = (e as CustomEvent<{ unreadCount?: number }>).detail;
+      if (typeof detail?.unreadCount === "number") {
+        setUnreadCount(detail.unreadCount);
+      }
+    };
     const onHash = () => {
       const parts = decodeURIComponent(location.hash.slice(1)).split("/");
       setActiveServerId(parts[0] === "서버" && parts[1] ? parts[1] : "");
@@ -267,10 +275,12 @@ export function AppShellFrame({
       if (typeof ce.detail === "string") setActiveServerId(ce.detail);
     };
     window.addEventListener("sync", onSync);
+    window.addEventListener("synalogue:notifications-sync", onNotificationsSync);
     window.addEventListener("hashchange", onHash);
     window.addEventListener("synalogue:server-selected", onServerSelected);
     return () => {
       window.removeEventListener("sync", onSync);
+      window.removeEventListener("synalogue:notifications-sync", onNotificationsSync);
       window.removeEventListener("hashchange", onHash);
       window.removeEventListener("synalogue:server-selected", onServerSelected);
     };
