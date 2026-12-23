@@ -318,8 +318,8 @@ export default function Search({ me }: { me: Me }) {
   };
 
   return (
-    <div aria-label="통합 검색 및 북마크">
-      <ContextTray>
+    <div className="stack" aria-label="통합 검색 및 북마크">
+      <ContextTray inlineWhenNoTray>
       <aside className="stack scroll" aria-label="검색 필터">
         <div className="panel stack">
           <div className="stack">
@@ -356,6 +356,7 @@ export default function Search({ me }: { me: Me }) {
             <label htmlFor="search-server-select">서버 범위</label>
             <select
               id="search-server-select"
+              name="server_id"
               value={serverId}
               disabled={scopesLoading}
               onChange={(e) => {
@@ -377,6 +378,7 @@ export default function Search({ me }: { me: Me }) {
               <label htmlFor="search-channel-select">채널 범위</label>
               <select
                 id="search-channel-select"
+                name="channel_id"
                 value={channelId}
                 disabled={scopesLoading || availableChannels.length === 0}
                 onChange={(e) => setChannelId(e.target.value)}
@@ -413,6 +415,7 @@ export default function Search({ me }: { me: Me }) {
               <label htmlFor="search-status-select">작업 상태</label>
               <select
                 id="search-status-select"
+                name="status"
                 value={status}
                 onChange={(e) => setStatus(e.target.value as TaskStatus)}
               >
@@ -456,6 +459,8 @@ export default function Search({ me }: { me: Me }) {
                 : '저장한 북마크에서 검색하세요'
             }
             aria-label="검색어 입력"
+            id="search-query-input"
+            name="q"
             maxLength={200}
             style={{ flex: '1 1 240px' }}
           />

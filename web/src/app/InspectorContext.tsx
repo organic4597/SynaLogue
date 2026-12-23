@@ -103,7 +103,14 @@ export function useWorkspaceShell() {
   return useContext(Ctx);
 }
 
-export function ContextTray({ children }: { children: ReactNode }) {
+export function ContextTray({
+  children,
+  inlineWhenNoTray = false,
+}: {
+  children: ReactNode;
+  inlineWhenNoTray?: boolean;
+}) {
   const { traySlot } = useWorkspaceShell();
-  return traySlot ? createPortal(children, traySlot) : null;
+  if (traySlot) return createPortal(children, traySlot);
+  return inlineWhenNoTray ? <>{children}</> : null;
 }
