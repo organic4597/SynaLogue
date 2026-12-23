@@ -43,6 +43,7 @@ type ExtrasProps = {
   me: Me;
   note: NoteContext;
   refresh: () => void;
+  proposalRevision: number;
 };
 
 type AttachmentItem = {
@@ -84,6 +85,7 @@ type ShareItem = {
   user_id: string;
   username: string;
   edit: boolean;
+  expires_at?: string | null;
 };
 
 type ProposalItem = {
@@ -98,6 +100,16 @@ type DiffLine = {
   kind: 'same' | 'add' | 'del';
   text: string;
 };
+
+function formatShareExpiry(value: string | null | undefined): string {
+  if (!value) return '무기한';
+  const expires = new Date(value);
+  if (Number.isNaN(expires.getTime())) return '만료 시각 확인 불가';
+  const remainingMs = expires.getTime() - Date.now();
+  if (remainingMs <= 0) return '만료됨';
+  const hours = Math.ceil(remainingMs / 3_600_000);
+  return `${expires.toLocaleString('ko-KR')} 만료 · ${hours}시간 남음`;
+}
 
 const MAX_ATTACHMENT_BYTES = 100 * 1024 * 1024;
 const MAX_DIFF_LINES = 400;
@@ -198,7 +210,7 @@ function buildLineDiff(beforeText: string, afterText: string): { lines: DiffLine
   return { lines, truncated: false };
 }
 
-export default function Extras({ me, note, refresh }: ExtrasProps) {
+export default function Extras({ me, note, refresh, proposalRevision }: ExtrasProps) {
   const baseId = useId();
   const activeNoteIdRef = useRef<string>(note.id);
   activeNoteIdRef.current = note.id;
@@ -293,7 +305,7 @@ export default function Extras({ me, note, refresh }: ExtrasProps) {
     setSharesError(null);
     try {
       const res = await api<ShareItem[]>(
-        `/notes/${encodeURIComponent(targetNoteId)}/shares`,
+        `/notes/${encodeURIComponent(targetNoteId)}/shares?include_expiry=true`,
       );
       if (activeNoteIdRef.current !== targetNoteId || seq !== shareSeqRef.current) return;
       setShares(Array.isArray(res) ? res : []);
@@ -387,7 +399,7 @@ export default function Extras({ me, note, refresh }: ExtrasProps) {
 
   useEffect(() => {
     void loadProposals();
-  }, [loadProposals]);
+  }, [loadProposals, proposalRevision]);
 
   useEffect(() => {
     return () => {
@@ -658,6 +670,13 @@ export default function Extras({ me, note, refresh }: ExtrasProps) {
 
   const handleRevokeShare = async (share: ShareItem) => {
     if (!note.owner || note.trashed || revokingUserId) return;
+    if (
+      !window.confirm(
+        `@${share.username} 사용자의 공유를 해제할까요? 해제하면 해당 사용자의 접근이 즉시 차단됩니다.`,
+      )
+    ) {
+      return;
+    }
 
     const targetNoteId = note.id;
     setRevokingUserId(share.user_id);
@@ -1194,6 +1213,9 @@ export default function Extras({ me, note, refresh }: ExtrasProps) {
                             <strong>@{share.username}</strong>
                             <span className="muted" style={badgeStyle}>
                               {share.edit ? '편집 가능' : '읽기 전용'}
+                            </span>
+                            <span className="muted" style={{ fontSize: '0.78rem' }}>
+                              {formatShareExpiry(share.expires_at)}
                             </span>
                           </div>
                           <button
