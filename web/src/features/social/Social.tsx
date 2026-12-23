@@ -362,6 +362,38 @@ export default function Social({ me }: { me: Me }) {
             ? '검색 결과에서 사용자를 선택하세요.'
             : null;
 
+  const lastAppliedHashRef = useRef<string | null>(null);
+  const applyConversationTarget = useCallback((convList: ConversationItem[]) => {
+    const raw = decodeURIComponent(location.hash.slice(1));
+    if (lastAppliedHashRef.current === raw) return;
+    const [pathPart, queryPart = ''] = raw.split('?');
+    if (!pathPart.startsWith('대화')) return;
+    lastAppliedHashRef.current = raw;
+    const convId = pathPart.split('/')[1];
+    const params = new URLSearchParams(queryPart);
+    if (convId) {
+      setShowNewGroup(false);
+      setTab('conversations');
+      setSelectedConvId(convId);
+      return;
+    }
+    const peerId = params.get('peer');
+    if (peerId) {
+      const match = convList.find(
+        (c) => c.kind === 'direct' && c.direct_peer?.user_id === peerId,
+      );
+      if (match) {
+        window.history.replaceState(null, '', `#대화/${match.id}`);
+        setTab('conversations');
+        setSelectedConvId(match.id);
+      } else {
+        setTab('friends');
+      }
+      return;
+    }
+    if (params.get('tab') === 'friends') setTab('friends');
+  }, []);
+
   const loadSocialLists = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
     try {
@@ -376,12 +408,19 @@ export default function Social({ me }: { me: Me }) {
       setOutgoingReqs(rq.outgoing);
       setBlocks(bl.blocks);
       setConversations(cv.conversations);
+      applyConversationTarget(cv.conversations);
     } catch (e) {
       if (!silent) setError(e instanceof Error ? e.message : '소셜 정보를 불러오지 못했습니다.');
     } finally {
       if (!silent) setLoading(false);
     }
-  }, []);
+  }, [applyConversationTarget]);
+
+  useEffect(() => {
+    const onHashChange = () => applyConversationTarget(conversationsRef.current);
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, [applyConversationTarget]);
 
   const syncConversationDetail = useCallback(
     async (convId: string, resetMessages: boolean, silent = false) => {
@@ -1080,20 +1119,22 @@ export default function Social({ me }: { me: Me }) {
         {tab === 'conversations' && showNewGroup && (
           <form className="panel stack syna-enter" onSubmit={handleCreateGroup}>
             <h3>새 그룹 대화 만들기</h3>
-            <label className="stack">
+            <label className="stack" htmlFor="new-group-title">
               <span>그룹 이름</span>
               <input
+                id="new-group-title"
                 type="text"
                 value={groupTitle}
                 maxLength={100}
                 required
                 placeholder="예: 프로젝트 팀 대화"
+                aria-describedby="new-group-title-count"
                 onChange={(e) => setGroupTitle(e.target.value)}
               />
-              <span className="muted" style={{ fontSize: '0.78rem' }}>
-                {groupTitle.length}/100
-              </span>
             </label>
+            <span id="new-group-title-count" className="muted" style={{ fontSize: '0.78rem', marginTop: -8 }}>
+              {groupTitle.length}/100
+            </span>
             <div className="stack">
               <span>초대할 친구 선택 (수락된 친구만 초대 가능)</span>
               {friends.length === 0 ? (
@@ -1407,6 +1448,7 @@ export default function Social({ me }: { me: Me }) {
                       maxLength={4000}
                       value={draftBody}
                       disabled={directUnavailable}
+                      aria-label="메시지 입력"
                       placeholder="메시지를 입력하세요..."
                       onChange={(e) => updateDraftBody(e.target.value)}
                     />

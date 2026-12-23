@@ -235,6 +235,14 @@ function countsChanged(a: NotificationCounts, b: NotificationCounts): boolean {
   );
 }
 
+function notificationErrorMessage(err: unknown, fallback: string): string {
+  const message = err instanceof Error ? err.message : '';
+  if (!message || /failed to fetch|networkerror|load failed/i.test(message)) {
+    return fallback;
+  }
+  return message;
+}
+
 export default function Notifications({ me }: { me: Me }) {
   const [kindFilter, setKindFilter] = useState<FilterKind>('all');
   const [unreadOnly, setUnreadOnly] = useState<boolean>(false);
@@ -346,9 +354,10 @@ export default function Notifications({ me }: { me: Me }) {
       } catch (err) {
         if (seq !== requestSeqRef.current) return;
         setError(
-          err instanceof Error
-            ? err.message
-            : '알림 목록을 불러오지 못했습니다.',
+          notificationErrorMessage(
+            err,
+            '알림 목록을 불러오지 못했습니다. 네트워크 연결을 확인한 뒤 다시 시도해 주세요.',
+          ),
         );
       } finally {
         if (seq === requestSeqRef.current) {
@@ -465,12 +474,24 @@ export default function Notifications({ me }: { me: Me }) {
         );
       } catch (err) {
         setError(
-          err instanceof Error
-            ? err.message
-            : '알림 읽음 상태를 변경하지 못했습니다.',
+          notificationErrorMessage(
+            err,
+            '알림 상태를 변경하지 못했습니다. 네트워크 연결을 확인한 뒤 다시 시도해 주세요.',
+          ),
         );
       } finally {
         setBusyKey(null);
+        window.requestAnimationFrame(() => {
+          const same = document.querySelector<HTMLElement>(
+            `[data-notification-toggle="${CSS.escape(item.id)}"]`,
+          );
+          if (same && !(same as HTMLButtonElement).disabled) {
+            same.focus();
+            return;
+          }
+          const feed = document.querySelector<HTMLElement>('[role="feed"]');
+          feed?.focus();
+        });
       }
     },
     [unreadOnly, broadcastSync],
@@ -510,12 +531,19 @@ export default function Notifications({ me }: { me: Me }) {
       );
     } catch (err) {
       setError(
-        err instanceof Error
-          ? err.message
-          : '모든 알림을 읽음 처리하지 못했습니다.',
+        notificationErrorMessage(
+          err,
+          '모든 알림을 읽음 처리하지 못했습니다. 네트워크 연결을 확인한 뒤 다시 시도해 주세요.',
+        ),
       );
     } finally {
       setBusyKey(null);
+      window.requestAnimationFrame(() => {
+        const active = document.activeElement as HTMLElement | null;
+        if (!active || active === document.body || (active as HTMLButtonElement).disabled) {
+          document.querySelector<HTMLElement>('[role="feed"]')?.focus();
+        }
+      });
     }
   }, [kindFilter, includeMuted, unreadOnly, broadcastSync]);
 
@@ -532,11 +560,12 @@ export default function Notifications({ me }: { me: Me }) {
         await loadNotifications({ silent: true, notifyTabs: true });
       } catch (err) {
         setError(
-          err instanceof Error
-            ? err.message
-            : nextMuted
-              ? '채널 음소거에 실패했습니다.'
-              : '채널 음소거 해제에 실패했습니다.',
+          notificationErrorMessage(
+            err,
+            nextMuted
+              ? '채널 음소거에 실패했습니다. 네트워크 연결을 확인한 뒤 다시 시도해 주세요.'
+              : '채널 음소거 해제에 실패했습니다. 네트워크 연결을 확인한 뒤 다시 시도해 주세요.',
+          ),
         );
       } finally {
         setBusyKey(null);
@@ -556,7 +585,7 @@ export default function Notifications({ me }: { me: Me }) {
   }, [kindFilter, unreadCount, counts, includeMuted, mutedUnreadCount]);
 
   return (
-    <div aria-label="통합 알림함">
+    <div className="notifications-workspace" aria-label="통합 알림함">
       <ContextTray>
       <aside className="panel stack" aria-label="알림 필터 및 채널 음소거">
         <div className="stack">
@@ -736,7 +765,7 @@ export default function Notifications({ me }: { me: Me }) {
             </span>
           </div>
         ) : (
-          <div className="scroll stack syna-enter" role="feed" aria-label="알림 목록">
+          <div className="scroll stack syna-enter" role="feed" aria-label="알림 목록" tabIndex={-1}>
             {items.map((item) => {
               const isBusyRead = busyKey === `read:${item.id}`;
               const isBusyMute =
@@ -872,6 +901,7 @@ export default function Notifications({ me }: { me: Me }) {
                       <button
                         type="button"
                         disabled={isBusyRead}
+                        data-notification-toggle={item.id}
                         onClick={() => void handleToggleRead(item, !item.is_read)}
                       >
                         {item.is_read ? (
