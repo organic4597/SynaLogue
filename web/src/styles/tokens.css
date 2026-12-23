@@ -182,3 +182,14 @@
     --brand: #9bc0ff;
   }
 }
+
+[data-astryx-theme="neutral"] {
+  --font-family-body:
+    "Pretendard Variable", Pretendard, Inter, Figtree, -apple-system,
+    BlinkMacSystemFont, "Segoe UI", "Apple SD Gothic Neo", "Malgun Gothic",
+    "Noto Sans KR", Roboto, sans-serif;
+  --font-family-heading:
+    "Pretendard Variable", Pretendard, Inter, Figtree, -apple-system,
+    BlinkMacSystemFont, "Segoe UI", "Apple SD Gothic Neo", "Malgun Gothic",
+    "Noto Sans KR", Roboto, sans-serif;
+}
