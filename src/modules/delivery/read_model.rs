@@ -105,6 +105,67 @@ friend_items AS (
     WHERE fr.recipient_id = app.current_user_id()
       AND lower(fr.status) = 'pending'
 ),
+social_message_items AS (
+    SELECT
+        'message'::text AS kind,
+        m.id AS source_id,
+        NULL::uuid AS server_id,
+        NULL::uuid AS channel_id,
+        NULL::text AS channel_name,
+        m.sender_id AS actor_id,
+        CASE
+            WHEN c.kind = 'group' THEN coalesce(nullif(c.title, ''), '그룹 대화')
+            ELSE '1:1 메시지'
+        END AS title,
+        left(m.body, 200) AS body,
+        NULL::text AS status,
+        m.created_at::timestamptz AS occurred_at,
+        '#대화'::text AS link
+    FROM app.social_messages m
+    JOIN app.social_conversations c
+      ON c.id = m.conversation_id
+    JOIN app.social_conversation_members me
+      ON me.conversation_id = c.id
+     AND me.user_id = app.current_user_id()
+     AND me.status = 'active'
+    WHERE m.sender_id <> app.current_user_id()
+),
+group_invite_items AS (
+    SELECT
+        'group_invite'::text AS kind,
+        c.id AS source_id,
+        NULL::uuid AS server_id,
+        NULL::uuid AS channel_id,
+        NULL::text AS channel_name,
+        m.invited_by AS actor_id,
+        c.title AS title,
+        NULL::text AS body,
+        m.status AS status,
+        m.updated_at::timestamptz AS occurred_at,
+        '#대화'::text AS link
+    FROM app.social_conversation_members m
+    JOIN app.social_conversations c
+      ON c.id = m.conversation_id
+    WHERE m.user_id = app.current_user_id()
+      AND m.status = 'invited'
+),
+friend_accept_items AS (
+    SELECT
+        'friend_accept'::text AS kind,
+        fr.id AS source_id,
+        NULL::uuid AS server_id,
+        NULL::uuid AS channel_id,
+        NULL::text AS channel_name,
+        fr.recipient_id AS actor_id,
+        NULL::text AS title,
+        NULL::text AS body,
+        fr.status AS status,
+        coalesce(fr.responded_at, fr.created_at)::timestamptz AS occurred_at,
+        '#대화'::text AS link
+    FROM app.social_friend_requests fr
+    WHERE fr.sender_id = app.current_user_id()
+      AND fr.status = 'accepted'
+),
 unified AS (
     SELECT * FROM mention_items
     UNION ALL
@@ -113,6 +174,12 @@ unified AS (
     SELECT * FROM task_items
     UNION ALL
     SELECT * FROM friend_items
+    UNION ALL
+    SELECT * FROM social_message_items
+    UNION ALL
+    SELECT * FROM group_invite_items
+    UNION ALL
+    SELECT * FROM friend_accept_items
 ),
 enriched AS (
     SELECT
@@ -156,6 +223,9 @@ pub(super) fn parse_optional_kind(raw: Option<&str>) -> Result<Option<&'static s
         Some("reply") => Ok(Some("reply")),
         Some("task") => Ok(Some("task")),
         Some("friend_request") => Ok(Some("friend_request")),
+        Some("message") => Ok(Some("message")),
+        Some("group_invite") => Ok(Some("group_invite")),
+        Some("friend_accept") => Ok(Some("friend_accept")),
         _ => Err(bad("올바르지 않은 알림 유형입니다.")),
     }
 }
@@ -166,6 +236,9 @@ pub(super) fn parse_required_kind(raw: &str) -> Result<&'static str, Error> {
         "reply" => Ok("reply"),
         "task" => Ok("task"),
         "friend_request" => Ok("friend_request"),
+        "message" => Ok("message"),
+        "group_invite" => Ok("group_invite"),
+        "friend_accept" => Ok("friend_accept"),
         _ => Err(bad("올바르지 않은 알림 유형입니다.")),
     }
 }
@@ -180,7 +253,10 @@ summary AS (
         count(*) FILTER (WHERE NOT is_read AND NOT muted AND kind = 'mention')::bigint AS mention_unread,
         count(*) FILTER (WHERE NOT is_read AND NOT muted AND kind = 'reply')::bigint AS reply_unread,
         count(*) FILTER (WHERE NOT is_read AND NOT muted AND kind = 'task')::bigint AS task_unread,
-        count(*) FILTER (WHERE NOT is_read AND NOT muted AND kind = 'friend_request')::bigint AS friend_unread
+        count(*) FILTER (WHERE NOT is_read AND NOT muted AND kind = 'friend_request')::bigint AS friend_unread,
+        count(*) FILTER (WHERE NOT is_read AND NOT muted AND kind = 'message')::bigint AS message_unread,
+        count(*) FILTER (WHERE NOT is_read AND NOT muted AND kind = 'group_invite')::bigint AS group_invite_unread,
+        count(*) FILTER (WHERE NOT is_read AND NOT muted AND kind = 'friend_accept')::bigint AS friend_accept_unread
     FROM enriched
 )
 SELECT jsonb_build_object(
@@ -191,7 +267,10 @@ SELECT jsonb_build_object(
         'mention', s.mention_unread,
         'reply', s.reply_unread,
         'task', s.task_unread,
-        'friend_request', s.friend_unread
+        'friend_request', s.friend_unread,
+        'message', s.message_unread,
+        'group_invite', s.group_invite_unread,
+        'friend_accept', s.friend_accept_unread
     ),
     'synced_at', to_jsonb(now())
 )
