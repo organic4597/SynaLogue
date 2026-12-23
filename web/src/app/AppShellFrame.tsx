@@ -105,6 +105,7 @@ export function AppShellFrame({
   routeKey,
   pageKeys,
   wsConnected,
+  networkOnline,
   error,
   onLogout,
   children,
@@ -114,11 +115,13 @@ export function AppShellFrame({
   routeKey: string;
   pageKeys: string[];
   wsConnected: boolean;
+  networkOnline: boolean;
   error: string;
   onLogout: () => Promise<void>;
   children: ReactNode;
 }) {
   const canvasRef = useSoftEnter<HTMLDivElement>(routeKey);
+  const live = networkOnline && wsConnected;
   const {
     sidebarCollapsed,
     toggleSidebar,
@@ -708,15 +711,27 @@ export function AppShellFrame({
 
           <div className="topbar-right">
             <span
-              className={`sync-pill${wsConnected ? "" : " is-offline-text"}`}
-              title={wsConnected ? "실시간 동기화 연결됨" : "재연결 대기 중"}
+              className={`sync-pill${live ? "" : " is-offline-text"}`}
+              title={
+                !networkOnline
+                  ? "네트워크 연결 끊김"
+                  : wsConnected
+                    ? "실시간 동기화 연결됨"
+                    : "재연결 대기 중"
+              }
             >
               <StatusDot
-                variant={wsConnected ? "success" : "warning"}
-                label={wsConnected ? "실시간 동기화 연결됨" : "재연결 대기 중"}
+                variant={live ? "success" : "warning"}
+                label={
+                  !networkOnline
+                    ? "네트워크 연결 끊김"
+                    : wsConnected
+                      ? "실시간 동기화 연결됨"
+                      : "재연결 대기 중"
+                }
               />
               <span className="sync-pill-text">
-                {wsConnected ? "온라인" : "재연결 중"}
+                {!networkOnline ? "오프라인" : wsConnected ? "온라인" : "재연결 중"}
               </span>
             </span>
 

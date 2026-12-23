@@ -46,6 +46,18 @@ function App() {
   const [routeKey, setRouteKey] = useState(() => location.hash);
   const [error, fail] = useState("");
   const [wsConnected, setWsConnected] = useState(false);
+  const [networkOnline, setNetworkOnline] = useState(() => navigator.onLine);
+
+  useEffect(() => {
+    const online = () => setNetworkOnline(true);
+    const offline = () => setNetworkOnline(false);
+    window.addEventListener("online", online);
+    window.addEventListener("offline", offline);
+    return () => {
+      window.removeEventListener("online", online);
+      window.removeEventListener("offline", offline);
+    };
+  }, []);
 
   function applyUserPrefs(u: Me) {
     if (u.preferences) {
@@ -58,6 +70,12 @@ function App() {
       } catch {
         // ignore storage errors
       }
+      const startPage = u.preferences.start_page ?? "홈";
+      if (!location.hash && startPage !== "홈") {
+        location.hash = `#${startPage}`;
+        nav(startPage);
+        setRouteKey(`#${startPage}`);
+      }
     }
     set(u);
   }
@@ -65,7 +83,9 @@ function App() {
   function load() {
     fail("");
     api<Me>("/me")
-      .then(applyUserPrefs)
+      .then((u) => {
+        applyUserPrefs(u);
+      })
       .catch((e) => {
         if ((e as Error).message !== "로그인이 필요합니다.") {
           fail((e as Error).message);
@@ -170,6 +190,7 @@ function App() {
       routeKey={routeKey}
       pageKeys={Object.keys(pages)}
       wsConnected={wsConnected}
+      networkOnline={networkOnline}
       error={error}
       onLogout={async () => {
         try {
