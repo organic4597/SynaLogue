@@ -67,6 +67,13 @@ interface MessageItem extends MessagePreview {
   client_msg_id: string;
 }
 
+interface InvitedMember extends UserSummary {
+  role: 'owner' | 'member';
+  status: 'invited';
+  invited_by: string | null;
+  updated_at: string;
+}
+
 interface ConversationItem {
   id: string;
   kind: 'direct' | 'group';
@@ -81,6 +88,7 @@ interface ConversationItem {
   updated_at: string;
   direct_peer: UserSummary | null;
   members: ConversationMember[];
+  invited_members?: InvitedMember[];
   last_message: MessagePreview | null;
 }
 
@@ -122,6 +130,17 @@ function formatTime(iso: string): string {
   }
 }
 
+function friendlyError(error: unknown, fallback: string): string {
+  const message = error instanceof Error ? error.message : fallback;
+  if (
+    (typeof navigator !== 'undefined' && !navigator.onLine) ||
+    /failed to fetch|networkerror|network request failed|load failed/i.test(message)
+  ) {
+    return '네트워크 연결을 확인해 주세요. 연결 후 같은 내용을 다시 전송할 수 있습니다.';
+  }
+  return message;
+}
+
 function conversationName(conv: ConversationItem): string {
   if (conv.kind === 'direct') {
     return conv.direct_peer ? conv.direct_peer.display_name : '1:1 대화';
@@ -137,6 +156,31 @@ function mergeMessages(existing: MessageItem[], incoming: MessageItem[]): Messag
   return Array.from(bySeq.values()).sort((a, b) => a.seq - b.seq);
 }
 
+function socialDraftsKey(userId: string): string {
+  return `syna:social:drafts:${userId}`;
+}
+
+function socialSelectedKey(userId: string): string {
+  return `syna:social:selected:${userId}`;
+}
+
+function readStoredDrafts(userId: string): Record<string, string> {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(socialDraftsKey(userId)) ?? '{}');
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeStoredDrafts(userId: string, drafts: Record<string, string>) {
+  try {
+    localStorage.setItem(socialDraftsKey(userId), JSON.stringify(drafts));
+  } catch {
+    // Storage can be unavailable in private contexts; keep in-memory drafts.
+  }
+}
+
 export default function Social({ me }: { me: Me }) {
   const [tab, setTab] = useState<Tab>('conversations');
   const [error, setError] = useState<string | null>(null);
@@ -150,7 +194,13 @@ export default function Social({ me }: { me: Me }) {
   const [blocks, setBlocks] = useState<BlockItem[]>([]);
   const [conversations, setConversations] = useState<ConversationItem[]>([]);
 
-  const [selectedConvId, setSelectedConvId] = useState<string | null>(null);
+  const [selectedConvId, setSelectedConvId] = useState<string | null>(() => {
+    try {
+      return localStorage.getItem(socialSelectedKey(me.id));
+    } catch {
+      return null;
+    }
+  });
   const [messages, setMessages] = useState<MessageItem[]>([]);
   const [messagesLoading, setMessagesLoading] = useState<boolean>(false);
   const [confirmedVersion, setConfirmedVersion] = useState<number>(1);
@@ -158,6 +208,7 @@ export default function Social({ me }: { me: Me }) {
 
   const [draftBody, setDraftBody] = useState<string>('');
   const [draftClientMsgId, setDraftClientMsgId] = useState<string>(() => makeClientMsgId());
+  const [newMessages, setNewMessages] = useState(0);
 
   const [friendUsername, setFriendUsername] = useState<string>('');
   const [searchResults, setSearchResults] = useState<SearchUserItem[]>([]);
@@ -175,10 +226,22 @@ export default function Social({ me }: { me: Me }) {
   const lastSeqRef = useRef<number>(0);
   const confirmedVersionRef = useRef<number>(1);
   const draftBodyRef = useRef<string>('');
+  const draftsByConversationRef = useRef<Record<string, string>>(
+    readStoredDrafts(me.id),
+  );
+  const conversationsRef = useRef<ConversationItem[]>([]);
+  const messageListRef = useRef<HTMLDivElement | null>(null);
+  const messageInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const stickToBottomRef = useRef(true);
+  const forceBottomRef = useRef(false);
 
   useEffect(() => {
     selectedConvRef.current = selectedConvId;
   }, [selectedConvId]);
+
+  useEffect(() => {
+    conversationsRef.current = conversations;
+  }, [conversations]);
 
   useEffect(() => {
     confirmedVersionRef.current = confirmedVersion;
@@ -188,6 +251,46 @@ export default function Social({ me }: { me: Me }) {
     draftBodyRef.current = draftBody;
   }, [draftBody]);
 
+  const updateDraftBody = (value: string) => {
+    setDraftBody(value);
+    draftBodyRef.current = value;
+    const convId = selectedConvRef.current;
+    if (convId) {
+      draftsByConversationRef.current[convId] = value;
+      writeStoredDrafts(me.id, draftsByConversationRef.current);
+    }
+  };
+
+  useEffect(() => {
+    const input = messageInputRef.current;
+    if (!input) return;
+    input.style.height = 'auto';
+    input.style.height = `${Math.min(input.scrollHeight, 200)}px`;
+  }, [draftBody, selectedConvId]);
+
+  const scrollMessagesToBottom = useCallback(() => {
+    const list = messageListRef.current;
+    if (!list) return;
+    list.scrollTop = list.scrollHeight;
+    stickToBottomRef.current = true;
+    forceBottomRef.current = false;
+    setNewMessages(0);
+  }, []);
+
+  const onMessageScroll = () => {
+    const list = messageListRef.current;
+    if (!list) return;
+    const atBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 80;
+    stickToBottomRef.current = atBottom;
+    if (atBottom) setNewMessages(0);
+  };
+
+  useEffect(() => {
+    if (forceBottomRef.current || stickToBottomRef.current) {
+      scrollMessagesToBottom();
+    }
+  }, [messages, selectedConvId, scrollMessagesToBottom]);
+
   const selectedConv = useMemo(
     () => conversations.find((c) => c.id === selectedConvId) ?? null,
     [conversations, selectedConvId],
@@ -195,9 +298,19 @@ export default function Social({ me }: { me: Me }) {
 
   const invitableFriends = useMemo(() => {
     if (!selectedConv || selectedConv.kind !== 'group') return [];
-    const activeSet = new Set(selectedConv.members.map((m) => m.user_id));
-    return friends.filter((f) => !activeSet.has(f.user_id));
+    const unavailable = new Set([
+      ...selectedConv.members.map((m) => m.user_id),
+      ...(selectedConv.invited_members ?? []).map((m) => m.user_id),
+    ]);
+    return friends.filter((f) => !unavailable.has(f.user_id));
   }, [friends, selectedConv]);
+
+  const directUnavailable = Boolean(
+    selectedConv?.kind === 'direct' &&
+      selectedConv.my_status === 'active' &&
+      selectedConv.direct_peer &&
+      !friends.some((f) => f.user_id === selectedConv.direct_peer?.user_id),
+  );
 
   const loadSocialLists = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
@@ -237,8 +350,15 @@ export default function Social({ me }: { me: Me }) {
           setMessages([]);
           lastSeqRef.current = conv.my_join_seq;
           setConfirmedVersion(conv.audience_version);
+          confirmedVersionRef.current = conv.audience_version;
           setPendingConfirm(null);
           return;
+        }
+
+        if (resetMessages) {
+          setConfirmedVersion(conv.audience_version);
+          confirmedVersionRef.current = conv.audience_version;
+          forceBottomRef.current = true;
         }
 
         const afterSeq = resetMessages ? conv.my_join_seq : Math.max(lastSeqRef.current, conv.my_join_seq);
@@ -254,9 +374,13 @@ export default function Social({ me }: { me: Me }) {
               ? poll.messages[poll.messages.length - 1].seq
               : poll.my_join_seq;
           setConfirmedVersion(poll.audience_version);
+          confirmedVersionRef.current = poll.audience_version;
           setPendingConfirm(null);
         } else {
           if (poll.messages.length > 0) {
+            if (!stickToBottomRef.current) {
+              setNewMessages((count) => count + poll.messages.length);
+            }
             setMessages((prev) => mergeMessages(prev, poll.messages));
             lastSeqRef.current = Math.max(
               lastSeqRef.current,
@@ -273,6 +397,7 @@ export default function Social({ me }: { me: Me }) {
                 pendingClientMsgId: prev?.pendingClientMsgId ?? null,
               }));
             } else {
+              confirmedVersionRef.current = poll.audience_version;
               setConfirmedVersion(poll.audience_version);
             }
           }
@@ -305,12 +430,34 @@ export default function Social({ me }: { me: Me }) {
   }, [loadSocialLists]);
 
   useEffect(() => {
+    setNewMessages(0);
+    stickToBottomRef.current = true;
+    forceBottomRef.current = true;
+    try {
+      if (selectedConvId) {
+        localStorage.setItem(socialSelectedKey(me.id), selectedConvId);
+      } else {
+        localStorage.removeItem(socialSelectedKey(me.id));
+      }
+    } catch {
+      // Ignore storage failures.
+    }
     if (!selectedConvId) {
       setMessages([]);
+      setDraftBody('');
+      draftBodyRef.current = '';
       lastSeqRef.current = 0;
       setPendingConfirm(null);
       return;
     }
+    const cached = conversationsRef.current.find((c) => c.id === selectedConvId);
+    const nextVersion = cached?.audience_version ?? 1;
+    const nextDraft = draftsByConversationRef.current[selectedConvId] ?? '';
+    setConfirmedVersion(nextVersion);
+    confirmedVersionRef.current = nextVersion;
+    setPendingConfirm(null);
+    setDraftBody(nextDraft);
+    draftBodyRef.current = nextDraft;
     setShowInvite(false);
     setInviteFriendIds([]);
     setDraftClientMsgId(makeClientMsgId());
@@ -318,14 +465,25 @@ export default function Social({ me }: { me: Me }) {
   }, [selectedConvId, syncConversationDetail]);
 
   useEffect(() => {
-    const timer = window.setInterval(() => {
+    const poll = () => {
+      if (document.hidden || !navigator.onLine) return;
       void loadSocialLists(true);
       const activeId = selectedConvRef.current;
       if (activeId) {
         void syncConversationDetail(activeId, false, true);
       }
-    }, 3000);
-    return () => window.clearInterval(timer);
+    };
+    const onOnline = () => {
+      void loadSocialLists(true);
+      const activeId = selectedConvRef.current;
+      if (activeId) void syncConversationDetail(activeId, false, true);
+    };
+    const timer = window.setInterval(poll, 3000);
+    window.addEventListener('online', onOnline);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('online', onOnline);
+    };
   }, [loadSocialLists, syncConversationDetail]);
 
   const handleSearchUsers = async (query: string) => {
@@ -519,6 +677,17 @@ export default function Social({ me }: { me: Me }) {
 
   const handleLeaveConversation = async () => {
     if (!selectedConv) return;
+    const action =
+      selectedConv.my_status === 'invited'
+        ? '그룹 초대를 거절'
+        : selectedConv.kind === 'direct'
+          ? '대화에서 나가기'
+          : '그룹 대화에서 나가기';
+    const detail =
+      selectedConv.kind === 'direct' && selectedConv.my_status !== 'invited'
+        ? ' 다시 참여하면 현재 시점 이후의 새 메시지만 볼 수 있습니다.'
+        : '';
+    if (!window.confirm(`${action}하시겠어요?${detail}`)) return;
     setError(null);
     setBusyAction('leave');
     try {
@@ -579,18 +748,25 @@ export default function Social({ me }: { me: Me }) {
         client_msg_id: clientMsgId,
         expected_audience_version: expectedVersion,
       });
+      forceBottomRef.current = true;
+      stickToBottomRef.current = true;
       setMessages((prev) => mergeMessages(prev, [res.message]));
       lastSeqRef.current = Math.max(lastSeqRef.current, res.message.seq);
       setConfirmedVersion(res.audience_version);
+      confirmedVersionRef.current = res.audience_version;
       setPendingConfirm(null);
       setDraftBody('');
+      draftBodyRef.current = '';
+      draftsByConversationRef.current[selectedConv.id] = '';
+      writeStoredDrafts(me.id, draftsByConversationRef.current);
       setDraftClientMsgId(makeClientMsgId());
+      requestAnimationFrame(() => messageInputRef.current?.focus());
       if (res.deduplicated) {
         setNotice('이미 전송된 중복 요청이 안전하게 처리되었습니다.');
       }
       await loadSocialLists(true);
     } catch (e) {
-      const msg = e instanceof Error ? e.message : '메시지 전송에 실패했습니다.';
+      const msg = friendlyError(e, '메시지 전송에 실패했습니다.');
       if (msg.includes('참여자가 변경')) {
         try {
           const detail = await api<{ conversation: ConversationItem }>(
@@ -618,7 +794,14 @@ export default function Social({ me }: { me: Me }) {
 
   const handleSubmitMessage = async (e: FormEvent) => {
     e.preventDefault();
-    if (!selectedConv || selectedConv.my_status !== 'active') return;
+    if (
+      !selectedConv ||
+      selectedConv.my_status !== 'active' ||
+      messagesLoading ||
+      directUnavailable
+    ) {
+      return;
+    }
     const trimmed = draftBody.trim();
     if (!trimmed) return;
     if (pendingConfirm) {
@@ -638,6 +821,7 @@ export default function Social({ me }: { me: Me }) {
     const bodyToSend = pendingConfirm.pendingBody;
     const msgId = pendingConfirm.pendingClientMsgId ?? draftClientMsgId;
     setConfirmedVersion(nextVersion);
+    confirmedVersionRef.current = nextVersion;
     setPendingConfirm(null);
     if (bodyToSend && bodyToSend.trim().length > 0) {
       await transmitMessage(bodyToSend.trim(), msgId, nextVersion);
@@ -777,7 +961,7 @@ export default function Social({ me }: { me: Me }) {
       </aside>
       </ContextTray>
 
-      <section className="stack" aria-label="상세 영역">
+      <section className="social-detail stack" aria-label="상세 영역">
         {error && (
           <div className="panel row" role="alert" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
             <span className="danger">
@@ -811,6 +995,9 @@ export default function Social({ me }: { me: Me }) {
                 placeholder="예: 프로젝트 팀 대화"
                 onChange={(e) => setGroupTitle(e.target.value)}
               />
+              <span className="muted" style={{ fontSize: '0.78rem' }}>
+                {groupTitle.length}/100
+              </span>
             </label>
             <div className="stack">
               <span>초대할 친구 선택 (수락된 친구만 초대 가능)</span>
@@ -868,14 +1055,14 @@ export default function Social({ me }: { me: Me }) {
         )}
 
         {tab === 'conversations' && !showNewGroup && selectedConv && (
-          <div key={selectedConv.id} className="stack syna-enter" style={{ flex: 1, minHeight: 0 }}>
-            <header className="panel stack">
+          <div key={selectedConv.id} className="social-conversation stack syna-enter">
+            <header className="social-conversation-header panel stack">
               <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
                 <div className="row" style={{ alignItems: 'center' }}>
                   <h3>{conversationName(selectedConv)}</h3>
                   <span className="muted">
-                    {selectedConv.kind === 'direct' ? '1:1 대화' : '그룹 대화'} · 참여자 v
-                    {selectedConv.audience_version}
+                    {selectedConv.kind === 'direct' ? '1:1 대화' : '그룹 대화'} · 참여자{' '}
+                    {selectedConv.members.length}명
                   </span>
                 </div>
                 <div className="row">
@@ -934,6 +1121,18 @@ export default function Social({ me }: { me: Me }) {
                   ))}
                 </div>
               )}
+
+              {selectedConv.my_status === 'active' &&
+                (selectedConv.invited_members?.length ?? 0) > 0 && (
+                  <div className="row" aria-label="초대 대기 목록">
+                    <span className="muted">초대 대기 중:</span>
+                    {selectedConv.invited_members?.map((m) => (
+                      <span key={m.user_id} className="muted">
+                        {m.display_name} (@{m.username})
+                      </span>
+                    ))}
+                  </div>
+                )}
 
               {showInvite && selectedConv.kind === 'group' && selectedConv.my_status === 'active' && (
                 <form className="panel stack" onSubmit={handleInviteMembers}>
@@ -1015,11 +1214,17 @@ export default function Social({ me }: { me: Me }) {
               <>
                 {selectedConv.my_join_seq > 0 && (
                   <p className="muted" style={{ fontSize: '0.85em' }}>
-                    참여 시점 경계(#{selectedConv.my_join_seq}) 적용: 이전 메시지는 표시되지 않으며 이후 메시지부터 표시됩니다.
+                    참여 전 대화는 표시되지 않아요. #{selectedConv.my_join_seq} 이후 새 메시지부터 표시됩니다.
                   </p>
                 )}
 
-                <div className="panel scroll stack" aria-live="polite" aria-label="메시지 목록" style={{ minHeight: 260, maxHeight: 460 }}>
+                <div
+                  ref={messageListRef}
+                  className="panel scroll stack social-message-list"
+                  aria-live="polite"
+                  aria-label="메시지 목록"
+                  onScroll={onMessageScroll}
+                >
                   {messagesLoading && messages.length === 0 ? (
                     <SkeletonList rows={4} label="메시지를 불러오는 중…" />
                   ) : messages.length === 0 ? (
@@ -1047,6 +1252,12 @@ export default function Social({ me }: { me: Me }) {
                     })
                   )}
                 </div>
+
+                {newMessages > 0 && (
+                  <button type="button" onClick={scrollMessagesToBottom}>
+                    새 메시지 {newMessages}개 ↓
+                  </button>
+                )}
 
                 {pendingConfirm && (
                   <div className="panel stack" role="alert">
@@ -1083,27 +1294,41 @@ export default function Social({ me }: { me: Me }) {
                   </div>
                 )}
 
-                <form className="panel stack" onSubmit={handleSubmitMessage}>
+                <form className="panel stack social-composer" onSubmit={handleSubmitMessage}>
+                  {directUnavailable && (
+                    <p role="alert" className="muted" style={{ margin: 0 }}>
+                      친구 관계가 아니어서 메시지를 보낼 수 없습니다. 친구 요청을 수락하거나
+                      차단을 해제한 뒤 다시 시도하세요.
+                    </p>
+                  )}
                   <label className="stack">
                     <span className="muted" style={{ fontSize: '0.85em' }}>
-                      메시지 입력 (확인된 참여자 버전 v{confirmedVersion})
+                      메시지 입력
                     </span>
                     <textarea
+                      ref={messageInputRef}
                       rows={3}
                       maxLength={4000}
                       value={draftBody}
+                      disabled={directUnavailable}
                       placeholder="메시지를 입력하세요..."
-                      onChange={(e) => setDraftBody(e.target.value)}
+                      onChange={(e) => updateDraftBody(e.target.value)}
                     />
                   </label>
                   <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
-                    <span className="muted" style={{ fontSize: '0.8em' }}>
-                      자동 폴링 3초 · 중복 전송 방지 키 적용
+                    <span className="row muted" style={{ fontSize: '0.8em', gap: '0.6rem' }}>
+                      <span>3초마다 새 메시지 확인</span>
+                      <span aria-live="polite">{draftBody.length}/4000</span>
                     </span>
                     <button
                       type="submit"
                       className="primary"
-                      disabled={busyAction === 'send' || !draftBody.trim()}
+                      disabled={
+                        busyAction === 'send' ||
+                        messagesLoading ||
+                        directUnavailable ||
+                        !draftBody.trim()
+                      }
                     >
                       <Send size={14} /> {busyAction === 'send' ? '전송 중...' : '전송'}
                     </button>
