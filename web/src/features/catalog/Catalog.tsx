@@ -261,6 +261,11 @@ export default function Catalog({ me }: { me: Me }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(null), 5000);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
   const [clearedAttributes, setClearedAttributes] = useState<{
     status: CatalogStatus;
     tags: string[];
@@ -408,6 +413,52 @@ export default function Catalog({ me }: { me: Me }) {
     setActiveViewId(null);
     setFilters((prev) => ({ ...prev, ...patch }));
   };
+
+  const activeFilterChips: Array<{ key: string; label: string; clear: () => void }> = [];
+  if (filters.status) {
+    activeFilterChips.push({
+      key: 'status',
+      label: `상태: ${STATUS_LABELS[filters.status]}`,
+      clear: () => updateFilters({ status: '' }),
+    });
+  }
+  if (filters.tag) {
+    activeFilterChips.push({
+      key: 'tag',
+      label: `태그: #${filters.tag}`,
+      clear: () => updateFilters({ tag: '' }),
+    });
+  }
+  if (filters.due !== 'all') {
+    activeFilterChips.push({
+      key: 'due',
+      label: `마감일: ${DUE_LABELS[filters.due]}`,
+      clear: () => updateFilters({ due: 'all' }),
+    });
+  }
+  if (filters.folderScope) {
+    activeFilterChips.push({
+      key: 'folder',
+      label: `폴더: ${filters.folderScope === '__root__' ? '최상위' : filters.folderScope}`,
+      clear: () => updateFilters({ folderScope: '' }),
+    });
+  }
+  if (filters.includeTrashed) {
+    activeFilterChips.push({
+      key: 'trashed',
+      label: '휴지통 포함',
+      clear: () => updateFilters({ includeTrashed: false }),
+    });
+  }
+  const clearFilters = () =>
+    updateFilters({
+      q: '',
+      status: '',
+      tag: '',
+      due: 'all',
+      folderScope: '',
+      includeTrashed: false,
+    });
 
   const toggleFolder = (folderPath: string) => {
     setExpanded((prev) => {
@@ -1205,6 +1256,25 @@ export default function Catalog({ me }: { me: Me }) {
         </label>
       </div>
 
+      {activeFilterChips.length > 0 && (
+        <div className="cat-active-filters" role="group" aria-label="활성 필터">
+          {activeFilterChips.map((chip) => (
+            <button
+              key={chip.key}
+              type="button"
+              className="cat-filter-chip"
+              onClick={chip.clear}
+              aria-label={`${chip.label} 해제`}
+            >
+              {chip.label} <span aria-hidden="true">×</span>
+            </button>
+          ))}
+          <button type="button" className="cat-toolbar-btn" onClick={clearFilters}>
+            <RotateCcw size={13} aria-hidden="true" /> 필터 초기화
+          </button>
+        </div>
+      )}
+
       {filters.folderScope && (
         <div className="cat-scope-bar">
           <span>
@@ -1392,6 +1462,7 @@ export default function Catalog({ me }: { me: Me }) {
                       value={tagDraft}
                       onChange={(e) => setTagDraft(e.target.value)}
                       placeholder="태그 입력 (쉼표 구분)"
+                      aria-label="태그 입력"
                     />
                   </div>
 
@@ -1443,6 +1514,7 @@ export default function Catalog({ me }: { me: Me }) {
                   value={newViewName}
                   onChange={(e) => setNewViewName(e.target.value)}
                   placeholder="현재 필터를 보기로 저장..."
+                  aria-label="저장할 보기 이름"
                   style={{ flex: 1, minWidth: 0, height: 32, minHeight: 32 }}
                 />
                 <button type="submit" className="cat-toolbar-btn" disabled={saving || !newViewName.trim()}>

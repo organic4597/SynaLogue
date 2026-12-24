@@ -1,6 +1,6 @@
 import { ContextTray } from '../../app/InspectorContext';
 import { SkeletonList } from '../../app/Skeleton';
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import {
   Bookmark,
   BookmarkCheck,
@@ -269,6 +269,20 @@ export default function Search({ me }: { me: Me }) {
     }
   };
 
+  const handleViewTabKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    const keys: ViewTab[] = ['search', 'bookmarks'];
+    const current = keys.indexOf(tab);
+    let next = current;
+    if (e.key === 'ArrowRight') next = (current + 1) % keys.length;
+    else if (e.key === 'ArrowLeft') next = (current - 1 + keys.length) % keys.length;
+    else if (e.key === 'Home') next = 0;
+    else if (e.key === 'End') next = keys.length - 1;
+    else return;
+    e.preventDefault();
+    handleTabChange(keys[next]);
+    document.getElementById(`search-view-tab-${keys[next]}`)?.focus();
+  };
+
   const handleKindChange = (nextKind: KindFilter) => {
     setKind(nextKind);
     if (nextKind === 'message') {
@@ -323,6 +337,9 @@ export default function Search({ me }: { me: Me }) {
 
   return (
     <div className="stack" aria-label="통합 검색 및 북마크">
+      <a className="skip-content" href="#search-results">
+        검색 결과로 건너뛰기
+      </a>
       <ContextTray inlineWhenNoTray>
       <aside className="stack scroll" aria-label="검색 필터">
         <div className="panel stack">
@@ -333,20 +350,24 @@ export default function Search({ me }: { me: Me }) {
             </p>
           </div>
 
-          <div className="row" role="tablist" aria-label="보기 전환">
+          <div className="row" role="tablist" aria-label="보기 전환" onKeyDown={handleViewTabKeyDown}>
             <button
+              id="search-view-tab-search"
               type="button"
               role="tab"
               aria-selected={tab === 'search'}
+              tabIndex={tab === 'search' ? 0 : -1}
               className={tab === 'search' ? 'primary selected' : ''}
               onClick={() => handleTabChange('search')}
             >
               <SearchIcon size={15} aria-hidden="true" /> 검색
             </button>
             <button
+              id="search-view-tab-bookmarks"
               type="button"
               role="tab"
               aria-selected={tab === 'bookmarks'}
+              tabIndex={tab === 'bookmarks' ? 0 : -1}
               className={tab === 'bookmarks' ? 'primary selected' : ''}
               onClick={() => handleTabChange('bookmarks')}
             >
@@ -451,7 +472,7 @@ export default function Search({ me }: { me: Me }) {
       </aside>
       </ContextTray>
 
-      <section className="stack scroll" aria-label="검색 결과 영역">
+      <section id="search-results" tabIndex={-1} className="stack scroll" aria-label="검색 결과 영역">
         <form className="panel row" role="search" onSubmit={handleSubmit}>
           <input
             type="search"
@@ -511,6 +532,19 @@ export default function Search({ me }: { me: Me }) {
           </div>
         ) : (
           <div key={tab} className="stack syna-enter" aria-live="polite">
+            <div className="row" role="status" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+              <span className="muted">
+                {tab === 'search'
+                  ? `검색 결과 ${items.length}건${appliedQuery ? ` · “${appliedQuery}”` : ''}`
+                  : `저장한 북마크 ${items.length}건`}
+              </span>
+              {tab === 'search' && (
+                <span className="muted">
+                  {kind === 'all' ? '모든 유형' : `유형: ${KIND_OPTIONS.find((opt) => opt.value === kind)?.label ?? kind}`}
+                  {serverId ? ` · ${scopes.find((srv) => srv.id === serverId)?.name ?? '선택 서버'}` : ' · 전체 서버'}
+                </span>
+              )}
+            </div>
             {items.map((item) => {
               const key = itemKey(item);
               const isDecision = item.kind === 'task' && item.decision === true;

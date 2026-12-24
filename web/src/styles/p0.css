@@ -1899,6 +1899,11 @@
     filter: brightness(1.08);
   }
 
+  [data-theme="dark"] .topbar-bell-badge {
+    background: #b3261e;
+    color: #ffffff;
+  }
+
   /* Keep 보기 전환 tablist strictly single-line horizontally scrollable so y never shifts on 390px/900px/1280px */
   .team-layout header [role="tablist"] {
     flex-wrap: nowrap !important;
@@ -2060,6 +2065,80 @@
     .social-workspace button,
     .mobile-drawer button {
       min-height: 44px;
+    }
+
+    /* Mobile touch-target floor (WCAG 2.5.8 + 44px recommendation). */
+    .topbar :is(button, a) {
+      min-width: 44px !important;
+      min-height: 44px !important;
+    }
+
+    .mobile-menu-btn {
+      width: 44px !important;
+      height: 44px !important;
+    }
+
+    .mobile-drawer .icon-btn,
+    .mobile-drawer button {
+      min-width: 44px !important;
+      min-height: 44px !important;
+    }
+
+    .social-workspace :is(button, select, input:not([type="checkbox"]):not([type="radio"]), textarea),
+    .notifications-workspace :is(button, select, input:not([type="checkbox"]):not([type="radio"])),
+    [aria-label="통합 검색 및 북마크"] :is(button, select, input:not([type="checkbox"]):not([type="radio"])),
+    .cat-workspace :is(button, select, input:not([type="checkbox"]):not([type="radio"])),
+    .home :is(button, select, input:not([type="checkbox"]):not([type="radio"])) {
+      min-height: 44px !important;
+    }
+
+    .notifications-workspace :is(a[href], button),
+    [aria-label="통합 검색 및 북마크"] :is(a[href], button),
+    .home a[href],
+    .cat-workspace a[href] {
+      min-height: 44px !important;
+    }
+
+    .notifications-workspace a[href],
+    [aria-label="통합 검색 및 북마크"] a[href],
+    .home a[href],
+    .cat-workspace a[href] {
+      display: inline-flex;
+      align-items: center;
+    }
+
+    .cat-workspace label:has(input[type="checkbox"]),
+    .notifications-workspace label:has(input[type="checkbox"]),
+    [aria-label="통합 검색 및 북마크"] label:has(input[type="checkbox"]) {
+      min-height: 44px;
+      align-items: center;
+    }
+
+    .document-workspace :is(
+      .vault-breadcrumb-btn,
+      .document-heading button,
+      .document-heading input,
+      .document-options > summary,
+      .document-options-menu button,
+      .writing-outline button,
+      .writing-page button
+    ) {
+      min-height: 44px !important;
+    }
+
+    .vault-breadcrumb-btn,
+    .document-heading .icon-btn,
+    .document-options > summary {
+      min-width: 44px !important;
+    }
+
+    .document-options-menu button {
+      min-height: 44px !important;
+    }
+
+    .quick-expiry-btn {
+      min-width: 44px !important;
+      min-height: 44px !important;
     }
   }
 }

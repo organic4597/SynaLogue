@@ -235,10 +235,29 @@ function countsChanged(a: NotificationCounts, b: NotificationCounts): boolean {
   );
 }
 
+function notificationErrorMessage(err: unknown, fallback: string): string {
+  const message = err instanceof Error ? err.message : '';
+  if (!message || /failed to fetch|networkerror|load failed/i.test(message)) {
+    return fallback;
+  }
+  return message;
+}
+
 export default function Notifications({ me }: { me: Me }) {
-  const [kindFilter, setKindFilter] = useState<FilterKind>('all');
+  const [kindFilter, setKindFilter] = useState<FilterKind>(() => {
+    try {
+      const stored = sessionStorage.getItem(`syna:notifications:filter:${me.id}`);
+      if (stored && FILTER_OPTIONS.some((opt) => opt.key === stored)) {
+        return stored as FilterKind;
+      }
+    } catch {
+      // ignore storage failures
+    }
+    return 'all';
+  });
   const [unreadOnly, setUnreadOnly] = useState<boolean>(false);
   const [includeMuted, setIncludeMuted] = useState<boolean>(false);
+  const [actionNotice, setActionNotice] = useState<string | null>(null);
 
   const [items, setItems] = useState<NotificationItem[]>([]);
   const [unreadCount, setUnreadCount] = useState<number>(0);
@@ -247,10 +266,25 @@ export default function Notifications({ me }: { me: Me }) {
   const [mutedChannels, setMutedChannels] = useState<MutedChannel[]>([]);
   const [syncedAt, setSyncedAt] = useState<string | null>(null);
 
+  const [visibleLimit, setVisibleLimit] = useState<number>(60);
   const [loading, setLoading] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(`syna:notifications:filter:${me.id}`, kindFilter);
+    } catch {
+      // ignore storage failures
+    }
+  }, [kindFilter, me.id]);
+
+  useEffect(() => {
+    if (!actionNotice) return;
+    const timer = window.setTimeout(() => setActionNotice(null), 5000);
+    return () => window.clearTimeout(timer);
+  }, [actionNotice]);
 
   const instanceIdRef = useRef<string>(
     typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
@@ -321,7 +355,7 @@ export default function Notifications({ me }: { me: Me }) {
         if (kindFilter !== 'all') params.set('kind', kindFilter);
         if (unreadOnly) params.set('unread_only', 'true');
         if (includeMuted) params.set('include_muted', 'true');
-        params.set('limit', '60');
+        params.set('limit', String(visibleLimit));
 
         const data = await api<NotificationsResponse>(
           `/notifications?${params.toString()}`,
@@ -346,9 +380,10 @@ export default function Notifications({ me }: { me: Me }) {
       } catch (err) {
         if (seq !== requestSeqRef.current) return;
         setError(
-          err instanceof Error
-            ? err.message
-            : '알림 목록을 불러오지 못했습니다.',
+          notificationErrorMessage(
+            err,
+            '알림 목록을 불러오지 못했습니다. 네트워크 연결을 확인한 뒤 다시 시도해 주세요.',
+          ),
         );
       } finally {
         if (seq === requestSeqRef.current) {
@@ -357,7 +392,7 @@ export default function Notifications({ me }: { me: Me }) {
         }
       }
     },
-    [kindFilter, unreadOnly, includeMuted, broadcastSync],
+    [kindFilter, unreadOnly, includeMuted, visibleLimit, broadcastSync],
   );
 
   useEffect(() => {
@@ -465,12 +500,24 @@ export default function Notifications({ me }: { me: Me }) {
         );
       } catch (err) {
         setError(
-          err instanceof Error
-            ? err.message
-            : '알림 읽음 상태를 변경하지 못했습니다.',
+          notificationErrorMessage(
+            err,
+            '알림 상태를 변경하지 못했습니다. 네트워크 연결을 확인한 뒤 다시 시도해 주세요.',
+          ),
         );
       } finally {
         setBusyKey(null);
+        window.requestAnimationFrame(() => {
+          const same = document.querySelector<HTMLElement>(
+            `[data-notification-toggle="${CSS.escape(item.id)}"]`,
+          );
+          if (same && !(same as HTMLButtonElement).disabled) {
+            same.focus();
+            return;
+          }
+          const feed = document.querySelector<HTMLElement>('[role="feed"]');
+          feed?.focus();
+        });
       }
     },
     [unreadOnly, broadcastSync],
@@ -501,6 +548,7 @@ export default function Notifications({ me }: { me: Me }) {
       setMutedUnreadCount(res.muted_unread_count);
       setCounts(res.counts);
       setSyncedAt(res.synced_at);
+      setActionNotice('모두 읽음 처리했습니다.');
       broadcastSync(
         res.unread_count,
         res.muted_unread_count,
@@ -510,12 +558,19 @@ export default function Notifications({ me }: { me: Me }) {
       );
     } catch (err) {
       setError(
-        err instanceof Error
-          ? err.message
-          : '모든 알림을 읽음 처리하지 못했습니다.',
+        notificationErrorMessage(
+          err,
+          '모든 알림을 읽음 처리하지 못했습니다. 네트워크 연결을 확인한 뒤 다시 시도해 주세요.',
+        ),
       );
     } finally {
       setBusyKey(null);
+      window.requestAnimationFrame(() => {
+        const active = document.activeElement as HTMLElement | null;
+        if (!active || active === document.body || (active as HTMLButtonElement).disabled) {
+          document.querySelector<HTMLElement>('[role="feed"]')?.focus();
+        }
+      });
     }
   }, [kindFilter, includeMuted, unreadOnly, broadcastSync]);
 
@@ -532,11 +587,12 @@ export default function Notifications({ me }: { me: Me }) {
         await loadNotifications({ silent: true, notifyTabs: true });
       } catch (err) {
         setError(
-          err instanceof Error
-            ? err.message
-            : nextMuted
-              ? '채널 음소거에 실패했습니다.'
-              : '채널 음소거 해제에 실패했습니다.',
+          notificationErrorMessage(
+            err,
+            nextMuted
+              ? '채널 음소거에 실패했습니다. 네트워크 연결을 확인한 뒤 다시 시도해 주세요.'
+              : '채널 음소거 해제에 실패했습니다. 네트워크 연결을 확인한 뒤 다시 시도해 주세요.',
+          ),
         );
       } finally {
         setBusyKey(null);
@@ -556,7 +612,7 @@ export default function Notifications({ me }: { me: Me }) {
   }, [kindFilter, unreadCount, counts, includeMuted, mutedUnreadCount]);
 
   return (
-    <div aria-label="통합 알림함">
+    <div className="notifications-workspace" aria-label="통합 알림함">
       <ContextTray>
       <aside className="panel stack" aria-label="알림 필터 및 채널 음소거">
         <div className="stack">
@@ -678,18 +734,35 @@ export default function Notifications({ me }: { me: Me }) {
                 : syncedAt
                   ? `마지막 동기화 ${formatSyncTime(syncedAt)}`
                   : '실시간 동기화 대기 중'}
+              <span className="notifications-unread-inline"> · 미확인 {unreadCount}건</span>
             </span>
+            <label className="notifications-mobile-filter">
+              <span className="sr-only">알림 유형 필터</span>
+              <select
+                aria-label="알림 유형 필터"
+                value={kindFilter}
+                onChange={(e) => setKindFilter(e.target.value as FilterKind)}
+              >
+                {FILTER_OPTIONS.map((opt) => (
+                  <option key={opt.key} value={opt.key}>
+                    {opt.label}
+                    {counts[opt.key] > 0 ? ` (${counts[opt.key]})` : ''}
+                  </option>
+                ))}
+              </select>
+            </label>
           </div>
 
           <div className="row" style={{ alignItems: 'center', gap: '0.5rem' }}>
             <button
               type="button"
               disabled={loading || refreshing}
+              aria-busy={refreshing}
               onClick={() => void loadNotifications({ silent: true })}
               aria-label="알림 새로고침"
             >
-              <RefreshCw size={14} aria-hidden="true" />
-              새로고침
+              <RefreshCw size={14} aria-hidden="true" className={refreshing ? 'is-spinning' : undefined} />
+              {refreshing ? '동기화 중…' : '새로고침'}
             </button>
             <button
               type="button"
@@ -722,21 +795,42 @@ export default function Notifications({ me }: { me: Me }) {
           </div>
         )}
 
+        {actionNotice && (
+          <div className="panel" role="status" aria-live="polite">
+            {actionNotice}
+          </div>
+        )}
+
         {loading ? (
           <div className="panel">
             <SkeletonList rows={5} label="알림을 불러오는 중…" />
           </div>
         ) : items.length === 0 ? (
-          <div className="panel stack muted" role="status" style={{ alignItems: 'flex-start' }}>
+          <div className="panel stack muted notifications-empty" role="status">
             <strong>
               {unreadOnly ? '읽지 않은 알림이 없습니다.' : '표시할 알림이 없습니다.'}
             </strong>
             <span style={{ fontSize: '0.88rem' }}>
               팀 @멘션, 내 메시지에 대한 답장, 할당된 작업, 받은 친구 요청이 여기에 모입니다.
             </span>
+            {(kindFilter !== 'all' || unreadOnly || includeMuted) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setKindFilter('all');
+                  setUnreadOnly(false);
+                  setIncludeMuted(false);
+                }}
+              >
+                전체 알림 보기
+              </button>
+            )}
           </div>
         ) : (
-          <div className="scroll stack syna-enter" role="feed" aria-label="알림 목록">
+          <div className="scroll stack syna-enter" role="feed" aria-label="알림 목록" tabIndex={-1}>
+            <div className="notifications-feed-summary muted" aria-live="polite">
+              최근 {items.length}건 표시 중
+            </div>
             {items.map((item) => {
               const isBusyRead = busyKey === `read:${item.id}`;
               const isBusyMute =
@@ -772,6 +866,7 @@ export default function Notifications({ me }: { me: Me }) {
                     <time
                       className="muted"
                       dateTime={item.occurred_at}
+                      title={new Date(item.occurred_at).toLocaleString('ko-KR')}
                       style={{ fontSize: '0.82rem' }}
                     >
                       {formatRelativeTime(item.occurred_at)}
@@ -872,6 +967,7 @@ export default function Notifications({ me }: { me: Me }) {
                       <button
                         type="button"
                         disabled={isBusyRead}
+                        data-notification-toggle={item.id}
                         onClick={() => void handleToggleRead(item, !item.is_read)}
                       >
                         {item.is_read ? (
@@ -913,6 +1009,23 @@ export default function Notifications({ me }: { me: Me }) {
                 </article>
               );
             })}
+            <div className="notifications-feed-footer muted">
+              {items.length >= visibleLimit && visibleLimit < 200 ? (
+                <button
+                  type="button"
+                  disabled={loading || refreshing}
+                  onClick={() => setVisibleLimit((n) => Math.min(200, n + 60))}
+                >
+                  이전 알림 더 보기
+                </button>
+              ) : (
+                <span>
+                  {visibleLimit >= 200 && items.length >= 200
+                    ? '최근 200건까지 표시합니다.'
+                    : '모든 알림을 표시했습니다.'}
+                </span>
+              )}
+            </div>
           </div>
         )}
       </section>

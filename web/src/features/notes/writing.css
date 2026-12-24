@@ -474,6 +474,72 @@ mark.md-highlight {
 .writing-outline-item.level-3 { padding-left: 34px; font-size: 0.81rem; }
 .writing-outline-item.level-4 { padding-left: 46px; font-size: 0.79rem; }
 
+.file-input-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  border: 0;
+}
+
+.file-picker-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--syna-border-strong);
+  border-radius: 8px;
+  background: var(--syna-bg-surface);
+  color: var(--syna-ink);
+  font-size: 0.82rem;
+  font-weight: 550;
+  cursor: pointer;
+}
+
+.file-picker-btn:hover {
+  background: var(--syna-bg-hover);
+}
+
+.file-input-hidden:focus-visible + .file-picker-btn {
+  outline: 2px solid var(--syna-border-focus);
+  outline-offset: 1px;
+}
+
+.file-picker-name {
+  flex: 1 1 140px;
+  min-width: 0;
+  font-size: 0.82rem;
+  overflow-wrap: anywhere;
+}
+
+.share-expiry-badge {
+  font-size: 0.78rem;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--syna-bg-subtle);
+  color: var(--syna-ink-muted);
+}
+
+.share-expiry-badge.is-soon {
+  background: var(--syna-warning-bg);
+  color: var(--syna-warning);
+}
+
+.share-expiry-badge.is-expired {
+  background: var(--syna-danger-bg);
+  color: var(--syna-danger);
+}
+
+@media (max-width: 740px) {
+  .file-picker-btn {
+    min-height: 44px;
+  }
+}
+
 /* Notion/Obsidian Editor Right-Click Context Menu */
 .editor-context-menu {
   position: fixed;

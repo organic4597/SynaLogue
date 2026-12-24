@@ -111,6 +111,16 @@ function formatShareExpiry(value: string | null | undefined): string {
   return `${expires.toLocaleString('ko-KR')} 만료 · ${hours}시간 남음`;
 }
 
+function shareExpiryKind(value: string | null | undefined): 'none' | 'expired' | 'soon' | 'active' {
+  if (!value) return 'none';
+  const expires = new Date(value);
+  if (Number.isNaN(expires.getTime())) return 'active';
+  const remainingMs = expires.getTime() - Date.now();
+  if (remainingMs <= 0) return 'expired';
+  if (remainingMs <= 24 * 3_600_000) return 'soon';
+  return 'active';
+}
+
 const MAX_ATTACHMENT_BYTES = 100 * 1024 * 1024;
 const MAX_DIFF_LINES = 400;
 
@@ -394,6 +404,24 @@ export default function Extras({ me, note, refresh, proposalRevision }: ExtrasPr
   useEffect(() => {
     void loadAttachments();
   }, [loadAttachments]);
+
+  useEffect(() => {
+    if (!attNotice) return;
+    const timer = window.setTimeout(() => setAttNotice(null), 5000);
+    return () => window.clearTimeout(timer);
+  }, [attNotice]);
+
+  useEffect(() => {
+    if (!sharesNotice) return;
+    const timer = window.setTimeout(() => setSharesNotice(null), 5000);
+    return () => window.clearTimeout(timer);
+  }, [sharesNotice]);
+
+  useEffect(() => {
+    if (!proposalsNotice) return;
+    const timer = window.setTimeout(() => setProposalsNotice(null), 5000);
+    return () => window.clearTimeout(timer);
+  }, [proposalsNotice]);
 
   useEffect(() => {
     const refreshQuota = () => void loadAttachments();
@@ -796,7 +824,7 @@ export default function Extras({ me, note, refresh, proposalRevision }: ExtrasPr
   return (
     <aside className="stack" aria-label="노트 부가 기능">
       {/* 1. Attachments Section */}
-      <section className="panel stack" aria-labelledby={`${attPanelId}-btn`}>
+      <section id="note-attachments-section" tabIndex={-1} className="panel stack" aria-labelledby={`${attPanelId}-btn`}>
         <div className="row" style={{ alignItems: 'center', justifyContent: 'space-between' }}>
           <button
             id={`${attPanelId}-btn`}
@@ -886,17 +914,35 @@ export default function Extras({ me, note, refresh, proposalRevision }: ExtrasPr
 
                 {note.owner ? (
                   <form onSubmit={(e) => void handleUpload(e)} className="row" style={{ alignItems: 'center', gap: '0.5rem' }}>
-                    <label htmlFor={fileInputId} className="muted" style={{ fontSize: '0.85rem' }}>
-                      파일 선택
-                    </label>
                     <input
                       ref={fileInputRef}
                       id={fileInputId}
                       type="file"
                       onChange={handleFileChange}
                       disabled={uploading}
-                      style={{ flex: '1 1 180px', minWidth: 0 }}
+                      aria-label="첨부파일 선택"
+                      className="file-input-hidden"
                     />
+                    <label htmlFor={fileInputId} className="file-picker-btn">
+                      <Upload size={14} aria-hidden="true" /> 파일 선택
+                    </label>
+                    <span className="file-picker-name muted" aria-live="polite">
+                      {selectedFile
+                        ? `${selectedFile.name} (${formatBytes(selectedFile.size)})`
+                        : '선택된 파일 없음'}
+                    </span>
+                    {selectedFile && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedFile(null);
+                          if (fileInputRef.current) fileInputRef.current.value = '';
+                        }}
+                        style={{ fontSize: '0.78rem' }}
+                      >
+                        선택 해제
+                      </button>
+                    )}
                     <button
                       type="submit"
                       className="primary"
@@ -1069,7 +1115,7 @@ export default function Extras({ me, note, refresh, proposalRevision }: ExtrasPr
       </section>
 
       {/* 2. Shares Section (UI for existing /notes/{id}/shares API) */}
-      <section className="panel stack" aria-labelledby={`${sharePanelId}-btn`}>
+      <section id="note-shares-section" tabIndex={-1} className="panel stack" aria-labelledby={`${sharePanelId}-btn`}>
         <div className="row" style={{ alignItems: 'center', justifyContent: 'space-between' }}>
           <button
             id={`${sharePanelId}-btn`}
@@ -1191,7 +1237,7 @@ export default function Extras({ me, note, refresh, proposalRevision }: ExtrasPr
                       <button
                         key={preset.label}
                         type="button"
-                        className={shareHours === preset.value ? 'selected' : undefined}
+                        className={`quick-expiry-btn${shareHours === preset.value ? ' selected' : ''}`}
                         onClick={() => setShareHours(preset.value)}
                         disabled={shareSubmitting}
                         style={{ padding: '0.15rem 0.45rem', fontSize: '0.78rem' }}
@@ -1256,7 +1302,10 @@ export default function Extras({ me, note, refresh, proposalRevision }: ExtrasPr
                             <span className="muted" style={badgeStyle}>
                               {share.edit ? '편집 가능' : '읽기 전용'}
                             </span>
-                            <span className="muted" style={{ fontSize: '0.78rem' }}>
+                            <span
+                              className={`share-expiry-badge is-${shareExpiryKind(share.expires_at)}`}
+                              title={share.expires_at ? `만료 시각: ${formatDateTime(share.expires_at)}` : '무기한 공유'}
+                            >
                               {formatShareExpiry(share.expires_at)}
                             </span>
                           </div>
@@ -1281,7 +1330,7 @@ export default function Extras({ me, note, refresh, proposalRevision }: ExtrasPr
       </section>
 
       {/* 3. Proposals Review Section (UI for existing /notes/{id}/proposals API) */}
-      <section className="panel stack" aria-labelledby={`${propPanelId}-btn`}>
+      <section id="note-proposals-section" tabIndex={-1} className="panel stack" aria-labelledby={`${propPanelId}-btn`}>
         <div className="row" style={{ alignItems: 'center', justifyContent: 'space-between' }}>
           <button
             id={`${propPanelId}-btn`}
