@@ -40,7 +40,9 @@ const MyAgentsPage = lazy(() => import("./features/agents/MyAgentsPage"));
 const UserSettings = lazy(() => import("./features/settings/UserSettings"));
 
 function route() {
-  return safeDecode(location.hash.slice(1).split(/[/?]/)[0]) || "홈";
+  const key = safeDecode(location.hash.slice(1).split(/[/?]/)[0]) || "홈";
+  // 예전 주소(#대화, #대화/{id})와 저장된 시작 화면 값은 소통의 별칭이다.
+  return key === "대화" ? "소통" : key;
 }
 
 function App() {
@@ -80,9 +82,10 @@ function App() {
       }
       const startPage = u.preferences.start_page ?? "홈";
       if (!location.hash && startPage !== "홈") {
-        location.hash = `#${startPage}`;
-        nav(startPage);
-        setRouteKey(`#${startPage}`);
+        const target = startPage === "대화" ? "소통/대화" : startPage;
+        location.hash = `#${target}`;
+        nav(route());
+        setRouteKey(`#${target}`);
       }
     }
     set(u);
@@ -223,7 +226,7 @@ function App() {
     문서: Editor,
     서버: Team,
     에이전트: MyAgentsPage,
-    대화: Social,
+    소통: Social,
     ...(me.operator
       ? {
           운영: () => (

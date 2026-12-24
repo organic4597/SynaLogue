@@ -33,9 +33,11 @@ test("서버 레일에서 서버를 바꾸면 옆 트레이의 채널도 바뀐�
   await page.setViewportSize({ width: 1366, height: 850 });
   await page.goto(base);
   await expect(page.getByRole('heading',{name:'홈',level:1})).toBeVisible();
-  for (const route of ['홈','대화','알림함']) {
+  for (const route of ['홈','알림함']) {
     await expect(page.locator(`aside a[href="#${route}"]:visible`)).toHaveCount(1);
   }
+  // 소통은 레일 아이콘과 작업 공간의 드롭다운 두 곳에 둔다.
+  await expect(page.locator('aside a[href="#소통/대화"]:visible')).toHaveCount(2);
   await expect(page.locator('main a[href="#문서"]')).toHaveCount(1);
   await page.keyboard.press('Control+k');
   const quick = page.getByRole('searchbox',{name:'빠른 이동 검색'});
@@ -146,7 +148,7 @@ test("서버 레일에서 서버를 바꾸면 옆 트레이의 채널도 바뀐�
   await page.screenshot({path:'test-results/drawer.png'});
   await page.keyboard.press('Escape');
   await expect(menu).toBeFocused();
-  await page.getByRole('link', {name:'대화',exact:true}).click();
+  await page.getByRole('link', {name:'소통',exact:true}).click();
   await page.getByRole('button',{name:'친구 찾기',exact:true}).click();
   await expect(page.getByRole('heading',{name:/친구/}).first()).toBeVisible();
   await menu.click();

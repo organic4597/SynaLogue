@@ -1,5 +1,6 @@
 import type React from 'react';
 import {
+  Fragment,
   lazy,
   Suspense,
   useCallback,
@@ -11,6 +12,7 @@ import {
 import {
   Bell,
   Bot,
+  ChevronDown,
   FileText,
   FolderKanban,
   Hash,
@@ -27,6 +29,7 @@ import {
   Settings,
   Shield,
   Sun,
+  Users,
   X,
 } from "lucide-react";
 import { StatusDot } from "@astryxdesign/core/StatusDot";
@@ -59,7 +62,7 @@ interface NavGroupDef {
 }
 
 const NAV_GROUPS: NavGroupDef[] = [
-  { label: "작업 공간", items: ["문서", "정리", "서버", "에이전트", "검색"] },
+  { label: "작업 공간", items: ["문서", "정리", "서버", "에이전트", "검색", "소통"] },
   { label: "도움말 및 관리", items: ["설정", "지원", "운영"] },
 ];
 
@@ -71,13 +74,16 @@ const NAV_ICONS: Record<string, typeof Home> = {
   정리: FolderKanban,
   서버: Hash,
   에이전트: Bot,
+  소통: MessageSquare,
   대화: MessageSquare,
+  친구: Users,
   설정: Settings,
   지원: LifeBuoy,
   운영: Shield,
 };
 
-const MOBILE_TABS = ["홈", "문서", "서버", "대화", "알림함"];
+const MOBILE_TABS = ["홈", "문서", "서버", "소통", "알림함"];
+const SOCIAL_LINKS = ["대화", "친구"];
 
 function serverToneIndex(id: string): number {
   let acc = 0;
@@ -196,6 +202,10 @@ export function AppShellFrame({
   const [cmdOpen, setCmdOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+  const [socialOpen, setSocialOpen] = useState(page === "소통");
+  useEffect(() => {
+    if (page === "소통") setSocialOpen(true);
+  }, [page]);
   const [servers, setServers] = useState<ServerItem[]>([]);
   const [recentNotes, setRecentNotes] = useState<RecentNote[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
@@ -453,6 +463,24 @@ export function AppShellFrame({
   );
 
   const isServerSpace = page === "서버";
+  const socialSub = safeDecode(routeKey.slice(1)).startsWith("소통/친구") ? "친구" : "대화";
+  const renderSocialLinks = () =>
+    SOCIAL_LINKS.map((sub) => {
+      const Icon = NAV_ICONS[sub];
+      return (
+        <a
+          key={sub}
+          className="nav-link"
+          aria-current={page === "소통" && socialSub === sub ? "page" : undefined}
+          href={`#소통/${sub}`}
+        >
+          <span className="nav-link-main">
+            <Icon size={16} strokeWidth={1.75} aria-hidden="true" />
+            <span>{sub}</span>
+          </span>
+        </a>
+      );
+    });
   const activeServerObj = servers.find((s) => s.id === activeServerId) ?? null;
 
   const shellClass = [
@@ -500,10 +528,10 @@ export function AppShellFrame({
           </a>
 
           <a
-            href="#대화"
-            aria-current={page === "대화" ? "page" : undefined}
-            className={`rail-item${page === "대화" ? " is-active" : ""}`}
-            aria-label="대화"
+            href="#소통/대화"
+            aria-current={page === "소통" ? "page" : undefined}
+            className={`rail-item${page === "소통" ? " is-active" : ""}`}
+            aria-label="개인 대화"
             title="개인 대화"
           >
             <MessageSquare size={19} aria-hidden="true" />
@@ -589,18 +617,39 @@ export function AppShellFrame({
                   <div className="nav-group-label">{group.label}</div>
                   {visible.map((k) => {
                     const Icon = NAV_ICONS[k] ?? FileText;
-                    return (
+                    const link = (
                       <a
                         key={k}
                         className="nav-link"
-                        aria-current={k === page ? "page" : undefined}
-                        href={"#" + k}
+                        aria-current={k === page && k !== "소통" ? "page" : undefined}
+                        href={k === "소통" ? "#소통/대화" : "#" + k}
                       >
                         <span className="nav-link-main">
                           <Icon size={16} strokeWidth={1.75} aria-hidden="true" />
                           <span>{k}</span>
                         </span>
                       </a>
+                    );
+                    if (k !== "소통") return link;
+                    return (
+                      <Fragment key={k}>
+                        <div className="nav-parent">
+                          {link}
+                          <button
+                            type="button"
+                            className="ghost icon-btn"
+                            aria-label="소통 하위 메뉴"
+                            aria-expanded={socialOpen}
+                            aria-controls="social-subnav"
+                            onClick={() => setSocialOpen((v) => !v)}
+                          >
+                            <ChevronDown size={14} aria-hidden="true" />
+                          </button>
+                        </div>
+                        <div className="nav-sub" id="social-subnav" hidden={!socialOpen}>
+                          {renderSocialLinks()}
+                        </div>
+                      </Fragment>
                     );
                   })}
                 </div>
@@ -916,6 +965,13 @@ export function AppShellFrame({
               </div>
             </div>
 
+            {pageKeys.includes("소통") && (
+              <div className="stack" style={{ gap: 4 }}>
+                <div className="nav-group-label">소통</div>
+                {renderSocialLinks()}
+              </div>
+            )}
+
             <div className="stack" style={{ gap: 4 }}>
               <div className="nav-group-label">추가 메뉴</div>
               {pageKeys
@@ -985,7 +1041,7 @@ export function AppShellFrame({
           return (
             <a
               key={k}
-              href={"#" + k}
+              href={k === "소통" ? "#소통/대화" : "#" + k}
               aria-current={k === page ? "page" : undefined}
             >
               <Icon size={18} strokeWidth={1.75} aria-hidden="true" />
