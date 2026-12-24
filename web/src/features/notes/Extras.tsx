@@ -1191,7 +1191,7 @@ export default function Extras({ me, note, refresh, proposalRevision }: ExtrasPr
                       <button
                         key={preset.label}
                         type="button"
-                        className={shareHours === preset.value ? 'selected' : undefined}
+                        className={`quick-expiry-btn${shareHours === preset.value ? ' selected' : ''}`}
                         onClick={() => setShareHours(preset.value)}
                         disabled={shareSubmitting}
                         style={{ padding: '0.15rem 0.45rem', fontSize: '0.78rem' }}
