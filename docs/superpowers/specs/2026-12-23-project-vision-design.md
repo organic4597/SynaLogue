@@ -1,5 +1,7 @@
 # SynaLogue 프로젝트 비전·로드맵 문서 설계
 
+> **2026-12-24 갱신:** 방향과 로드맵은 [docs/vision.md](../../vision.md)가 우선한다. 아래의 단계·목표 구조와 `docs/superpowers/plans/2026-12-23-project-vision.md`는 작성 당시 기록이다.
+>
 > **상태:** 사용자 지시로 승인됨(2026-12-23). 이 문서는 GitHub README와 `docs/vision.md`를 작성하기 위한 기준이다.
 > **범위:** 문서만 변경한다. 런타임 코드·DB·배포·운영 데이터는 변경하지 않는다.
 
