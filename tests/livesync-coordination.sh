@@ -95,6 +95,6 @@ python3 "$ROOT/tests/livesync-coordination.py" \
 python3 "$ROOT/tests/livesync-regression.py" \
   "http://$SYNALOGUE_ADDR" \
   "http://$SYNALOGUE_COUCH_ADDR" \
-  "$db"
+  "$db" "$@"
 
 echo "PASS: livesync-coordination"

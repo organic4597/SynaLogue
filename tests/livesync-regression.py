@@ -538,6 +538,210 @@ def sync12_repeated_chunk_ids_are_bounded():
     assert not [n for n in u.notes() if n["title"] == "big"]
 
 
+# -- losing branches ------------------------------------------------------------
+def offline_fork(u):
+    """A device goes offline at revision R, then the web saves twice."""
+    nid = u.create("fork", BASE)
+    r = u.rev("fork.md").split("-")[1]
+    u.edit(nid, "web1\n" + BASE)
+    w1 = u.rev("fork.md").split("-")[1]
+    u.edit(nid, "web2\n" + BASE)
+    return nid, r, w1
+
+
+def copy_texts(u, note_id):
+    return sorted(u.note(n["id"])["body"] for n in conflicts(u, note_id))
+
+
+def sync13_offline_edit_that_loses_is_preserved():
+    u = User()
+    nid, r, _ = offline_fork(u)
+    winner = u.rev("fork.md")
+    device = BASE + "offline device line\n"
+    u.replicate("fork.md", device, ["d" * 32, r])
+    assert u.note(nid)["body"] == "web2\n" + BASE
+    assert u.rev("fork.md") == winner and u.text("fork.md") == "web2\n" + BASE
+    assert copy_texts(u, nid) == [device], "device text is not on the web"
+    [copy] = conflicts(u, nid)
+    assert u.text(u.note(copy["id"])["vault_path"]) == device, "copy was not published"
+    status = psql(f"SELECT status FROM app.couch_projection_queue WHERE owner_id = '{u.id}' AND remote_rev = '2-{'d' * 32}'")
+    assert status == "conflict", status
+
+
+def sync13_no_copy_without_new_text():
+    u = User()
+    nid, r, _ = offline_fork(u)
+    u.edit(nid, "web3\n" + BASE)  # keeps the web ahead of the depth-3 pushes below
+    device = BASE + "offline device line\n"
+    u.replicate("fork.md", device, ["d" * 32, r])
+    assert len(conflicts(u, nid)) == 1
+    before = sorted(u.doc_ids())
+    u.replicate("fork.md", device, ["d" * 32, r])  # replay
+    u.replicate("fork.md", device, ["d" * 32, r])
+    u.replicate("fork.md", BASE, [r])  # ancestor
+    u.replicate("fork.md", device, ["e" * 32, r])  # same text, another revision
+    u.replicate("fork.md", device, ["9" * 32, "d" * 32, r])  # re-saved unchanged
+    u.replicate("fork.md", BASE, ["c" * 32, r])  # an earlier version of the note
+    u.replicate("fork.md", "web3\n" + BASE, ["b" * 32, r])  # identical to the note
+    assert len(conflicts(u, nid)) == 1, copy_texts(u, nid)
+    assert sorted(u.doc_ids()) == before, (before, u.doc_ids())
+    assert u.note(nid)["body"] == "web3\n" + BASE
+
+
+def sync13_resolving_the_losing_leaf_adds_nothing():
+    u = User()
+    nid, r, _ = offline_fork(u)
+    winner = u.rev("fork.md")
+    device = BASE + "offline device line\n"
+    u.replicate("fork.md", device, ["d" * 32, r])
+    u.replicate("fork.md", device, ["f" * 32, "d" * 32, r], deleted=True)
+    u.replicate("fork.md", device, ["f" * 32, "d" * 32, r], deleted=True)
+    assert len(conflicts(u, nid)) == 1
+    assert u.rev("fork.md") == winner and u.note(nid)["body"] == "web2\n" + BASE
+    # A file deleted offline is not text to preserve, and does not trash the live note.
+    u.replicate("fork.md", "gone\n", ["8" * 32, r], deleted=True)
+    assert len(conflicts(u, nid)) == 1 and u.rev("fork.md") == winner
+    assert [n for n in u.notes() if n["id"] == nid]
+
+
+def sync13_keeping_the_losing_side_adds_nothing():
+    u = User()
+    nid, r, w1 = offline_fork(u)
+    w2 = u.rev("fork.md").split("-")[1]
+    device = BASE + "offline device line\n"
+    u.replicate("fork.md", device, ["d" * 32, r])
+    u.replicate("fork.md", "web2\n" + BASE, ["1" * 32, w2, w1, r], deleted=True)
+    assert u.rev("fork.md") == "2-" + "d" * 32, "the server wrote over the chosen revision"
+    assert u.note(nid)["body"] == device
+    assert len(conflicts(u, nid)) == 1
+
+
+def sync13_chunk_arriving_later_still_preserves():
+    u = User()
+    nid, r, _ = offline_fork(u)
+    device = BASE + "late chunk line\n"
+    u.bulk([entry("fork.md", device, _rev="2-" + "d" * 32,
+                  _revisions={"start": 2, "ids": ["d" * 32, r]})], new_edits=False)
+    assert not conflicts(u, nid)
+    u.bulk([{**chunk(device), "_rev": "1-" + "a" * 32}], new_edits=False)
+    assert copy_texts(u, nid) == [device]
+
+
+def sync13_losing_branch_under_a_lease():
+    u = User()
+    nid = u.create("held", BASE)
+    r = u.rev("held.md").split("-")[1]
+    lease = u.lease(nid)
+    first, second = BASE + "first device\n", BASE + "second device\n"
+    u.replicate("held.md", first, ["a" * 32, r])  # deferred behind the lease
+    assert not conflicts(u, nid)
+    u.replicate("held.md", second, ["b" * 32, r])  # overtakes it
+    assert copy_texts(u, nid) == [first], "the overtaken deferred edit was dropped"
+    assert u.note(nid)["body"] == BASE
+    u.replicate("held.md", BASE + "third device\n", ["0" * 32, r])  # loses on arrival
+    assert copy_texts(u, nid) == [first, BASE + "third device\n"]
+    u.release(nid, lease)
+    assert u.note(nid)["body"] == second
+    assert len(conflicts(u, nid)) == 2
+
+
+def sync13_two_new_files_under_one_name():
+    u = User()
+    u.replicate("both.md", "from laptop\n", ["a" * 32])
+    u.replicate("both.md", "from phone\n", ["b" * 32])
+    u.replicate("both.md", "from tablet\n", ["0" * 32])
+    bodies = sorted(u.note(n["id"])["body"] for n in u.notes())
+    assert "from laptop\n" in bodies and "from phone\n" in bodies and "from tablet\n" in bodies, bodies
+
+
+def sync13_failed_preservation_is_retried():
+    u = User()
+    nid, r, _ = offline_fork(u)
+    device = BASE + "x" * 4000 + "\n"
+    fill_quota(u)
+    u.replicate("fork.md", device, ["d" * 32, r])
+    status = psql(f"SELECT status || ' ' || detail FROM app.couch_projection_queue WHERE owner_id = '{u.id}' AND remote_rev = '2-{'d' * 32}'")
+    assert status.startswith("pending failed"), repr(status)
+    free_quota(u)
+    psql(f"UPDATE app.couch_projection_queue SET updated_at = now() - interval '1 hour' WHERE owner_id = '{u.id}'")
+
+    def copied():
+        assert copy_texts(u, nid) == [device]
+
+    eventually(copied)
+
+
+# -- unreadable (rejected) winners ----------------------------------------------
+def seal(u, doc_id, parent, mark="e"):
+    """An encrypted device revision on top of `parent`, which the server cannot read."""
+    rev = "2-" + mark * 32
+    u.bulk([entry(doc_id, "ciphertext", _rev=rev, e_=True,
+                  _revisions={"start": 2, "ids": [mark * 32, parent.split("-")[1]]})], new_edits=False)
+    return u.doc(doc_id)
+
+
+def sync14_unreadable_winner_does_not_block_web_edits():
+    u = User()
+    nid = u.create("sealed", BASE)
+    original = seal(u, "sealed.md", u.rev("sealed.md"))
+    assert original["e_"] is True
+    u.edit(nid, "after\n")
+    path = u.note(nid)["vault_path"]
+    assert path != "sealed.md", "the web edit never left the server"
+    assert u.text(path) == "after\n"
+    assert u.doc("sealed.md") == original, "the unreadable revision was overwritten"
+    u.edit(nid, "after twice\n")
+    assert u.note(nid)["vault_path"] == path and u.text(path) == "after twice\n"
+    assert sorted(u.doc_ids()) == sorted(["sealed.md", path])
+    status = psql(f"SELECT status || ' ' || detail FROM app.couch_projection_queue WHERE owner_id = '{u.id}' AND remote_rev = '{original['_rev']}'")
+    assert status.startswith("rejected") and path in status, status
+    # The device keeps working with both files.
+    u.push(path, "after twice\ndevice\n", u.rev(path))
+    assert u.note(nid)["body"] == "after twice\ndevice\n"
+    u.push("sealed.md", "readable again\n", original["_rev"])
+    assert u.note(nid)["body"] == "after twice\ndevice\n"
+    assert "readable again\n" in [u.note(n["id"])["body"] for n in u.notes()]
+
+
+def sync14_web_edit_during_a_lease_is_published():
+    u = User()
+    nid = u.create("sealed", BASE)
+    lease = u.lease(nid)
+    original = seal(u, "sealed.md", u.rev("sealed.md"))
+    u.save(nid, "typed\n", lease)
+    path = u.note(nid)["vault_path"]
+    assert path != "sealed.md" and u.text(path) == "typed\n"
+    u.release(nid, lease)
+    assert u.doc("sealed.md") == original
+    assert u.note(nid)["body"] == "typed\n" and len(u.doc_ids()) == 2
+
+
+def sync14_readable_edit_under_an_unreadable_one_is_kept():
+    u = User()
+    nid = u.create("sealed", BASE)
+    lease = u.lease(nid)
+    readable = BASE + "typed on the phone\n"
+    u.replicate("sealed.md", readable, ["a" * 32, u.rev("sealed.md").split("-")[1]])
+    u.bulk([entry("sealed.md", "ciphertext", _rev="3-" + "e" * 32, e_=True,
+                  _revisions={"start": 3, "ids": ["e" * 32, "a" * 32]})], new_edits=False)
+    u.release(nid, lease)
+    assert copy_texts(u, nid) == [readable], "a readable device edit is nowhere on the web"
+
+
+def sync14_trash_and_restore_leave_the_unreadable_file():
+    u = User()
+    nid = u.create("sealed", BASE)
+    original = seal(u, "sealed.md", u.rev("sealed.md"))
+    st, out = u.web("POST", f"/api/v1/notes/{nid}/trash", {"trashed": True})
+    assert st == 200, (st, out)
+    assert u.doc("sealed.md") == original, "trash deleted content the web never showed"
+    st, out = u.web("POST", f"/api/v1/notes/{nid}/trash", {"trashed": False})
+    assert st == 200, (st, out)
+    path = u.note(nid)["vault_path"]
+    assert path != "sealed.md" and u.text(path) == BASE
+    assert u.doc("sealed.md") == original
+
+
 # -- web save and device push at the same time ---------------------------------
 def sync_concurrent_web_and_device_writes_do_not_deadlock():
     u = User()
@@ -573,6 +777,40 @@ def sync_concurrent_web_and_device_writes_do_not_deadlock():
     for t in threads:
         t.join()
     assert not errors, errors
+    failures = psql(f"SELECT count(*) FROM app.couch_projection_queue WHERE owner_id = '{u.id}' AND detail LIKE 'failed%'")
+    assert failures == "0", failures
+
+
+def sync_concurrent_device_uploads_and_web_writers_do_not_deadlock():
+    u = User()
+    ids = [u.create(f"writer{n}", BASE) for n in range(4)]
+    errors, done = [], threading.Event()
+
+    def web(n):
+        try:
+            for i in range(60):
+                u.edit(ids[n], f"save {i} by {n}\n")
+        except Exception as exc:  # surfaced below
+            errors.append(str(exc)[:200])
+
+    def device():
+        try:
+            i = 0
+            while not done.is_set() and i < 600:
+                u.push(f"upload{i}.md", f"uploaded {i}\n")
+                i += 1
+        except Exception as exc:
+            errors.append(str(exc)[:200])
+
+    writers = [threading.Thread(target=web, args=(n,)) for n in range(4)]
+    uploader = threading.Thread(target=device)
+    for t in [uploader, *writers]:
+        t.start()
+    for t in writers:
+        t.join()
+    done.set()
+    uploader.join()
+    assert not errors, errors[:3]
     failures = psql(f"SELECT count(*) FROM app.couch_projection_queue WHERE owner_id = '{u.id}' AND detail LIKE 'failed%'")
     assert failures == "0", failures
 

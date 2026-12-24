@@ -572,10 +572,12 @@ async fn post_bulk_docs(
                 Ok(b) => b,
                 Err(e) => return map_err(e),
             };
-            if let Err(e) = bulk_insert_replicated(&mut tx, &p, &parsed).await {
-                return map_err(e);
-            }
-            if let Err(e) = project_couch_writes(&mut tx, &p, &ids, &before).await {
+            let stored = match bulk_insert_replicated(&mut tx, &p, &parsed).await {
+                Ok(stored) => stored,
+                Err(e) => return map_err(e),
+            };
+            let inserted = newly_inserted(stored);
+            if let Err(e) = project_couch_writes(&mut tx, &p, &ids, &before, &inserted).await {
                 return map_err(e);
             }
         }
@@ -630,13 +632,23 @@ async fn post_bulk_docs(
         }
     }
 
-    if let Err(e) = project_couch_writes(&mut tx, &p, &written, &before).await {
+    // new_edits=true builds on the winner, so it cannot leave a losing branch behind.
+    if let Err(e) = project_couch_writes(&mut tx, &p, &written, &before, &[]).await {
         return map_err(e);
     }
     if let Err(e) = commit_checked(tx).await {
         return map_err(e);
     }
     (StatusCode::CREATED, Json(Value::Array(out))).into_response()
+}
+
+/// `(doc_id, rev)` of the replicated revisions that were not stored before.
+fn newly_inserted(stored: Vec<PutResult>) -> Vec<(String, String)> {
+    stored
+        .into_iter()
+        .filter(|r| r.inserted)
+        .map(|r| (r.id, r.rev))
+        .collect()
 }
 
 /// One document of a `new_edits=true` batch in its own SAVEPOINT, so a failed statement
@@ -1113,10 +1125,12 @@ async fn put_document(
             Err(e) => return map_err(e),
         };
         let rev = parsed.rev.clone();
-        if let Err(e) = bulk_insert_replicated(&mut tx, &p, &[parsed]).await {
-            return map_err(e);
-        }
-        if let Err(e) = project_couch_writes(&mut tx, &p, &ids, &before).await {
+        let stored = match bulk_insert_replicated(&mut tx, &p, &[parsed]).await {
+            Ok(stored) => stored,
+            Err(e) => return map_err(e),
+        };
+        let inserted = newly_inserted(stored);
+        if let Err(e) = project_couch_writes(&mut tx, &p, &ids, &before, &inserted).await {
             return map_err(e);
         }
         if let Err(e) = commit_checked(tx).await {
@@ -1160,7 +1174,7 @@ async fn put_document(
         Ok(r) => r,
         Err(e) => return map_err(e),
     };
-    if let Err(e) = project_couch_writes(&mut tx, &p, &ids, &before).await {
+    if let Err(e) = project_couch_writes(&mut tx, &p, &ids, &before, &[]).await {
         return map_err(e);
     }
     if let Err(e) = commit_checked(tx).await {
@@ -1224,7 +1238,7 @@ async fn delete_document(
         Ok(r) => r,
         Err(e) => return map_err(e),
     };
-    if let Err(e) = project_couch_writes(&mut tx, &p, &ids, &before).await {
+    if let Err(e) = project_couch_writes(&mut tx, &p, &ids, &before, &[]).await {
         return map_err(e);
     }
     if let Err(e) = commit_checked(tx).await {

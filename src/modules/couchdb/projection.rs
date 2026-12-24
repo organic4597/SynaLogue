@@ -140,9 +140,10 @@ async fn set_scope(tx: &mut Tx, user: &str, vault: &str) -> Result<(String, Stri
 
 /// Serialize revision writers of one vault before reading winners that will be built on.
 ///
-/// Lock order is note rows first, then the vault's sequence row, because a web save already
-/// holds its note when it publishes. Taking them the other way round deadlocks. So a writer
-/// that starts from documents locks their notes (and those waiting for chunks) here.
+/// Lock order is note rows, then the vault row, then the vault's sequence row, because a web
+/// save already holds its note and (through the note trigger) the vault row when it
+/// publishes. Any other order deadlocks. So a writer that starts from documents locks their
+/// notes (and those waiting for chunks) here.
 pub(crate) async fn lock_for_write(
     tx: &mut Tx,
     vault_id: Uuid,
@@ -169,6 +170,10 @@ pub(crate) async fn lock_for_write(
 }
 
 async fn lock_vault(tx: &mut Tx, vault_id: Uuid) -> Result<(), Error> {
+    sqlx::query("SELECT app.lock_sync_vault($1)")
+        .bind(vault_id)
+        .execute(&mut **tx)
+        .await?;
     sqlx::query("SELECT 1 FROM app.couch_sequences WHERE vault_id = $1 FOR UPDATE")
         .bind(vault_id)
         .execute(&mut **tx)
@@ -269,6 +274,10 @@ pub(crate) async fn publish_native_note_tombstone_if_synced(
     if let Some(link) = link_by_note(tx, &p, note_id).await?
         && let Some((winner, deleted)) = winner(tx, &p, &link.doc_id).await?
         && let Some(note) = load_note(tx, &p, note_id).await?
+        // A file the server cannot read is not this note's to delete.
+        && (deleted
+            || winner == link.rev
+            || !is_unreadable(tx, &p, &link.doc_id, &winner).await?)
     {
         let rev = if deleted {
             winner
@@ -337,12 +346,14 @@ pub(crate) async fn winner_revs(
 }
 
 /// Project the documents whose winner changed in this request (`before` is the state read
-/// before writing), then retry documents that were waiting for a chunk that just arrived.
+/// before writing), retry documents that were waiting for a chunk that just arrived, and
+/// keep the text of replicated revisions (`inserted`) that did not become the winner.
 pub(crate) async fn project_couch_writes(
     tx: &mut Tx,
     p: &SyncPrincipal,
     doc_ids: &[String],
     before: &HashMap<String, String>,
+    inserted: &[(String, String)],
 ) -> Result<(), Error> {
     let after = winner_revs(tx, p, doc_ids).await?;
     let mut seen = HashSet::new();
@@ -364,20 +375,25 @@ pub(crate) async fn project_couch_writes(
             project_in_savepoint(tx, p, doc_id, Trigger::RemoteChange).await?;
         }
     }
-    if chunks.is_empty() {
-        return Ok(());
+    if !chunks.is_empty() {
+        let waiting: Vec<String> = sqlx::query_scalar(
+            "SELECT DISTINCT doc_id FROM app.couch_projection_queue
+              WHERE vault_id = $1 AND status = 'deferred_chunks'
+                AND EXISTS (SELECT 1 FROM unnest($2::text[]) AS c WHERE strpos(detail, c) > 0)",
+        )
+        .bind(p.vault_id)
+        .bind(&chunks)
+        .fetch_all(&mut **tx)
+        .await?;
+        for doc_id in waiting {
+            project_in_savepoint(tx, p, &doc_id, Trigger::Retry).await?;
+        }
     }
-    let waiting: Vec<String> = sqlx::query_scalar(
-        "SELECT DISTINCT doc_id FROM app.couch_projection_queue
-          WHERE vault_id = $1 AND status = 'deferred_chunks'
-            AND EXISTS (SELECT 1 FROM unnest($2::text[]) AS c WHERE strpos(detail, c) > 0)",
-    )
-    .bind(p.vault_id)
-    .bind(&chunks)
-    .fetch_all(&mut **tx)
-    .await?;
-    for doc_id in waiting {
-        project_in_savepoint(tx, p, &doc_id, Trigger::Retry).await?;
+    // After the winners, so that text they brought in is not copied again.
+    for (doc_id, rev) in inserted {
+        if after.get(doc_id) != Some(rev) {
+            preserve_in_savepoint(tx, p, doc_id, rev).await?;
+        }
     }
     Ok(())
 }
@@ -578,6 +594,45 @@ async fn sync_linked(
         return Ok(());
     };
 
+    // A winner the server cannot read (encrypted, unsupported) is left exactly as it is. When
+    // the note changes, it moves to a free path next to that file, so the change still
+    // reaches devices and nothing is overwritten.
+    if !deleted
+        && rev != link.rev
+        && let Revision::Blocked {
+            status: "rejected",
+            mut detail,
+            ..
+        } = read_revision(tx, p, doc_id, &rev).await?
+    {
+        if trigger == Trigger::LocalChange && !note.trashed {
+            // Publish as if the note had no document yet, staying in its folder.
+            let aside = Link {
+                note_id: link.note_id,
+                doc_id: String::new(),
+                path: link.path.clone(),
+                rev: String::new(),
+                body: Vec::new(),
+            };
+            let path = publish(tx, p, link.note_id, &note.title, &note.body, Some(&aside)).await?;
+            detail = format!("{detail}; note moved to {}", path.as_str());
+        }
+        upsert_queue(
+            tx,
+            p,
+            doc_id,
+            &link.path,
+            &rev,
+            Some(link.note_id),
+            "rejected",
+            None,
+            None,
+            &detail,
+        )
+        .await?;
+        return close_superseded(tx, p, doc_id, &rev, Some((link.note_id, &note))).await;
+    }
+
     let queued: Option<String> = sqlx::query_scalar(
         "SELECT status FROM app.couch_projection_queue
           WHERE vault_id = $1 AND doc_id = $2 AND remote_rev = $3",
@@ -777,7 +832,15 @@ async fn close_superseded(
     .bind(winner_rev)
     .fetch_all(&mut **tx)
     .await?;
+    if open.is_empty() {
+        return Ok(());
+    }
+    let unreadable = is_unreadable(tx, p, doc_id, winner_rev).await?;
     for (queue_id, rev) in open {
+        if is_live_leaf(tx, p, doc_id, &rev).await? {
+            preserve_in_savepoint(tx, p, doc_id, &rev).await?;
+            continue;
+        }
         let overwritten_by_server: bool = sqlx::query_scalar(
             "WITH RECURSIVE later AS (
                  SELECT rev FROM app.couch_revisions
@@ -797,7 +860,10 @@ async fn close_superseded(
         .fetch_one(&mut **tx)
         .await?;
         let mut outcome = ("applied", String::from("superseded"), None);
-        if overwritten_by_server && let Some((note_id, note)) = linked {
+        // Likewise if what was written on top cannot be read here.
+        if (overwritten_by_server || unreadable)
+            && let Some((note_id, note)) = linked
+        {
             match read_revision(tx, p, doc_id, &rev).await? {
                 Revision::Text { text, .. }
                     if text != note.body && !note_had_text(tx, note_id, &text).await? =>
@@ -831,6 +897,178 @@ async fn close_superseded(
         .await?;
     }
     Ok(())
+}
+
+async fn is_unreadable(
+    tx: &mut Tx,
+    p: &SyncPrincipal,
+    doc_id: &str,
+    rev: &str,
+) -> Result<bool, Error> {
+    Ok(matches!(
+        read_revision(tx, p, doc_id, rev).await?,
+        Revision::Blocked {
+            status: "rejected",
+            ..
+        }
+    ))
+}
+
+async fn is_live_leaf(
+    tx: &mut Tx,
+    p: &SyncPrincipal,
+    doc_id: &str,
+    rev: &str,
+) -> Result<bool, Error> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (
+             SELECT 1 FROM app.couch_revisions r
+              WHERE r.vault_id = $1 AND r.doc_id = $2 AND r.rev = $3 AND NOT r.deleted
+                AND NOT EXISTS (
+                    SELECT 1 FROM app.couch_revisions c
+                     WHERE c.vault_id = $1 AND c.doc_id = $2 AND c.parent_rev = $3))",
+    )
+    .bind(p.vault_id)
+    .bind(doc_id)
+    .bind(rev)
+    .fetch_one(&mut **tx)
+    .await?)
+}
+
+/// `preserve_branch` inside a SAVEPOINT; a failure is recorded on that revision and retried.
+async fn preserve_in_savepoint(
+    tx: &mut Tx,
+    p: &SyncPrincipal,
+    doc_id: &str,
+    rev: &str,
+) -> Result<(), Error> {
+    sqlx::query("SAVEPOINT couch_branch")
+        .execute(&mut **tx)
+        .await?;
+    if let Err(e) = preserve_branch(tx, p, doc_id, rev).await {
+        sqlx::query("ROLLBACK TO SAVEPOINT couch_branch")
+            .execute(&mut **tx)
+            .await?;
+        eprintln!("LiveSync branch preservation failed: {}", e.1);
+        let link = link_by_doc(tx, p, doc_id).await?;
+        let (path, note_id) = match &link {
+            Some(link) => (link.path.as_str(), Some(link.note_id)),
+            None => (doc_id, None),
+        };
+        upsert_queue(
+            tx,
+            p,
+            doc_id,
+            path,
+            rev,
+            note_id,
+            "pending",
+            None,
+            None,
+            &format!("failed: {}", e.1),
+        )
+        .await?;
+    }
+    sqlx::query("RELEASE SAVEPOINT couch_branch")
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
+}
+
+/// A live revision that lost winner selection still holds a device's text. Keep it in a
+/// published conflict copy unless the user can already see that text. The revision itself
+/// stays as it is for the devices to resolve.
+async fn preserve_branch(
+    tx: &mut Tx,
+    p: &SyncPrincipal,
+    doc_id: &str,
+    rev: &str,
+) -> Result<(), Error> {
+    // Deleted, or already built upon or resolved.
+    if !is_live_leaf(tx, p, doc_id, rev).await? {
+        return Ok(());
+    }
+    let link = link_by_doc(tx, p, doc_id).await?;
+    let note = match &link {
+        Some(link) => load_note(tx, p, link.note_id)
+            .await?
+            .map(|note| (link.note_id, note)),
+        None => None,
+    };
+    let (status, detail, copy, text) = match read_revision(tx, p, doc_id, rev).await? {
+        Revision::Chunk => return Ok(()),
+        Revision::Text { path, text } => {
+            if text_is_visible(tx, p, doc_id, note.as_ref(), &text).await? {
+                ("applied", "branch_already_represented".into(), None, None)
+            } else {
+                let title = match &note {
+                    Some((_, note)) => note.title.clone(),
+                    None => title_from_vault_path(&path),
+                };
+                let copy = create_conflict_copy(tx, p, &title, rev, &text).await?;
+                (
+                    "conflict",
+                    String::from("losing_branch_preserved"),
+                    Some(copy),
+                    Some(text),
+                )
+            }
+        }
+        Revision::Blocked {
+            status: status @ ("deferred_chunks" | "rejected"),
+            detail,
+            ..
+        } => (status, detail, None, None),
+        _ => ("applied", "no_text_to_preserve".into(), None, None),
+    };
+    upsert_queue(
+        tx,
+        p,
+        doc_id,
+        link.as_ref().map_or(doc_id, |link| link.path.as_str()),
+        rev,
+        link.as_ref().map(|link| link.note_id),
+        status,
+        text.as_deref().map(str::as_bytes),
+        copy,
+        &detail,
+    )
+    .await
+}
+
+/// Whether the user was already given `text`: in the note or its history, as the current
+/// file, or in a conflict copy made for this document (even one they removed since).
+async fn text_is_visible(
+    tx: &mut Tx,
+    p: &SyncPrincipal,
+    doc_id: &str,
+    note: Option<&(Uuid, Note)>,
+    text: &str,
+) -> Result<bool, Error> {
+    if text.trim().is_empty() {
+        return Ok(true);
+    }
+    if let Some((note_id, note)) = note
+        && (note.body == text || note_had_text(tx, *note_id, text).await?)
+    {
+        return Ok(true);
+    }
+    let copied: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM app.couch_projection_queue
+          WHERE vault_id = $1 AND doc_id = $2 AND status = 'conflict' AND payload_bytes = $3)",
+    )
+    .bind(p.vault_id)
+    .bind(doc_id)
+    .bind(text.as_bytes())
+    .fetch_one(&mut **tx)
+    .await?;
+    if copied {
+        return Ok(true);
+    }
+    Ok(match winner(tx, p, doc_id).await? {
+        Some((rev, false)) => revision_text(tx, p, doc_id, &rev).await?.as_deref() == Some(text),
+        _ => false,
+    })
 }
 
 /// Text both sides last agreed on, seen from `winner_rev`.
@@ -1346,7 +1584,7 @@ async fn publish(
     title: &str,
     body: &str,
     link: Option<&Link>,
-) -> Result<(), Error> {
+) -> Result<VaultPath, Error> {
     let (doc_id, path) = publish_target(tx, p, note_id, title, body, link).await?;
     let mut encoded = encode_entry(&path, body.as_bytes(), &EncodeOptions::default())
         .map_err(|_| crate::platform::bad("LiveSync 인코딩 오류가 발생했습니다."))?;
@@ -1383,7 +1621,8 @@ async fn publish(
         store::put_new_edit(tx, p, old, Some(&old_rev), true, serde_json::json!({})).await?;
     }
 
-    upsert_link(tx, p, &doc_id, note_id, path.as_str(), &saved.rev, body).await
+    upsert_link(tx, p, &doc_id, note_id, path.as_str(), &saved.rev, body).await?;
+    Ok(path)
 }
 
 async fn has_active_edit_lease(tx: &mut Tx, note_id: Uuid) -> Result<bool, Error> {
