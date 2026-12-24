@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import { api, type Me } from '../../lib/api';
+import { markRoomRead } from '../../lib/roomRead';
 import { safeDecode } from '../../lib/safeDecode';
 import { mayKeepLocalText } from '../../lib/localText';
 
@@ -595,6 +596,18 @@ export default function Social({ me }: { me: Me }) {
   useEffect(() => {
     void loadSocialLists(false);
   }, [loadSocialLists]);
+
+  // 대화를 보고 있으면 그 방의 알림을 읽음으로 바꾼다. 보는 중에 온 메시지도 마찬가지다.
+  const latestSeq = messages.length > 0 ? messages[messages.length - 1].seq : 0;
+  useEffect(() => {
+    if (tab !== 'conversations' || showNewGroup || !selectedConvId) return;
+    const read = () => {
+      if (!document.hidden) void markRoomRead({ conversation_id: selectedConvId });
+    };
+    read();
+    document.addEventListener('visibilitychange', read);
+    return () => document.removeEventListener('visibilitychange', read);
+  }, [tab, showNewGroup, selectedConvId, latestSeq]);
 
   useEffect(() => {
     setNewMessages(0);

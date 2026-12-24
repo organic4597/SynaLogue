@@ -17,6 +17,7 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { api, type Me } from '../../lib/api';
+import { markRoomRead } from '../../lib/roomRead';
 
 export type NotificationKind =
   | 'mention'
@@ -45,6 +46,7 @@ export interface NotificationItem {
   source_id: string;
   server_id: string | null;
   channel_id: string | null;
+  conversation_id: string | null;
   channel_name: string | null;
   actor_id: string | null;
   actor_username: string | null;
@@ -949,7 +951,11 @@ export default function Notifications({ me }: { me: Me }) {
                       className="row"
                       style={{ alignItems: 'center', gap: '0.3rem' }}
                       onClick={() => {
-                        if (!item.is_read) {
+                        if (item.conversation_id) {
+                          void markRoomRead({ conversation_id: item.conversation_id });
+                        } else if (item.channel_id) {
+                          void markRoomRead({ channel_id: item.channel_id });
+                        } else if (!item.is_read) {
                           void handleToggleRead(item, true);
                         }
                       }}
