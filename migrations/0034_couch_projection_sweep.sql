@@ -1,6 +1,7 @@
 -- LiveSync: let the server find queued remote revisions that no request will revisit
 -- (expired or abandoned edit leases, failed projections), and let LiveSync writers take
--- the same vault lock as note writes. Additive only: no existing row is rewritten.
+-- the same vault lock as note writes, and put inserts in the same lock order. Additive only:
+-- no existing row is rewritten.
 
 -- A note write locks its vault row (app.project_note) before LiveSync publishing locks the
 -- vault sequence, so device uploads must take the two in that order too. synalogue_app has
@@ -49,3 +50,47 @@ AS $$
 $$;
 REVOKE ALL ON FUNCTION app.due_couch_projections() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION app.due_couch_projections() TO synalogue_app;
+
+-- Vault row lock order for inserts. Note writes lock the vault row FOR UPDATE
+-- (app.project_note, after the row is written) and only then the owner's quota row.
+
+-- A note insert's foreign key check share-locks the vault row first, so two concurrent
+-- inserts deadlocked upgrading it. Take the stronger lock before the insert.
+CREATE OR REPLACE FUNCTION app.lock_new_note_vault()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, app
+AS $$
+BEGIN
+    PERFORM 1 FROM app.vaults
+      WHERE id = NEW.vault_id AND owner_user_id = NEW.owner_id
+        FOR UPDATE;
+    RETURN NEW;
+END;
+$$;
+DROP TRIGGER IF EXISTS trg_notes_lock_vault ON app.notes;
+CREATE TRIGGER trg_notes_lock_vault
+    BEFORE INSERT ON app.notes
+    FOR EACH ROW EXECUTE FUNCTION app.lock_new_note_vault();
+
+-- A vault entry insert locked the quota row (app.guard_vault_entry) before its foreign key
+-- check reached the vault row: the reverse of a note write. Take that share lock first.
+-- Triggers fire in name order, so this one must sort before trg_vault_entries_guard.
+CREATE OR REPLACE FUNCTION app.share_new_entry_vault()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, app
+AS $$
+BEGIN
+    PERFORM 1 FROM app.vaults
+      WHERE id = NEW.vault_id AND owner_user_id = NEW.owner_id
+        FOR KEY SHARE;
+    RETURN NEW;
+END;
+$$;
+DROP TRIGGER IF EXISTS trg_vault_entries_0_lock_vault ON app.vault_entries;
+CREATE TRIGGER trg_vault_entries_0_lock_vault
+    BEFORE INSERT ON app.vault_entries
+    FOR EACH ROW EXECUTE FUNCTION app.share_new_entry_vault();

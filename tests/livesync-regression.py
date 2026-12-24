@@ -815,6 +815,75 @@ def sync_concurrent_device_uploads_and_web_writers_do_not_deadlock():
     assert failures == "0", failures
 
 
+# -- concurrent note creation and the vault row lock ----------------------------
+def concurrently(*workers):
+    errors = []
+
+    def run(work):
+        try:
+            work()
+        except Exception as exc:  # surfaced by the caller
+            errors.append(str(exc)[:200])
+
+    threads = [threading.Thread(target=run, args=(work,)) for work in workers]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    return errors
+
+
+def creators(u):
+    """Two web tabs and two agents, each creating notes."""
+    agents = [mcp_agent(u, []), mcp_agent(u, [])]
+
+    def web(n):
+        return lambda: [u.create(f"web{n}-{i}", BASE) for i in range(12)]
+
+    def agent(n):
+        return lambda: [agents[n]("create_note", {"title": f"agent{n}-{i}", "body": BASE}) for i in range(12)]
+
+    return [web(0), web(1), agent(0), agent(1)]
+
+
+def sync_concurrent_creators_with_livesync_off_do_not_deadlock():
+    u = User(sync=False)
+    errors = concurrently(*creators(u))
+    assert not errors, errors[:3]
+    assert len(u.notes()) == 48, len(u.notes())
+
+
+def sync_concurrent_creators_with_livesync_on_do_not_deadlock():
+    u = User()
+
+    def device():
+        for i in range(30):
+            u.push(f"device{i}.md", f"uploaded {i}\n")
+
+    errors = concurrently(*creators(u), device)
+    assert not errors, errors[:3]
+    assert len(u.notes()) == 78 and len(u.doc_ids()) == 78, (len(u.notes()), len(u.doc_ids()))
+
+
+def sync_concurrent_vault_entries_and_note_saves_do_not_deadlock():
+    u = User()
+    ids = [u.create(f"saved{n}", BASE) for n in range(2)]
+
+    def save(n):
+        return lambda: [u.edit(ids[n], f"save {i}\n") for i in range(60)]
+
+    def upload(n):
+        def work():
+            for i in range(150):
+                st, out = u.web("POST", "/api/v1/vault/entries",
+                                {"parent_id": None, "name": f"e{n}-{i}", "kind": "file"})
+                assert st == 201, (st, out)
+        return work
+
+    errors = concurrently(save(0), save(1), upload(0), upload(1))
+    assert not errors, errors[:3]
+
+
 failed = []
 for name, fn in list(globals().items()):
     if not (name.startswith(("sync", "docbe")) and callable(fn)):
