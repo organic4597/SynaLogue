@@ -5,7 +5,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::platform::{App, Error, auth, bad, conflict, missing};
+use crate::platform::{App, Error, auth, bad, conflict, forbidden, missing};
 
 use super::context::{audit, parse_uuid, require_owner};
 
@@ -330,6 +330,44 @@ pub(super) async fn get_server(
 
     tx.commit().await?;
     Ok(Json(payload))
+}
+
+/// Leaving (own id) or removing (owner only). `app.remove_server_member`
+/// enforces who may do it and revokes everything tied to the membership.
+pub(super) async fn remove_member(
+    State(a): State<App>,
+    h: HeaderMap,
+    Path((sid_raw, uid_raw)): Path<(String, String)>,
+) -> Result<Json<Value>, Error> {
+    let sid = parse_uuid(&sid_raw, "서버 ID 형식이 올바르지 않습니다.")?;
+    let target = parse_uuid(&uid_raw, "회원 ID 형식이 올바르지 않습니다.")?;
+    let (mut tx, uid) = auth(&a, &h).await?;
+    // Written first: after leaving, the server is no longer visible to the actor.
+    let action = if target == uid {
+        "team.server.leave"
+    } else {
+        "team.member.remove"
+    };
+    audit(&mut tx, uid, action, sid).await?;
+
+    if let Err(e) = sqlx::query("SELECT app.remove_server_member($1, $2)")
+        .bind(sid)
+        .bind(target)
+        .execute(&mut *tx)
+        .await
+    {
+        return Err(match e {
+            sqlx::Error::Database(ref d) if d.code().as_deref() == Some("P0002") => missing(),
+            sqlx::Error::Database(ref d) if d.code().as_deref() == Some("42501") => forbidden(),
+            sqlx::Error::Database(ref d) if d.code().as_deref() == Some("P0001") => {
+                conflict("서버 소유자는 서버에서 나갈 수 없습니다.")
+            }
+            e => e.into(),
+        });
+    }
+
+    tx.commit().await?;
+    Ok(Json(json!({ "removed": target })))
 }
 
 #[derive(Deserialize)]

@@ -214,6 +214,7 @@ export default function Team({ me }: { me: Me }) {
   const [joinCode, setJoinCode] = useState('');
   const [inviteCode, setInviteCode] = useState<string | null>(null);
   const [copiedCode, setCopiedCode] = useState(false);
+  const [pendingRemoval, setPendingRemoval] = useState<string | null>(null);
 
   const [newChannelName, setNewChannelName] = useState('');
   const [newChannelProjectId, setNewChannelProjectId] = useState('');
@@ -509,10 +510,12 @@ export default function Team({ me }: { me: Me }) {
     } catch (e) {
       if (reqId !== detailReqRef.current) return;
       if (!silent) setError(errMsg(e, '서버 정보를 불러오지 못했습니다.'));
+      // Removed from the server while it was open: drop it from the list.
+      void loadServers(true);
     } finally {
       if (reqId === detailReqRef.current && !silent) setLoadingDetail(false);
     }
-  }, [me.id]);
+  }, [me.id, loadServers]);
 
   const loadMessages = useCallback(
     async (sid: string, cid: string, q: string, silent = false) => {
@@ -1820,7 +1823,7 @@ export default function Team({ me }: { me: Me }) {
                               </span>
                               <div className="row">
                                 <strong>
-                                  {msg.agent ? msg.agent.name : (author ? author.display_name : '멤버')}
+                                  {msg.agent ? msg.agent.name : (author ? author.display_name : '나간 멤버')}
                                 </strong>
                                 {msg.agent ? (
                                   <>
@@ -1849,7 +1852,7 @@ export default function Team({ me }: { me: Me }) {
                                 >
                                   <Reply size={12} />{' '}
                                   {parent
-                                    ? `${memberMap.get(parent.author_id)?.display_name ?? '멤버'}: ${parent.body.slice(0, 60)}`
+                                    ? `${memberMap.get(parent.author_id)?.display_name ?? '나간 멤버'}: ${parent.body.slice(0, 60)}`
                                     : '이전 메시지에 대한 답장'}
                                 </button>
                               )}
@@ -1981,7 +1984,7 @@ export default function Team({ me }: { me: Me }) {
                         <div className="row">
                           <small className="muted">
                             <Reply size={12} />{' '}
-                            {memberMap.get(replyTo.author_id)?.display_name ?? '멤버'}님에게 답장:{' '}
+                            {memberMap.get(replyTo.author_id)?.display_name ?? '나간 멤버'}님에게 답장:{' '}
                             {replyTo.body.slice(0, 60)}
                           </small>
                           <button
@@ -2860,6 +2863,62 @@ export default function Team({ me }: { me: Me }) {
     );
   }
 
+  async function handleRemoveMember(uid: string) {
+    if (!selectedServer) return;
+    const sid = selectedServer.id;
+    setBusyKey(`remove-${uid}`);
+    setError('');
+    try {
+      await api(`/servers/${sid}/members/${uid}`, 'DELETE');
+      setPendingRemoval(null);
+      if (uid === me.id) {
+        setSettingsId(null);
+        detailCacheRef.current.delete(sid);
+        setDetail(null);
+        location.hash = '서버';
+        setNotice('서버에서 나갔습니다.');
+        await loadServers(true);
+      } else {
+        setNotice('멤버를 내보냈습니다.');
+        await loadDetail(sid, true);
+      }
+      window.dispatchEvent(new Event('sync'));
+    } catch (err) {
+      setError(errMsg(err, uid === me.id ? '서버에서 나가지 못했습니다.' : '멤버를 내보내지 못했습니다.'));
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  function removalControls(member: { id: string; display_name: string }) {
+    if (!selectedServer || member.id === selectedServer.owner_id) return null;
+    const self = member.id === me.id;
+    if (!self && !isOwner) return null;
+    if (pendingRemoval !== member.id) {
+      return (
+        <button type="button" className="ghost danger member-remove"
+          aria-label={self ? undefined : `${member.display_name} 내보내기`}
+          onClick={() => setPendingRemoval(member.id)}>
+          {self ? '서버 나가기' : '내보내기'}
+        </button>
+      );
+    }
+    return (
+      <div className="member-confirm" role="group" aria-label={self ? '서버 나가기 확인' : '내보내기 확인'}>
+        <p>
+          {self
+            ? '서버를 나갈까요? 프로젝트 접근과 에이전트 연결이 해제되며, 다시 들어오려면 새 초대 코드가 필요합니다.'
+            : `${member.display_name}님을 내보낼까요? 프로젝트 접근, 에이전트 연결, 미완료 작업 담당이 해제됩니다.`}
+        </p>
+        <button type="button" className="danger" disabled={busyKey === `remove-${member.id}`}
+          onClick={() => void handleRemoveMember(member.id)}>
+          {self ? '나가기 확인' : '내보내기 확인'}
+        </button>
+        <button type="button" onClick={() => setPendingRemoval(null)}>취소</button>
+      </div>
+    );
+  }
+
   function membersPanel() {
     return selectedServer && detail && (
       <div className="stack">
@@ -2896,6 +2955,7 @@ export default function Team({ me }: { me: Me }) {
               <span className="muted">@{m.username}</span>
               {m.id === selectedServer.owner_id && <small>소유자</small>}
               {m.id === me.id && <small className="muted">(나)</small>}
+              {removalControls(m)}
             </div>
           ))}
         </div>

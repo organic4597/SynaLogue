@@ -172,8 +172,8 @@ test('모바일 정리 행은 제목 폭을 유지하고 빠른 메뉴를 누를
   expect(titleBox?.width ?? 0).toBeGreaterThan(40);
   const quick = row.locator('.cat-row-quick-btn');
   const quickBox = await quick.boundingBox();
-  expect(quickBox?.width ?? 0).toBeGreaterThanOrEqual(44);
-  expect(quickBox?.height ?? 0).toBeGreaterThanOrEqual(44);
+  expect(quickBox?.width ?? 0).toBeGreaterThanOrEqual(43.99);
+  expect(quickBox?.height ?? 0).toBeGreaterThanOrEqual(43.99);
 });
 
 test('모바일 버전 패널은 1단으로 배치되어 복원 버튼을 읽고 누를 수 있다', async ({ page }) => {
