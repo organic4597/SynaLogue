@@ -545,10 +545,8 @@ pub(super) async fn create_note(
     .execute(&mut *tx)
     .await?;
 
-    crate::modules::couchdb::projection::publish_native_note_if_synced(
-        &mut tx, uid, note_id, &title, &x.body,
-    )
-    .await?;
+    crate::modules::couchdb::projection::publish_native_note_if_synced(&mut tx, uid, note_id)
+        .await?;
     insert_audit(&mut tx, uid, "note.create", note_id).await?;
     tx.commit().await?;
 
@@ -746,16 +744,12 @@ pub(super) async fn update_note(
     .execute(&mut *tx)
     .await?;
 
-    if uid == note.owner_id {
-        crate::modules::couchdb::projection::publish_native_note_if_synced(
-            &mut tx,
-            note.owner_id,
-            note_id,
-            &title,
-            &x.body,
-        )
-        .await?;
-    }
+    crate::modules::couchdb::projection::publish_native_note_if_synced(
+        &mut tx,
+        note.owner_id,
+        note_id,
+    )
+    .await?;
     insert_audit(&mut tx, uid, "note.update", note_id).await?;
 
     let response = note_json(
@@ -793,21 +787,12 @@ pub(super) async fn set_trash(
 ) -> Result<Json<Value>, Error> {
     let (mut tx, uid) = auth(&a, &h).await?;
 
-    let note = lock_note(&mut tx, note_id).await?;
+    let mut note = lock_note(&mut tx, note_id).await?;
     if note.owner_id != uid {
         return Err(forbidden());
     }
 
     if x.trashed {
-        sqlx::query(
-            "UPDATE app.notes \
-             SET trashed_at = COALESCE(trashed_at, now()), updated_at = now() \
-             WHERE id = $1",
-        )
-        .bind(note_id)
-        .execute(&mut *tx)
-        .await?;
-
         sqlx::query(
             "UPDATE app.note_edit_leases \
              SET released_at = now() \
@@ -817,7 +802,26 @@ pub(super) async fn set_trash(
         .execute(&mut *tx)
         .await?;
 
+        // Take in anything queued behind the lease before the tombstone covers it.
         if !note.trashed {
+            crate::modules::couchdb::projection::drain_deferred_projections_for_note(
+                &mut tx, uid, note_id,
+            )
+            .await?;
+        }
+        let was_trashed = note.trashed;
+        note = lock_note(&mut tx, note_id).await?;
+
+        sqlx::query(
+            "UPDATE app.notes \
+             SET trashed_at = COALESCE(trashed_at, now()), updated_at = now() \
+             WHERE id = $1",
+        )
+        .bind(note_id)
+        .execute(&mut *tx)
+        .await?;
+
+        if !was_trashed {
             crate::modules::couchdb::projection::publish_native_note_tombstone_if_synced(
                 &mut tx, uid, note_id,
             )
@@ -836,11 +840,7 @@ pub(super) async fn set_trash(
 
         if note.trashed {
             crate::modules::couchdb::projection::publish_native_note_if_synced(
-                &mut tx,
-                uid,
-                note_id,
-                &note.title,
-                &note.body,
+                &mut tx, uid, note_id,
             )
             .await?;
         }

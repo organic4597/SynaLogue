@@ -38,6 +38,7 @@ import { SkeletonList } from "./Skeleton";
 import { useColorMode } from "./ThemeContext";
 import { useWorkspaceShell } from "./InspectorContext";
 import { MyAgentsSection } from "../features/agents/MyAgentsSection";
+import { safeDecode } from '../lib/safeDecode';
 
 const AccountDelete = lazy(() => import("../features/security/AccountDelete"));
 
@@ -300,7 +301,7 @@ export function AppShellFrame({
       }
     };
     const onHash = () => {
-      const parts = decodeURIComponent(location.hash.slice(1)).split("/");
+      const parts = safeDecode(location.hash.slice(1)).split("/");
       setActiveServerId(parts[0] === "서버" && parts[1] ? parts[1] : "");
       if (!(parts[0] === "서버" && parts[1] && !parts[2])) setMobileDrawerOpen(false);
     };

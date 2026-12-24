@@ -48,7 +48,7 @@ sql -c "SET ROLE synalogue_owner; SELECT app.set_server_secret('$server_secret')
 sql <<'SQL' >/dev/null
 WITH issuer AS (INSERT INTO app.users DEFAULT VALUES RETURNING id)
 INSERT INTO app.signup_invites(code_hash,max_uses,expires_at,created_by)
-SELECT sha256('dev-only'),10,now()+interval '1 day',id FROM issuer;
+SELECT sha256('dev-only'),1000,now()+interval '1 day',id FROM issuer;
 SQL
 
 port_db=$(docker port "$db" 5432/tcp)
@@ -91,5 +91,10 @@ python3 "$ROOT/tests/livesync-coordination.py" \
   "http://$SYNALOGUE_ADDR" \
   "http://$SYNALOGUE_COUCH_ADDR" \
   "$db"
+
+python3 "$ROOT/tests/livesync-regression.py" \
+  "http://$SYNALOGUE_ADDR" \
+  "http://$SYNALOGUE_COUCH_ADDR" \
+  "$db" "$@"
 
 echo "PASS: livesync-coordination"

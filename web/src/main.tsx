@@ -10,13 +10,17 @@ import "./styles/p0.css";
 import "./styles/motion.css";
 import "./styles/skeleton.css";
 
-import { lazy, Suspense, useEffect, useState, type ComponentType } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type ComponentType } from "react";
 import { createRoot } from "react-dom/client";
 import { api, type Me } from "./lib/api";
 import { ThemeProvider, useColorMode } from "./app/ThemeContext";
 import { InspectorProvider } from "./app/InspectorContext";
 import { AppShellFrame } from "./app/AppShellFrame";
 import { SkeletonPage } from "./app/Skeleton";
+import { ErrorBoundary } from "./app/ErrorBoundary";
+import { safeDecode } from "./lib/safeDecode";
+import { claimLocalText, dropLocalText } from "./lib/localText";
+import { secureBeforeLogout } from "./features/notes/logout";
 import { LoginView } from "./app/LoginView";
 import { HomeView } from "./app/HomeView";
 import { AdminView } from "./app/AdminView";
@@ -36,7 +40,7 @@ const MyAgentsPage = lazy(() => import("./features/agents/MyAgentsPage"));
 const UserSettings = lazy(() => import("./features/settings/UserSettings"));
 
 function route() {
-  return decodeURIComponent(location.hash.slice(1).split(/[/?]/)[0]) || "홈";
+  return safeDecode(location.hash.slice(1).split(/[/?]/)[0]) || "홈";
 }
 
 function App() {
@@ -59,7 +63,11 @@ function App() {
     };
   }, []);
 
+  // 로그아웃 전에 보낸 /me 응답이 뒤늦게 와서 다시 로그인된 것처럼 되지 않게 한다.
+  const logouts = useRef(0);
+
   function applyUserPrefs(u: Me) {
+    claimLocalText(u.id);
     if (u.preferences) {
       setPreference(u.preferences.theme);
       document.documentElement.dataset.density = u.preferences.density;
@@ -82,8 +90,10 @@ function App() {
 
   function load() {
     fail("");
+    const since = logouts.current;
     api<Me | null>("/me?optional=1")
       .then((u) => {
+        if (since !== logouts.current) return;
         if (u) applyUserPrefs(u);
         else set(null);
       })
@@ -161,6 +171,36 @@ function App() {
     };
   }, [me]);
 
+  async function logout(userId: string) {
+    const root = document.getElementById("root")!;
+    if (root.inert) return;
+    root.inert = true; // 정리하는 동안 새로 입력하지 못하게 한다.
+    try {
+      const unsaved = await secureBeforeLogout(userId);
+      if (
+        unsaved &&
+        !window.confirm(
+          `문서 ${unsaved}개의 입력을 서버에 보관하지 못했습니다. 로그아웃하면 이 내용은 삭제됩니다. 로그아웃할까요?`,
+        )
+      )
+        return;
+      try {
+        await api("/logout", "POST");
+      } catch (e) {
+        // 세션이 이미 끝난 경우라면 정리를 마저 한다.
+        if ((await api("/me?optional=1").catch(() => undefined)) !== null) throw e;
+      }
+      logouts.current += 1;
+      dropLocalText();
+      location.hash = "";
+      set(null);
+    } catch (e) {
+      fail((e as Error).message);
+    } finally {
+      root.inert = false;
+    }
+  }
+
   if (me === undefined) {
     return (
       <main className="loading-shell">
@@ -213,19 +253,16 @@ function App() {
       wsConnected={wsConnected}
       networkOnline={networkOnline}
       error={error}
-      onLogout={async () => {
-        try {
-          await api("/logout", "POST");
-          location.hash = "";
-          set(null);
-        } catch (e) {
-          fail((e as Error).message);
-        }
-      }}
+      onLogout={() => logout(me.id)}
     >
-      <Suspense fallback={<SkeletonPage label="화면을 여는 중…" />}>
-        <Page key={me.id} me={me} />
-      </Suspense>
+      <ErrorBoundary
+        key={activePage}
+        message="화면을 표시하지 못했습니다. 새로고침하거나 다른 메뉴를 선택해 주세요."
+      >
+        <Suspense fallback={<SkeletonPage label="화면을 여는 중…" />}>
+          <Page key={me.id} me={me} />
+        </Suspense>
+      </ErrorBoundary>
     </AppShellFrame>
   );
 }
