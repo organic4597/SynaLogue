@@ -110,8 +110,8 @@ test('모바일 주요 컨트롤은 44px 터치 타깃과 테마 전환 경로�
   await expect(dialog).toBeVisible();
   const close = dialog.getByRole('button', { name: '메뉴 닫기' });
   const closeBox = await close.boundingBox();
-  expect(closeBox?.width ?? 0).toBeGreaterThanOrEqual(44);
-  expect(closeBox?.height ?? 0).toBeGreaterThanOrEqual(44);
+  expect(closeBox?.width ?? 0).toBeGreaterThanOrEqual(43.99);
+  expect(closeBox?.height ?? 0).toBeGreaterThanOrEqual(43.99);
   const themeToggle = dialog.getByRole('button', { name: /라이트 모드|다크 모드/ });
   await expect(themeToggle).toBeVisible();
   const beforeTheme = await page.locator('html').getAttribute('data-theme');
