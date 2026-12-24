@@ -939,6 +939,21 @@ export function AppShellFrame({
             )}
 
             <div className="stack" style={{ marginTop: "auto", gap: 10 }}>
+              <button
+                type="button"
+                onClick={() => {
+                  const next = mode === "dark" ? "light" : "dark";
+                  toggleMode();
+                  api("/me/preferences", "PATCH", { theme: next }).catch(() => {});
+                }}
+              >
+                {mode === "dark" ? (
+                  <Sun size={15} aria-hidden="true" />
+                ) : (
+                  <Moon size={15} aria-hidden="true" />
+                )}
+                {mode === "dark" ? "라이트 모드" : "다크 모드"}
+              </button>
               <button type="button" aria-expanded={profileOpen}
                 onClick={() => setProfileOpen(v => !v)}>
                 내 계정 설정
