@@ -24,7 +24,7 @@ pub(super) async fn acquire_lease(
     let (mut tx, uid) = auth(&a, &h).await?;
     let session_id = current_session_id(&mut tx).await?;
 
-    let note = lock_note(&mut tx, note_id).await?;
+    let mut note = lock_note(&mut tx, note_id).await?;
     if !has_active_write_grant(&mut tx, note_id, note.owner_id, uid).await? {
         return Err(forbidden());
     }
@@ -48,6 +48,19 @@ pub(super) async fn acquire_lease(
     .await?
     {
         return Err(conflict("다른 탭 또는 사용자가 편집하고 있습니다."));
+    }
+
+    // Nobody is editing: apply what an abandoned lease left queued before handing out a
+    // version to edit on.
+    crate::modules::couchdb::projection::drain_deferred_projections_for_note(
+        &mut tx,
+        note.owner_id,
+        note_id,
+    )
+    .await?;
+    note = lock_note(&mut tx, note_id).await?;
+    if note.trashed {
+        return Err(conflict("휴지통에 있는 노트는 편집할 수 없습니다."));
     }
 
     let fencing: i64 = sqlx::query_scalar(
@@ -172,7 +185,7 @@ pub(super) async fn release_lease(
     let (mut tx, uid) = auth(&a, &h).await?;
     let session_id = current_session_id(&mut tx).await?;
 
-    let _note = lock_note(&mut tx, note_id).await?;
+    let note = lock_note(&mut tx, note_id).await?;
 
     let lease = sqlx::query(
         "SELECT holder_user_id, holder_session_id, fencing, \
@@ -205,14 +218,12 @@ pub(super) async fn release_lease(
             .execute(&mut *tx)
             .await?;
         insert_audit(&mut tx, uid, "note.lease.release", note_id).await?;
-        if uid == _note.owner_id {
-            let _ = crate::modules::couchdb::projection::drain_deferred_projections_for_note(
-                &mut tx,
-                _note.owner_id,
-                note_id,
-            )
-            .await?;
-        }
+        crate::modules::couchdb::projection::drain_deferred_projections_for_note(
+            &mut tx,
+            note.owner_id,
+            note_id,
+        )
+        .await?;
     }
 
     tx.commit().await?;

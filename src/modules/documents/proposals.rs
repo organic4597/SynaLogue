@@ -277,6 +277,12 @@ pub(super) async fn review_proposal(
         .execute(&mut *tx)
         .await?;
 
+        crate::modules::couchdb::projection::publish_native_note_if_synced(
+            &mut tx,
+            note.owner_id,
+            note_id,
+        )
+        .await?;
         insert_audit(&mut tx, uid, "note.proposal.approve", proposal_id).await?;
 
         json!({

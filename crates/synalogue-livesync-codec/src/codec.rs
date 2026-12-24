@@ -7,7 +7,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use synalogue_vault_core::{VaultPath, content_limit, validate_content};
 
 /// Default chunk size (50 KiB), matching LiveSync's practical chunking window.
@@ -290,6 +290,15 @@ pub fn classify_record(doc: &Value) -> LiveSyncRecordKind {
     }
 }
 
+/// Largest assembled (pre base64 decoding) payload `decode_entry` accepts for `path`.
+pub fn encoded_content_limit(path: &str, entry_type: EntryType) -> usize {
+    let logical_limit = content_limit(path);
+    match entry_type {
+        EntryType::Plain => logical_limit,
+        EntryType::Newnote => ((logical_limit / 3) + 2) * 4,
+    }
+}
+
 /// Reassemble a LiveSync entry (`plain` or `newnote`) from its `eden` inline map
 /// and external `leaf` chunk resolver.
 pub fn decode_entry<F>(entry: &EntryDoc, mut get_chunk: F) -> Result<DecodedEntry, CodecError>
@@ -301,24 +310,25 @@ where
     }
 
     let path = decode_doc_path(&entry.id, Some(&entry.path))?;
-    let logical_limit = content_limit(path.as_str());
-    let encoded_limit = match entry.entry_type {
-        EntryType::Plain => logical_limit,
-        EntryType::Newnote => ((logical_limit / 3) + 2) * 4,
-    };
+    let encoded_limit = encoded_content_limit(path.as_str(), entry.entry_type);
 
+    // A parent may repeat one chunk ID any number of times: fetch each ID once and never
+    // copy chunk data before the assembled size is known to fit.
+    let mut leaves: HashMap<&str, String> = HashMap::new();
     let mut missing = Vec::new();
-    let mut resolved_raw_chunks: Vec<(String, String)> = Vec::with_capacity(entry.children.len());
+    let mut seen: HashSet<&str> = HashSet::new();
 
     for cid in &entry.children {
+        if !seen.insert(cid) {
+            continue;
+        }
         if is_encrypted_id(cid) {
             return Err(CodecError::EncryptedUnsupported(format!(
                 "encrypted child chunk {cid} referenced by {}",
                 entry.id
             )));
         }
-        if let Some(eden_chunk) = entry.eden.get(cid) {
-            resolved_raw_chunks.push((cid.clone(), eden_chunk.data.clone()));
+        if entry.eden.contains_key(cid) {
             continue;
         }
         match get_chunk(cid) {
@@ -337,7 +347,7 @@ where
                         leaf.doc_type
                     )));
                 }
-                resolved_raw_chunks.push((cid.clone(), leaf.data));
+                leaves.insert(cid, leaf.data);
             }
             None => missing.push(cid.clone()),
         }
@@ -348,15 +358,35 @@ where
     }
 
     let mut assembled = String::new();
-    for (cid, raw_data) in resolved_raw_chunks {
-        let remaining = encoded_limit.saturating_sub(assembled.len());
-        let plain_piece = decompress_chunk_data(&cid, &raw_data, remaining)?;
-        if assembled.len().saturating_add(plain_piece.len()) > encoded_limit {
-            return Err(CodecError::DecompressionLimitExceeded {
-                limit: encoded_limit,
-            });
+    // Where each decompressed chunk already sits in `assembled`.
+    let mut placed: HashMap<&str, std::ops::Range<usize>> = HashMap::new();
+    let too_large = CodecError::DecompressionLimitExceeded {
+        limit: encoded_limit,
+    };
+    for cid in &entry.children {
+        if let Some(range) = placed.get(cid.as_str()) {
+            if assembled.len() + range.len() > encoded_limit {
+                return Err(too_large);
+            }
+            assembled.extend_from_within(range.clone());
+            continue;
         }
+        let Some(raw_data) = entry
+            .eden
+            .get(cid)
+            .map(|chunk| &chunk.data)
+            .or_else(|| leaves.get(cid.as_str()))
+        else {
+            return Err(CodecError::MissingChunks(vec![cid.clone()]));
+        };
+        let remaining = encoded_limit.saturating_sub(assembled.len());
+        let plain_piece = decompress_chunk_data(cid, raw_data, remaining)?;
+        if assembled.len().saturating_add(plain_piece.len()) > encoded_limit {
+            return Err(too_large);
+        }
+        let start = assembled.len();
         assembled.push_str(&plain_piece);
+        placed.insert(cid, start..assembled.len());
     }
 
     let bytes = match entry.entry_type {
@@ -385,4 +415,62 @@ where
         mtime: entry.mtime,
         recorded_size: entry.size,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(children: Vec<String>) -> EntryDoc {
+        EntryDoc {
+            id: "big.md".into(),
+            rev: None,
+            entry_type: EntryType::Plain,
+            path: "big.md".into(),
+            children,
+            ctime: 0,
+            mtime: 0,
+            size: 0,
+            eden: BTreeMap::new(),
+            deleted: false,
+        }
+    }
+
+    #[test]
+    fn repeated_chunk_ids_are_resolved_once_and_bounded() {
+        let data = "a".repeat(1024 * 1024);
+        let id = chunk_id_for_data(&data);
+        let mut lookups = 0;
+        let out = decode_entry(&entry(vec![id.clone(); 1000]), |cid| {
+            lookups += 1;
+            Some(LeafDoc {
+                id: cid.to_string(),
+                rev: None,
+                doc_type: "leaf".into(),
+                data: data.clone(),
+                e_: None,
+            })
+        });
+        assert!(matches!(
+            out,
+            Err(CodecError::DecompressionLimitExceeded { .. })
+        ));
+        assert_eq!(lookups, 1, "each referenced chunk must be fetched once");
+    }
+
+    #[test]
+    fn repeated_chunks_within_the_limit_still_assemble() {
+        let id = chunk_id_for_data("ab\n");
+        let out = decode_entry(&entry(vec![id; 3]), |cid| {
+            Some(LeafDoc {
+                id: cid.to_string(),
+                rev: None,
+                doc_type: "leaf".into(),
+                data: "ab\n".into(),
+                e_: None,
+            })
+        })
+        .unwrap();
+        assert_eq!(out.bytes, b"ab\nab\nab\n");
+    }
 }

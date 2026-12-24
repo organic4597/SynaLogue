@@ -22,11 +22,12 @@ use serde_json::{Map, Value, json};
 use crate::platform::{App, Error};
 
 use super::auth::{SyncPrincipal, authenticate_sync_token};
+use super::projection::{commit_checked, lock_for_write, project_couch_writes, winner_revs};
 use super::revision::WireRevisions;
 use super::store::{
-    AllDocsQuery, ReplicatedDocIn, all_docs, bulk_insert_replicated, changes_feed, db_stats,
-    delete_local_doc, format_wire_doc, get_doc, get_local_doc, get_open_leaves, put_local_doc,
-    put_new_edit, revisions_for_rev, revs_diff,
+    AllDocsQuery, PutResult, ReplicatedDocIn, all_docs, bulk_insert_replicated, changes_feed,
+    db_stats, delete_local_doc, format_wire_doc, get_doc, get_local_doc, get_open_leaves,
+    put_local_doc, put_new_edit, revisions_for_rev, revs_diff,
 };
 
 const COUCH_BODY_LIMIT: usize = 64 * 1024 * 1024;
@@ -38,6 +39,8 @@ pub(crate) struct CouchState {
 }
 
 pub(crate) fn router(app: App, allowed_origins: HashSet<String>) -> Router {
+    tokio::spawn(super::projection::sweep_deferred_projections(app.clone()));
+
     let state = CouchState {
         app,
         allowed_origins: Arc::new(allowed_origins),
@@ -538,6 +541,16 @@ async fn post_bulk_docs(
         Err(r) => return r,
     };
 
+    // Held until commit so the winners read below cannot change underneath us.
+    let ids: Vec<String> = input
+        .docs
+        .iter()
+        .filter_map(|d| d.get("_id").and_then(Value::as_str).map(str::to_string))
+        .collect();
+    if let Err(e) = lock_for_write(&mut tx, p.vault_id, &ids).await {
+        return map_err(e);
+    }
+
     if !input.new_edits {
         let mut parsed = Vec::with_capacity(input.docs.len());
         let mut errors = Vec::new();
@@ -555,18 +568,19 @@ async fn post_bulk_docs(
             }
         }
         if !parsed.is_empty() {
+            let before = match winner_revs(&mut tx, &p, &ids).await {
+                Ok(b) => b,
+                Err(e) => return map_err(e),
+            };
             if let Err(e) = bulk_insert_replicated(&mut tx, &p, &parsed).await {
                 return map_err(e);
             }
-            for item in &parsed {
-                crate::modules::couchdb::projection::try_project_in_savepoint(
-                    &mut tx, &p, &item.id, &item.rev,
-                )
-                .await;
+            if let Err(e) = project_couch_writes(&mut tx, &p, &ids, &before).await {
+                return map_err(e);
             }
         }
-        if let Err(e) = tx.commit().await {
-            return map_err(e.into());
+        if let Err(e) = commit_checked(tx).await {
+            return map_err(e);
         }
         // Standard CouchDB returns [] (or only per-item errors) for new_edits=false
         return (StatusCode::CREATED, Json(Value::Array(errors))).into_response();
@@ -574,7 +588,11 @@ async fn post_bulk_docs(
 
     // new_edits = true: per-item ok/conflict results
     let mut out = Vec::with_capacity(input.docs.len());
-    let mut committed_pairs: Vec<(String, String)> = Vec::new();
+    let mut written: Vec<String> = Vec::new();
+    let before = match winner_revs(&mut tx, &p, &ids).await {
+        Ok(b) => b,
+        Err(e) => return map_err(e),
+    };
     for raw in input.docs {
         let Some(mut obj) = raw.as_object().cloned() else {
             out.push(
@@ -595,38 +613,56 @@ async fn post_bulk_docs(
             .unwrap_or(false);
         obj.remove("_revisions");
 
-        match put_new_edit(
-            &mut tx,
-            &p,
-            &id,
-            expected_rev.as_deref(),
-            deleted,
-            Value::Object(obj),
-        )
-        .await
-        {
-            Ok(res) => {
-                committed_pairs.push((res.id.clone(), res.rev.clone()));
+        match put_item(&mut tx, &p, &id, expected_rev.as_deref(), deleted, obj).await {
+            Ok(Ok(res)) => {
+                written.push(res.id.clone());
                 out.push(json!({ "ok": true, "id": res.id, "rev": res.rev }));
             }
-            Err(e) => {
-                let err_code = if e.0 == StatusCode::CONFLICT {
-                    "conflict"
-                } else {
-                    "bad_request"
+            Ok(Err(e)) => {
+                let err_code = match e.0 {
+                    StatusCode::CONFLICT => "conflict",
+                    s if s.is_server_error() => "internal_server_error",
+                    _ => "bad_request",
                 };
                 out.push(json!({ "id": id, "error": err_code, "reason": e.1 }));
             }
+            Err(e) => return map_err(e),
         }
     }
 
-    for (cid, crev) in &committed_pairs {
-        crate::modules::couchdb::projection::try_project_in_savepoint(&mut tx, &p, cid, crev).await;
+    if let Err(e) = project_couch_writes(&mut tx, &p, &written, &before).await {
+        return map_err(e);
     }
-    if let Err(e) = tx.commit().await {
-        return map_err(e.into());
+    if let Err(e) = commit_checked(tx).await {
+        return map_err(e);
     }
     (StatusCode::CREATED, Json(Value::Array(out))).into_response()
+}
+
+/// One document of a `new_edits=true` batch in its own SAVEPOINT, so a failed statement
+/// cannot take the already accepted documents down with it. The outer `Err` means the
+/// transaction is unusable.
+async fn put_item(
+    tx: &mut crate::platform::Tx,
+    p: &SyncPrincipal,
+    id: &str,
+    expected_rev: Option<&str>,
+    deleted: bool,
+    body: Map<String, Value>,
+) -> Result<Result<PutResult, Error>, Error> {
+    sqlx::query("SAVEPOINT couch_put")
+        .execute(&mut **tx)
+        .await?;
+    let outcome = put_new_edit(tx, p, id, expected_rev, deleted, Value::Object(body)).await;
+    if outcome.is_err() {
+        sqlx::query("ROLLBACK TO SAVEPOINT couch_put")
+            .execute(&mut **tx)
+            .await?;
+    }
+    sqlx::query("RELEASE SAVEPOINT couch_put")
+        .execute(&mut **tx)
+        .await?;
+    Ok(outcome)
 }
 
 #[derive(Deserialize)]
@@ -1051,6 +1087,15 @@ async fn put_document(
         Err(r) => return r,
     };
 
+    let ids = [doc_id.clone()];
+    if let Err(e) = lock_for_write(&mut tx, p.vault_id, &ids).await {
+        return map_err(e);
+    }
+    let before = match winner_revs(&mut tx, &p, &ids).await {
+        Ok(b) => b,
+        Err(e) => return map_err(e),
+    };
+
     if q.new_edits == Some(false) {
         let mut obj = match body.as_object() {
             Some(o) => o.clone(),
@@ -1071,11 +1116,11 @@ async fn put_document(
         if let Err(e) = bulk_insert_replicated(&mut tx, &p, &[parsed]).await {
             return map_err(e);
         }
-        let _ =
-            crate::modules::couchdb::projection::on_couch_doc_committed(&mut tx, &p, &doc_id, &rev)
-                .await;
-        if let Err(e) = tx.commit().await {
-            return map_err(e.into());
+        if let Err(e) = project_couch_writes(&mut tx, &p, &ids, &before).await {
+            return map_err(e);
+        }
+        if let Err(e) = commit_checked(tx).await {
+            return map_err(e);
         }
         return (
             StatusCode::CREATED,
@@ -1115,12 +1160,11 @@ async fn put_document(
         Ok(r) => r,
         Err(e) => return map_err(e),
     };
-    crate::modules::couchdb::projection::try_project_in_savepoint(
-        &mut tx, &p, &saved.id, &saved.rev,
-    )
-    .await;
-    if let Err(e) = tx.commit().await {
-        return map_err(e.into());
+    if let Err(e) = project_couch_writes(&mut tx, &p, &ids, &before).await {
+        return map_err(e);
+    }
+    if let Err(e) = commit_checked(tx).await {
+        return map_err(e);
     }
     (
         StatusCode::CREATED,
@@ -1159,6 +1203,14 @@ async fn delete_document(
             "Document update conflict.",
         );
     };
+    let ids = [doc_id.clone()];
+    if let Err(e) = lock_for_write(&mut tx, p.vault_id, &ids).await {
+        return map_err(e);
+    }
+    let before = match winner_revs(&mut tx, &p, &ids).await {
+        Ok(b) => b,
+        Err(e) => return map_err(e),
+    };
     let saved = match put_new_edit(
         &mut tx,
         &p,
@@ -1172,12 +1224,11 @@ async fn delete_document(
         Ok(r) => r,
         Err(e) => return map_err(e),
     };
-    crate::modules::couchdb::projection::try_project_in_savepoint(
-        &mut tx, &p, &saved.id, &saved.rev,
-    )
-    .await;
-    if let Err(e) = tx.commit().await {
-        return map_err(e.into());
+    if let Err(e) = project_couch_writes(&mut tx, &p, &ids, &before).await {
+        return map_err(e);
+    }
+    if let Err(e) = commit_checked(tx).await {
+        return map_err(e);
     }
     Json(json!({ "ok": true, "id": saved.id, "rev": saved.rev })).into_response()
 }
