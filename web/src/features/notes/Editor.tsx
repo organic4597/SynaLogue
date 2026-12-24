@@ -181,6 +181,7 @@ type LeaseStatus = 'none' | 'acquiring' | 'active' | 'idle_released' | 'error' |
 type SaveStatus = 'saved' | 'dirty' | 'saving' | 'error' | 'proposal_pending';
 type ViewMode = 'edit' | 'split' | 'preview';
 type SidebarTab = 'active' | 'shared' | 'trash';
+const TRASHED_NOTICE = '문서를 휴지통으로 이동했습니다.';
 
 const HEARTBEAT_MS = 18_000;
 const IDLE_RELEASE_MS = 10 * 60 * 1000;
@@ -1326,11 +1327,13 @@ export default function Editor({ me }: { me: Me }) {
   const loadedBodiesRef = useRef<Map<string, { version: number; body: string }>>(new Map());
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  // 방금 휴지통으로 옮긴 문서. 그 알림이 떠 있는 동안만 되돌릴 수 있다.
+  const [trashUndo, setTrashUndo] = useState<Note | null>(null);
   useEffect(() => {
     if (!notice) return;
-    const timer = window.setTimeout(() => setNotice(null), 5000);
+    const timer = window.setTimeout(() => setNotice(null), notice === TRASHED_NOTICE ? 8000 : 5000);
     return () => window.clearTimeout(timer);
-  }, [notice]);
+  }, [notice, trashUndo]);
 
   const [viewMode, setViewMode] = useState<ViewMode>(
     me.preferences?.editor_mode === 'split' ? 'split' : 'edit',
@@ -3046,6 +3049,8 @@ export default function Editor({ me }: { me: Me }) {
     }
   }, [selectedNote, title, editorEditable]);
 
+  const titleMissing = editorEditable && !title.trim();
+
   const handleTitleChange = (nextTitle: string) => {
     titleRef.current = nextTitle;
     setTitle(nextTitle);
@@ -3146,7 +3151,8 @@ export default function Editor({ me }: { me: Me }) {
         await releaseLeaseApi(note.id, held);
       }
       await api(`/notes/${encodeURIComponent(note.id)}/trash`, 'POST', { trashed });
-      setNotice(trashed ? '문서를 휴지통으로 이동했습니다.' : '문서를 휴지통에서 복원했습니다.');
+      setTrashUndo(trashed ? { ...note } : null);
+      setNotice(trashed ? TRASHED_NOTICE : '문서를 휴지통에서 복원했습니다.');
       await load();
       if (!trashed) {
         setSidebarTab('active');
@@ -3860,6 +3866,11 @@ export default function Editor({ me }: { me: Me }) {
             {notice && (
               <div role="status" aria-live="polite" className="workspace-toast">
                 <span>{notice}</span>
+                {notice === TRASHED_NOTICE && trashUndo && (
+                  <button type="button" onClick={() => void handleToggleTrash(trashUndo, false)}>
+                    실행 취소
+                  </button>
+                )}
                 <button type="button" onClick={() => setNotice(null)} aria-label="알림 닫기">
                   <X size={14} aria-hidden="true" />
                 </button>
@@ -4778,7 +4789,19 @@ export default function Editor({ me }: { me: Me }) {
                     readOnly={!editorEditable}
                     aria-label="문서 제목"
                     placeholder="제목 없음"
+                    aria-invalid={titleMissing || undefined}
+                    aria-describedby={titleMissing ? 'writing-title-error' : undefined}
                   />
+                  {titleMissing && selectedNote && (
+                    <div className="writing-title-error">
+                      <span id="writing-title-error" className="danger">
+                        제목이 비어 있습니다. 본문은 이전 제목 “{selectedNote.title}”(으)로 저장합니다.
+                      </span>
+                      <button type="button" onClick={() => handleTitleChange(selectedNote.title)}>
+                        이전 제목 되돌리기
+                      </button>
+                    </div>
+                  )}
                   <div
                     ref={editorHostRef}
                     aria-label="마크다운 편집기"
