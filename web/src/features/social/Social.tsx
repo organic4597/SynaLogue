@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import { api, type Me } from '../../lib/api';
+import { safeDecode } from '../../lib/safeDecode';
 
 type Tab = 'conversations' | 'friends' | 'blocks';
 
@@ -405,7 +406,7 @@ export default function Social({ me }: { me: Me }) {
 
   const lastAppliedHashRef = useRef<string | null>(null);
   const applyConversationTarget = useCallback((convList: ConversationItem[]) => {
-    const raw = decodeURIComponent(location.hash.slice(1));
+    const raw = safeDecode(location.hash.slice(1));
     if (lastAppliedHashRef.current === raw) return;
     const [pathPart, queryPart = ''] = raw.split('?');
     if (!pathPart.startsWith('대화')) return;
@@ -825,10 +826,12 @@ export default function Social({ me }: { me: Me }) {
         'POST',
         { user_ids: inviteFriendIds },
       );
-      setInviteFriendIds([]);
-      setShowInvite(false);
-      setConfirmedVersion(res.conversation.audience_version);
-      setPendingConfirm(null);
+      if (selectedConvRef.current === selectedConv.id) {
+        setInviteFriendIds([]);
+        setShowInvite(false);
+        setConfirmedVersion(res.conversation.audience_version);
+        setPendingConfirm(null);
+      }
       setNotice('친구를 대화에 초대했습니다.');
       await syncConversationDetail(selectedConv.id, false, true);
       await loadSocialLists(true);
@@ -882,8 +885,10 @@ export default function Social({ me }: { me: Me }) {
         `/social/conversations/${selectedConv.id}/rejoin`,
         'POST',
       );
-      setConfirmedVersion(res.conversation.audience_version);
-      setPendingConfirm(null);
+      if (selectedConvRef.current === selectedConv.id) {
+        setConfirmedVersion(res.conversation.audience_version);
+        setPendingConfirm(null);
+      }
       setNotice(
         selectedConv.my_status === 'invited'
           ? `그룹 초대를 수락했습니다. (#${res.conversation.my_join_seq} 이후 새 메시지부터 표시됩니다.)`
@@ -900,6 +905,9 @@ export default function Social({ me }: { me: Me }) {
 
   const transmitMessage = async (body: string, clientMsgId: string, expectedVersion: number) => {
     if (!selectedConv) return;
+    // 응답이 오기 전에 다른 대화로 옮길 수 있다. 결과는 보낸 대화에만 반영한다.
+    const convId = selectedConv.id;
+    const stillOpen = () => selectedConvRef.current === convId;
     setError(null);
     setBusyAction('send');
     try {
@@ -907,27 +915,35 @@ export default function Social({ me }: { me: Me }) {
         message: MessageItem;
         deduplicated: boolean;
         audience_version: number;
-      }>(`/social/conversations/${selectedConv.id}/messages`, 'POST', {
+      }>(`/social/conversations/${convId}/messages`, 'POST', {
         body,
         client_msg_id: clientMsgId,
         expected_audience_version: expectedVersion,
       });
-      forceBottomRef.current = true;
-      stickToBottomRef.current = true;
-      setMessages((prev) => mergeMessages(prev, [res.message]));
-      lastSeqRef.current = Math.max(lastSeqRef.current, res.message.seq);
-      setConfirmedVersion(res.audience_version);
-      confirmedVersionRef.current = res.audience_version;
-      setPendingConfirm(null);
-      setDraftBody('');
-      draftBodyRef.current = '';
-      draftsByConversationRef.current[selectedConv.id] = '';
-      writeStoredDrafts(me.id, draftsByConversationRef.current);
+      // 보낸 글만 초안에서 지운다. 그사이 더 쓴 내용은 남긴다.
+      const sentDraft = (draftsByConversationRef.current[convId] ?? '').trim() === body;
+      if (sentDraft) {
+        draftsByConversationRef.current[convId] = '';
+        writeStoredDrafts(me.id, draftsByConversationRef.current);
+      }
       if (pendingRetryRef.current?.clientMsgId === clientMsgId) {
         pendingRetryRef.current = null;
       }
-      setDraftClientMsgId(makeClientMsgId());
-      requestAnimationFrame(() => messageInputRef.current?.focus());
+      if (stillOpen()) {
+        forceBottomRef.current = true;
+        stickToBottomRef.current = true;
+        setMessages((prev) => mergeMessages(prev, [res.message]));
+        lastSeqRef.current = Math.max(lastSeqRef.current, res.message.seq);
+        setConfirmedVersion(res.audience_version);
+        confirmedVersionRef.current = res.audience_version;
+        setPendingConfirm(null);
+        if (sentDraft) {
+          setDraftBody('');
+          draftBodyRef.current = '';
+        }
+        setDraftClientMsgId(makeClientMsgId());
+        requestAnimationFrame(() => messageInputRef.current?.focus());
+      }
       if (res.deduplicated) {
         setNotice('이미 전송된 중복 요청이 안전하게 처리되었습니다.');
       }
@@ -935,9 +951,9 @@ export default function Social({ me }: { me: Me }) {
     } catch (e) {
       const networkFailure = isNetworkFailure(e);
       const msg = friendlyError(e, '메시지 전송에 실패했습니다.');
-      if (networkFailure && selectedConv) {
+      if (networkFailure) {
         pendingRetryRef.current = {
-          convId: selectedConv.id,
+          convId,
           body,
           clientMsgId,
           expectedVersion,
@@ -946,10 +962,14 @@ export default function Social({ me }: { me: Me }) {
       if (msg.includes('참여자가 변경')) {
         try {
           const detail = await api<{ conversation: ConversationItem }>(
-            `/social/conversations/${selectedConv.id}`,
+            `/social/conversations/${convId}`,
           );
           const fresh = detail.conversation;
           setConversations((prev) => prev.map((c) => (c.id === fresh.id ? fresh : c)));
+          if (!stillOpen()) {
+            setError('이전 대화의 참여자가 변경되어 메시지를 보내지 않았습니다. 그 대화의 입력창에 남아 있습니다.');
+            return;
+          }
           setPendingConfirm({
             previousVersion: expectedVersion,
             latestVersion: fresh.audience_version,
@@ -961,7 +981,7 @@ export default function Social({ me }: { me: Me }) {
           setError(msg);
         }
       } else {
-        setError(msg);
+        setError(stillOpen() ? msg : `이전 대화에 보내지 못했습니다: ${msg}`);
       }
     } finally {
       setBusyAction(null);
