@@ -193,6 +193,11 @@ export default function Social({ me }: { me: Me }) {
   const [tab, setTab] = useState<Tab>('conversations');
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(null), 5000);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
   const [loading, setLoading] = useState<boolean>(true);
   const [busyAction, setBusyAction] = useState<string | null>(null);
 
@@ -227,6 +232,13 @@ export default function Social({ me }: { me: Me }) {
   const [showNewGroup, setShowNewGroup] = useState<boolean>(false);
   const [groupTitle, setGroupTitle] = useState<string>('');
   const [groupFriendIds, setGroupFriendIds] = useState<string[]>([]);
+
+  useEffect(() => {
+    if (!showNewGroup) {
+      setGroupTitle('');
+      setGroupFriendIds([]);
+    }
+  }, [showNewGroup]);
 
   const [showInvite, setShowInvite] = useState<boolean>(false);
   const [inviteFriendIds, setInviteFriendIds] = useState<string[]>([]);
@@ -710,7 +722,7 @@ export default function Social({ me }: { me: Me }) {
     setBusyAction(`unblock-${userId}`);
     try {
       await api(`/social/blocks/${userId}`, 'DELETE');
-      setNotice('차단을 해제했습니다.');
+      setNotice('차단을 해제했습니다. 다시 대화하려면 친구 요청을 다시 보내야 합니다.');
       await loadSocialLists(true);
     } catch (e) {
       setError(e instanceof Error ? e.message : '차단 해제에 실패했습니다.');
@@ -1035,22 +1047,26 @@ export default function Social({ me }: { me: Me }) {
                       setSelectedConvId(conv.id);
                     }}
                   >
-                    <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
-                      <strong>{conversationName(conv)}</strong>
-                      <span className="muted">
-                        {conv.kind === 'direct' ? '1:1' : `그룹 ${conv.members.length || ''}`}
+                    <div className="row social-conversation-row">
+                      <strong className="social-conversation-title">{conversationName(conv)}</strong>
+                      <span className="muted social-conversation-meta">
+                        {conv.my_status === 'left' && conv.kind === 'group'
+                          ? '나간 그룹'
+                          : conv.kind === 'direct'
+                            ? '1:1'
+                            : `그룹 · ${conv.members.length || 0}명`}
                         {conv.my_status === 'invited'
                           ? ' · 초대됨'
-                          : conv.my_status === 'left'
+                          : conv.my_status === 'left' && conv.kind === 'direct'
                             ? ' · 나감'
                             : ''}
                       </span>
                     </div>
-                    <span className="muted" style={{ fontSize: '0.85em' }}>
+                    <span className="muted social-conversation-preview" style={{ fontSize: '0.85em' }}>
                       {conv.my_status === 'invited'
                         ? '그룹 초대 대기 중 (수락 필요)'
                         : conv.my_status === 'left'
-                          ? (conv.kind === 'group' ? '나간 그룹 대화 (재초대 필요)' : '나간 대화 (다시 참여 가능)')
+                          ? (conv.kind === 'group' ? '나간 그룹 대화 · 새 초대가 필요합니다.' : '나간 대화 (다시 참여 가능)')
                         : conv.last_message
                           ? `${conv.last_message.sender_display_name}: ${conv.last_message.body.slice(0, 32)}`
                           : '표시할 메시지가 없습니다.'}
@@ -1196,9 +1212,16 @@ export default function Social({ me }: { me: Me }) {
               <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
                 <div className="row" style={{ alignItems: 'center' }}>
                   <h3>{conversationName(selectedConv)}</h3>
-                  <span className="muted">
-                    {selectedConv.kind === 'direct' ? '1:1 대화' : '그룹 대화'} · 참여자{' '}
-                    {selectedConv.members.length}명
+                  <span className="muted social-conversation-subtitle">
+                    {selectedConv.my_status === 'left'
+                      ? selectedConv.kind === 'group'
+                        ? '나간 그룹'
+                        : '나간 1:1 대화'
+                      : selectedConv.my_status === 'invited'
+                        ? selectedConv.kind === 'group'
+                          ? '그룹 초대 대기 중'
+                          : '1:1 초대 대기 중'
+                        : `${selectedConv.kind === 'direct' ? '1:1 대화' : '그룹 대화'} · 참여자 ${selectedConv.members.length}명`}
                   </span>
                 </div>
                 <div className="row">
@@ -1233,16 +1256,16 @@ export default function Social({ me }: { me: Me }) {
                     >
                       <LogOut size={14} /> {selectedConv.my_status === 'invited' ? '초대 거절' : '나가기'}
                     </button>
-                  ) : (
+                  ) : selectedConv.kind === 'direct' ? (
                     <button
                       type="button"
                       className="primary"
-                      disabled={busyAction === 'rejoin' || selectedConv.kind === 'group'}
+                      disabled={busyAction === 'rejoin'}
                       onClick={() => void handleRejoinConversation()}
                     >
-                      <LogIn size={14} /> {selectedConv.kind === 'group' ? '재초대 필요' : '다시 참여'}
+                      <LogIn size={14} /> 다시 참여
                     </button>
-                  )}
+                  ) : null}
                 </div>
               </div>
 
@@ -1273,7 +1296,10 @@ export default function Social({ me }: { me: Me }) {
 
               {showInvite && selectedConv.kind === 'group' && selectedConv.my_status === 'active' && (
                 <form className="panel stack" onSubmit={handleInviteMembers}>
-                  <strong>그룹에 수락된 친구 초대</strong>
+                  <strong>그룹에 초대할 친구</strong>
+                  <span className="muted" style={{ fontSize: '0.8rem' }}>
+                    이미 참여 중인 친구는 제외됩니다.
+                  </span>
                   {invitableFriends.length === 0 ? (
                     <p className="muted">추가로 초대할 수 있는 친구가 없습니다.</p>
                   ) : (
@@ -1379,7 +1405,7 @@ export default function Social({ me }: { me: Me }) {
                             <strong>
                               {m.sender_display_name} <span className="muted">@{m.sender_username}</span>
                             </strong>
-                            <span className="muted" style={{ fontSize: '0.82em' }}>
+                            <span className="muted social-message-meta">
                               #{m.seq} · {formatTime(m.created_at)}
                             </span>
                           </div>
@@ -1451,11 +1477,28 @@ export default function Social({ me }: { me: Me }) {
                       aria-label="메시지 입력"
                       placeholder="메시지를 입력하세요..."
                       onChange={(e) => updateDraftBody(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (
+                          e.key === 'Enter' &&
+                          (e.ctrlKey || e.metaKey) &&
+                          !e.nativeEvent.isComposing
+                        ) {
+                          e.preventDefault();
+                          if (
+                            !busyAction &&
+                            !messagesLoading &&
+                            !directUnavailable &&
+                            draftBody.trim()
+                          ) {
+                            e.currentTarget.form?.requestSubmit();
+                          }
+                        }
+                      }}
                     />
                   </label>
                   <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
                     <span className="row muted" style={{ fontSize: '0.8em', gap: '0.6rem' }}>
-                      <span>3초마다 새 메시지 확인</span>
+                      <span>3초마다 새 메시지 확인 · Ctrl+Enter 전송</span>
                       <span aria-live="polite">{draftBody.length}/4000</span>
                     </span>
                     <button
@@ -1673,6 +1716,10 @@ export default function Social({ me }: { me: Me }) {
               }}
             >
               <h3>사용자 차단</h3>
+              <p className="muted social-policy-copy" style={{ margin: 0 }}>
+                차단하면 친구 관계와 대기 중인 친구 요청이 정리되며 1:1 대화 및 요청이 제한됩니다.
+                해제 후 다시 대화하려면 친구 요청을 다시 보내야 합니다.
+              </p>
               <div className="row">
                 <input
                   type="text"
@@ -1712,7 +1759,12 @@ export default function Social({ me }: { me: Me }) {
             <div className="panel stack">
               <h3>차단 목록 ({blocks.length})</h3>
               {blocks.length === 0 ? (
-                <p className="muted">차단한 사용자가 없습니다.</p>
+                <div className="stack" style={{ alignItems: 'flex-start', gap: 8 }}>
+                  <p className="muted" style={{ margin: 0 }}>차단한 사용자가 없습니다.</p>
+                  <button type="button" onClick={() => setTab('friends')}>
+                    친구 목록 보기
+                  </button>
+                </div>
               ) : (
                 blocks.map((b) => (
                   <div key={b.user_id} className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>

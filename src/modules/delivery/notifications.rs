@@ -54,7 +54,7 @@ async fn list_notifications(
     let kind = parse_optional_kind(q.kind.as_deref())?;
     let unread_only = q.unread_only.unwrap_or(false);
     let include_muted = q.include_muted.unwrap_or(false);
-    let limit = q.limit.unwrap_or(50).clamp(1, 100);
+    let limit = q.limit.unwrap_or(50).clamp(1, 200);
 
     let (mut tx, _uid) = auth(&a, &h).await?;
 
