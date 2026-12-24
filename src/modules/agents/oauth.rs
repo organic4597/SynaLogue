@@ -5,14 +5,15 @@ use axum::http::HeaderMap;
 use axum::response::Redirect;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use reqwest::Url;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::platform::{
-    App, Error, Tx, auth, bad, conflict, digest, forbidden, missing, resolve_public_origin,
-    unauthorized,
+    App, Error, Tx, auth, bad, conflict, digest, effective_scopes, forbidden, missing,
+    resolve_public_origin, unauthorized,
 };
 
 use super::registry::{ALLOWED_SCOPES, gen_secret, validate_scopes};
@@ -74,7 +75,16 @@ pub(super) struct OAuthTokenIn {
     refresh_token: Option<String>,
 }
 
-type RefreshTokenRow = (Uuid, Uuid, Uuid, Uuid, bool, bool, bool);
+type RefreshTokenRow = (
+    Uuid,
+    Uuid,
+    Uuid,
+    Uuid,
+    bool,
+    bool,
+    bool,
+    Option<Vec<String>>,
+);
 type OAuthCodeRow = (
     Uuid,
     Uuid,
@@ -89,23 +99,46 @@ async fn issue_token_pair(
     agent_session_id: Uuid,
     owner_user_id: Uuid,
     family_id: Uuid,
+    scopes: Option<&[String]>,
 ) -> Result<(String, String), Error> {
     let access_token = gen_secret("syna_agt_");
     let refresh_token = gen_secret("syna_rft_");
     sqlx::query(
         "INSERT INTO app.agent_tokens
            (agent_session_id, owner_user_id, family_id, access_hash, refresh_hash,
-            access_expires_at, refresh_expires_at)
-         VALUES ($1, $2, $3, $4, $5, now() + interval '1 hour', now() + interval '30 days')",
+            access_expires_at, refresh_expires_at, scopes)
+         VALUES ($1, $2, $3, $4, $5, now() + interval '1 hour', now() + interval '30 days', $6)",
     )
     .bind(agent_session_id)
     .bind(owner_user_id)
     .bind(family_id)
     .bind(digest(&access_token))
     .bind(digest(&refresh_token))
+    .bind(scopes)
     .execute(&mut **tx)
     .await?;
     Ok((access_token, refresh_token))
+}
+
+/// HTTPS, or plain HTTP to exactly a loopback host. The URL is parsed rather than
+/// prefix-matched so that lookalike hosts and userinfo cannot redirect the code.
+fn is_allowed_redirect_uri(uri: &str) -> bool {
+    // Parsers silently drop or reinterpret these, so what was validated could differ.
+    if uri.len() > 2000 || uri.contains(|c: char| c.is_whitespace() || c.is_control() || c == '\\')
+    {
+        return false;
+    }
+    // Without "//" a browser may treat the value as a relative reference.
+    if !(uri.starts_with("https://") || uri.starts_with("http://")) {
+        return false;
+    }
+    let Ok(url) = Url::parse(uri) else {
+        return false;
+    };
+    if !url.username().is_empty() || url.password().is_some() || url.fragment().is_some() {
+        return false;
+    }
+    url.scheme() == "https" || matches!(url.host_str(), Some("127.0.0.1" | "[::1]" | "localhost"))
 }
 
 fn verify_pkce_s256(verifier: &str, expected_challenge: &str) -> bool {
@@ -191,10 +224,7 @@ pub(super) async fn approve_oauth_pkce(
         return Err(bad("client_id가 올바르지 않습니다."));
     }
     let redirect_uri = x.redirect_uri.trim();
-    if !(redirect_uri.starts_with("https://")
-        || redirect_uri.starts_with("http://127.0.0.1")
-        || redirect_uri.starts_with("http://localhost"))
-    {
+    if !is_allowed_redirect_uri(redirect_uri) {
         return Err(bad("redirect_uri는 HTTPS 또는 localhost여야 합니다."));
     }
     if x.code_challenge_method.as_deref().unwrap_or("S256") != "S256" {
@@ -361,7 +391,7 @@ pub(super) async fn exchange_enrollment(
 
     let family_id = Uuid::now_v7();
     let (access_token, refresh_token) =
-        issue_token_pair(&mut tx, agent_id, owner_uid, family_id).await?;
+        issue_token_pair(&mut tx, agent_id, owner_uid, family_id, None).await?;
     let instance_id: Option<Uuid> = sqlx::query_scalar("SELECT app.server_instance_id()")
         .fetch_one(&mut *tx)
         .await?;
@@ -399,7 +429,8 @@ async fn do_refresh_token(a: &App, raw_refresh: &str) -> Result<Value, Error> {
         "SELECT id, agent_session_id, owner_user_id, family_id,
                 (rotated_at IS NOT NULL),
                 (revoked_at IS NOT NULL),
-                (refresh_expires_at <= now())
+                (refresh_expires_at <= now()),
+                scopes
          FROM app.agent_tokens
          WHERE refresh_hash = $1
          FOR UPDATE",
@@ -408,8 +439,16 @@ async fn do_refresh_token(a: &App, raw_refresh: &str) -> Result<Value, Error> {
     .fetch_optional(&mut *tx)
     .await?;
 
-    let Some((token_id, agent_id, owner_uid, family_id, already_rotated, tok_revoked, is_expired)) =
-        row
+    let Some((
+        token_id,
+        agent_id,
+        owner_uid,
+        family_id,
+        already_rotated,
+        tok_revoked,
+        is_expired,
+        granted,
+    )) = row
     else {
         return Err(unauthorized());
     };
@@ -500,11 +539,12 @@ async fn do_refresh_token(a: &App, raw_refresh: &str) -> Result<Value, Error> {
         .await?;
 
     let (access_token, refresh_token) =
-        issue_token_pair(&mut tx, agent_id, owner_uid, family_id).await?;
+        issue_token_pair(&mut tx, agent_id, owner_uid, family_id, granted.as_deref()).await?;
     let instance_id: Option<Uuid> = sqlx::query_scalar("SELECT app.server_instance_id()")
         .fetch_one(&mut *tx)
         .await?;
     tx.commit().await?;
+    let scopes = effective_scopes(scopes, granted.as_deref());
 
     Ok(json!({
         "token_type": "Bearer",
@@ -667,8 +707,8 @@ pub(super) async fn oauth_token(
                 .execute(&mut *tx)
                 .await?;
 
-            let active: Option<Uuid> = sqlx::query_scalar(
-                "SELECT s.server_id
+            let active: Option<(Uuid, Vec<String>)> = sqlx::query_as(
+                "SELECT s.server_id, s.scopes
                  FROM app.agent_sessions s
                  JOIN app.users u ON u.id = s.owner_user_id
                  WHERE s.id = $1 AND s.owner_user_id = $2 AND s.revoked_at IS NULL AND u.state = 'active'",
@@ -677,7 +717,7 @@ pub(super) async fn oauth_token(
             .bind(owner_uid)
             .fetch_optional(&mut *tx)
             .await?;
-            let Some(server_id) = active else {
+            let Some((server_id, session_scopes)) = active else {
                 return Err(unauthorized());
             };
 
@@ -697,7 +737,7 @@ pub(super) async fn oauth_token(
 
             let family_id = Uuid::now_v7();
             let (access_token, refresh_token) =
-                issue_token_pair(&mut tx, agent_id, owner_uid, family_id).await?;
+                issue_token_pair(&mut tx, agent_id, owner_uid, family_id, Some(&scopes)).await?;
             let instance_id: Option<Uuid> = sqlx::query_scalar("SELECT app.server_instance_id()")
                 .fetch_one(&mut *tx)
                 .await?;
@@ -716,7 +756,7 @@ pub(super) async fn oauth_token(
                 "access_token": access_token,
                 "refresh_token": refresh_token,
                 "expires_in": 3600,
-                "scope": scopes.join(" "),
+                "scope": effective_scopes(session_scopes, Some(&scopes)).join(" "),
                 "agent_id": agent_id,
                 "server_id": server_id,
                 "server_instance_id": instance_id,

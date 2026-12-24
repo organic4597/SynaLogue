@@ -544,7 +544,7 @@ async fn dispatch_tool(
 
         "poll_queue" => {
             let limit = args.get("limit").and_then(Value::as_i64).unwrap_or(20);
-            let items = poll_queue_inner(tx, agent.session_id, limit).await?;
+            let items = poll_queue_inner(tx, agent, limit).await?;
             json!({ "agent_id": agent.session_id, "items": items })
         }
 

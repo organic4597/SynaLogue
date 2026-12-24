@@ -64,6 +64,17 @@ type AgentSessionRow = (
     Vec<Uuid>,
 );
 
+/// What a token may do: the agent session scopes, narrowed to the consented ones.
+pub(crate) fn effective_scopes(
+    mut session: Vec<String>,
+    granted: Option<&[String]>,
+) -> Vec<String> {
+    if let Some(granted) = granted {
+        session.retain(|s| granted.contains(s));
+    }
+    session
+}
+
 pub(crate) fn bearer_token(h: &HeaderMap) -> Option<&str> {
     let raw = h.get("authorization")?.to_str().ok()?;
     let token = raw
@@ -116,8 +127,8 @@ pub(crate) async fn auth_agent(a: &App, h: &HeaderMap) -> Result<(Tx, Actor), Er
     let mut tx = a.pool.begin().await?;
 
     // Step 1: Look up token in server-only table before setting user_id GUC.
-    let tok_row: Option<(Uuid, Uuid)> = sqlx::query_as(
-        "SELECT agent_session_id, owner_user_id
+    let tok_row: Option<(Uuid, Uuid, Option<Vec<String>>)> = sqlx::query_as(
+        "SELECT agent_session_id, owner_user_id, scopes
          FROM app.agent_tokens
          WHERE access_hash = $1
            AND revoked_at IS NULL
@@ -127,7 +138,7 @@ pub(crate) async fn auth_agent(a: &App, h: &HeaderMap) -> Result<(Tx, Actor), Er
     .fetch_optional(&mut *tx)
     .await?;
 
-    let (session_id, owner_user_id) = tok_row.ok_or_else(unauthorized)?;
+    let (session_id, owner_user_id, granted) = tok_row.ok_or_else(unauthorized)?;
 
     // Step 2: Set RLS context to the owning user so every subsequent query runs under full RLS.
     sqlx::query(
@@ -212,7 +223,7 @@ pub(crate) async fn auth_agent(a: &App, h: &HeaderMap) -> Result<(Tx, Actor), Er
                 name,
                 role,
                 origin_label,
-                scopes,
+                scopes: effective_scopes(scopes, granted.as_deref()),
                 allowed_project_ids,
                 allowed_note_ids,
             }),

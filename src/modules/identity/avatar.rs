@@ -481,11 +481,14 @@ pub(super) async fn get_avatar(
     Path(target_uid): Path<Uuid>,
 ) -> Result<Response, Error> {
     let (mut tx, _uid) = auth(&a, &h).await?;
-    let row: Option<(String, String, Vec<u8>)> =
-        sqlx::query_as("SELECT mime_type, sha256, data FROM app.user_avatars WHERE user_id = $1")
-            .bind(target_uid)
-            .fetch_optional(&mut *tx)
-            .await?;
+    let row: Option<(String, String, Vec<u8>)> = sqlx::query_as(
+        "SELECT v.mime_type, v.sha256, v.data FROM app.user_avatars v
+               JOIN app.users u ON u.id = v.user_id AND u.state <> 'deleted'
+              WHERE v.user_id = $1",
+    )
+    .bind(target_uid)
+    .fetch_optional(&mut *tx)
+    .await?;
     tx.commit().await?;
 
     let Some((mime_type, sha256, data)) = row else {
