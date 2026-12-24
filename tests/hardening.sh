@@ -88,6 +88,9 @@ INSERT INTO app.signup_invites (code_hash, max_uses, expires_at, created_by) VAL
 INSERT INTO app.social_friendships (user_low, user_high) VALUES
   ('00000000-0000-7000-8000-000000000001', '00000000-0000-7000-8000-000000000002');
 
+INSERT INTO app.user_presence (user_id, mode, last_seen_at) VALUES
+  ('00000000-0000-7000-8000-000000000001', 'away', now());
+
 INSERT INTO app.social_friend_requests (sender_id, recipient_id, status) VALUES
   ('00000000-0000-7000-8000-000000000001', '00000000-0000-7000-8000-000000000002', 'pending');
 
@@ -137,6 +140,7 @@ DECLARE
     'app.users',
     'app.user_profiles',
     'app.user_storage_quotas',
+    'app.user_presence',
     'app.oauth_identities',
     'app.oauth_states',
     'app.signup_invites',
@@ -181,6 +185,7 @@ DECLARE
     'app.users',
     'app.user_profiles',
     'app.user_storage_quotas',
+    'app.user_presence',
     'app.oauth_identities',
     'app.social_friendships',
     'app.social_friend_requests',
@@ -253,6 +258,8 @@ BEGIN
         $sql$INSERT INTO app.user_profiles (user_id, username, display_name) VALUES ('00000000-0000-7000-8000-000000000001', 'forged_user', 'Forged User')$sql$),
       ('app.user_storage_quotas',
         $sql$INSERT INTO app.user_storage_quotas (user_id, quota_bytes, used_bytes, reserved_bytes) VALUES ('00000000-0000-7000-8000-000000000001', 2000000000, 0, 0)$sql$),
+      ('app.user_presence',
+        $sql$INSERT INTO app.user_presence (user_id, mode, last_seen_at) VALUES ('00000000-0000-7000-8000-000000000001', 'online', now())$sql$),
       ('app.oauth_identities',
         $sql$INSERT INTO app.oauth_identities (user_id, provider, provider_subject, email, email_verified) VALUES ('00000000-0000-7000-8000-000000000001', 'github', 'forged-github-sub', 'forged@example.test', true)$sql$),
       ('app.social_friendships',
@@ -304,6 +311,8 @@ BEGIN
         $sql$UPDATE app.user_profiles SET display_name = 'Hacked'$sql$),
       ('app.user_storage_quotas',
         $sql$UPDATE app.user_storage_quotas SET used_bytes = 0$sql$),
+      ('app.user_presence',
+        $sql$UPDATE app.user_presence SET mode = 'online'$sql$),
       ('app.oauth_identities',
         $sql$UPDATE app.oauth_identities SET email = 'hacked@example.test'$sql$),
       ('app.social_friendships',
@@ -385,6 +394,65 @@ BEGIN
   END LOOP;
 END
 $attack$;
+SQL
+
+# 4b. Friend-only presence reads, self writes, TTL, and non-friend isolation.
+sql_app -v server_secret="$server_secret" <<'SQL'
+BEGIN;
+SELECT set_config('app.server_secret', :'server_secret', true);
+SELECT set_config('app.user_id', '00000000-0000-7000-8000-000000000002', true);
+DO $presence_check$
+DECLARE
+  v_count bigint;
+BEGIN
+  IF app.current_user_id() <> '00000000-0000-7000-8000-000000000002'::uuid THEN
+    RAISE EXCEPTION 'FAIL: attacker context not active';
+  END IF;
+
+  SELECT count(*) INTO v_count
+  FROM app.user_presence
+  WHERE user_id = '00000000-0000-7000-8000-000000000001';
+  IF v_count <> 1 THEN
+    RAISE EXCEPTION 'FAIL: friend could not read presence (rows=%)', v_count;
+  END IF;
+
+  IF app.presence_status('auto', now() - interval '91 seconds') <> 'offline'
+     OR app.presence_status('away', now()) <> 'away'
+     OR app.presence_status('invisible', now()) <> 'offline' THEN
+    RAISE EXCEPTION 'FAIL: presence_status TTL/mode computation is wrong';
+  END IF;
+
+  UPDATE app.user_presence SET mode = 'dnd'
+  WHERE user_id = '00000000-0000-7000-8000-000000000001';
+  GET DIAGNOSTICS v_count = ROW_COUNT;
+  IF v_count <> 0 THEN
+    RAISE EXCEPTION 'FAIL: attacker updated a friend presence row';
+  END IF;
+
+  DELETE FROM app.social_friendships
+  WHERE user_low = '00000000-0000-7000-8000-000000000001'
+    AND user_high = '00000000-0000-7000-8000-000000000002';
+
+  SELECT count(*) INTO v_count
+  FROM app.user_presence
+  WHERE user_id = '00000000-0000-7000-8000-000000000001';
+  IF v_count <> 0 THEN
+    RAISE EXCEPTION 'FAIL: non-friend could read presence after unfriend';
+  END IF;
+
+  INSERT INTO app.user_presence (user_id, mode, last_seen_at)
+  VALUES ('00000000-0000-7000-8000-000000000002', 'online', now());
+
+  BEGIN
+    INSERT INTO app.user_presence (user_id, mode, last_seen_at)
+    VALUES ('00000000-0000-7000-8000-000000000001', 'online', now());
+    RAISE EXCEPTION 'FAIL: non-friend inserted a foreign presence row';
+  EXCEPTION WHEN insufficient_privilege THEN
+    NULL;
+  END;
+END
+$presence_check$;
+ROLLBACK;
 SQL
 
 # 5. Negative control: wrong server secret must still fail authorization.

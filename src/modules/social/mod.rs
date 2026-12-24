@@ -14,6 +14,7 @@ mod blocks;
 mod conversations;
 mod friends;
 mod messages;
+mod presence;
 mod shared;
 
 pub(crate) fn routes() -> Router<App> {
@@ -21,6 +22,14 @@ pub(crate) fn routes() -> Router<App> {
         .route("/social/users/search", get(friends::search_users))
         .route("/social/friends", get(friends::list_friends))
         .route("/social/friends/{user_id}", delete(friends::remove_friend))
+        .route(
+            "/social/presence",
+            get(presence::get_presence).patch(presence::set_presence_mode),
+        )
+        .route(
+            "/social/presence/heartbeat",
+            post(presence::heartbeat_presence),
+        )
         .route(
             "/social/requests",
             get(friends::list_requests).post(friends::send_request),

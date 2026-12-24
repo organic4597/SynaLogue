@@ -77,7 +77,8 @@ pub(super) async fn list_friends(State(a): State<App>, h: HeaderMap) -> Result<J
                     'user_id', p.user_id,
                     'username', p.username,
                     'display_name', p.display_name,
-                    'since', f.created_at
+                    'since', f.created_at,
+                    'presence', app.presence_status(up.mode, up.last_seen_at)
                 )
                 ORDER BY p.display_name ASC, p.username ASC
             ),
@@ -86,6 +87,7 @@ pub(super) async fn list_friends(State(a): State<App>, h: HeaderMap) -> Result<J
         FROM app.social_friendships f
         JOIN app.user_profiles p
             ON p.user_id = CASE WHEN f.user_low = $1 THEN f.user_high ELSE f.user_low END
+        LEFT JOIN app.user_presence up ON up.user_id = p.user_id
         WHERE f.user_low = $1 OR f.user_high = $1",
     )
     .bind(uid)
