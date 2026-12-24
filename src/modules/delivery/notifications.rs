@@ -43,6 +43,7 @@ struct SetReadInput {
 struct ReadAllInput {
     kind: Option<String>,
     channel_id: Option<Uuid>,
+    conversation_id: Option<Uuid>,
     include_muted: Option<bool>,
 }
 
@@ -103,6 +104,7 @@ SELECT jsonb_build_object(
                 'source_id', f.source_id,
                 'server_id', f.server_id,
                 'channel_id', f.channel_id,
+                'conversation_id', f.conversation_id,
                 'channel_name', f.channel_name,
                 'actor_id', f.actor_id,
                 'actor_username', f.actor_username,
@@ -240,6 +242,7 @@ targets AS (
       AND ($1::text IS NULL OR kind = $1::text)
       AND ($2::uuid IS NULL OR channel_id = $2::uuid)
       AND ($3::boolean OR NOT muted)
+      AND ($4::uuid IS NULL OR conversation_id = $4::uuid)
 ),
 upserted AS (
     INSERT INTO app.notification_item_states (user_id, kind, source_id, is_read, updated_at)
@@ -255,6 +258,7 @@ SELECT count(*)::bigint FROM upserted
     .bind(kind)
     .bind(input.channel_id)
     .bind(include_muted)
+    .bind(input.conversation_id)
     .fetch_one(&mut *tx)
     .await?;
 
@@ -266,7 +270,7 @@ SELECT count(*)::bigint FROM upserted
             "#,
         )
         .bind(uid)
-        .bind(input.channel_id.unwrap_or(uid))
+        .bind(input.channel_id.or(input.conversation_id).unwrap_or(uid))
         .execute(&mut *tx)
         .await?;
     }
