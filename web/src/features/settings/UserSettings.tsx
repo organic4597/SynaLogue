@@ -129,15 +129,6 @@ export default function UserSettings({ me }: { me: Me }) {
   const [notifyReplies, setNotifyReplies] = useState<boolean>(
     me.preferences?.notify_replies ?? true,
   );
-  const [notifyHandoffs, setNotifyHandoffs] = useState<boolean>(
-    me.preferences?.notify_handoffs ?? true,
-  );
-  const [notifySound, setNotifySound] = useState<boolean>(
-    me.preferences?.notify_sound ?? false,
-  );
-  const [dndEnabled, setDndEnabled] = useState<boolean>(
-    me.preferences?.dnd_enabled ?? false,
-  );
 
   // Document & Collaboration preferences
   const [editorMode, setEditorMode] = useState<NonNullable<UserPreferences['editor_mode']>>(
@@ -181,9 +172,6 @@ export default function UserSettings({ me }: { me: Me }) {
       setSidebarCollapsed(p.sidebar_collapsed);
       setNotifyMentions(p.notify_mentions);
       setNotifyReplies(p.notify_replies ?? true);
-      setNotifyHandoffs(p.notify_handoffs);
-      setNotifySound(p.notify_sound ?? false);
-      setDndEnabled(p.dnd_enabled ?? false);
 
       setEditorMode(p.editor_mode ?? 'live');
       setEditorFont(p.editor_font ?? 'sans');
@@ -302,9 +290,6 @@ export default function UserSettings({ me }: { me: Me }) {
         sidebar_collapsed: sidebarCollapsed,
         notify_mentions: notifyMentions,
         notify_replies: notifyReplies,
-        notify_handoffs: notifyHandoffs,
-        notify_sound: notifySound,
-        dnd_enabled: dndEnabled,
       });
       setPreference(updated.theme);
       document.documentElement.dataset.density = updated.density;
@@ -687,9 +672,9 @@ export default function UserSettings({ me }: { me: Me }) {
               <hr className="settings-divider" />
 
               <div>
-                <h2 className="settings-section-title">알림 및 방해 금지</h2>
+                <h2 className="settings-section-title">알림</h2>
                 <p className="settings-section-desc">
-                  알림함에 표시할 이벤트 종류와 집중 시간 방해 금지 설정을 관리합니다.
+                  알림함에 표시할 이벤트 종류를 관리합니다.
                 </p>
               </div>
 
@@ -709,33 +694,6 @@ export default function UserSettings({ me }: { me: Me }) {
                   onChange={(e) => setNotifyReplies(e.target.checked)}
                 />
                 <span>내가 참여한 스레드·답글 새 메시지 알림 받기</span>
-              </label>
-
-              <label className="row agent-check-label">
-                <input
-                  type="checkbox"
-                  checked={notifyHandoffs}
-                  onChange={(e) => setNotifyHandoffs(e.target.checked)}
-                />
-                <span>에이전트 1:1 작업 인계 및 문서 승인 요청 알림 받기</span>
-              </label>
-
-              <label className="row agent-check-label">
-                <input
-                  type="checkbox"
-                  checked={notifySound}
-                  onChange={(e) => setNotifySound(e.target.checked)}
-                />
-                <span>새 멘션·인계 도착 시 알림음 재생</span>
-              </label>
-
-              <label className="row agent-check-label">
-                <input
-                  type="checkbox"
-                  checked={dndEnabled}
-                  onChange={(e) => setDndEnabled(e.target.checked)}
-                />
-                <span>방해 금지(DND) 모드 켜기 — 알림음 및 즉시 팝업 일시 중지</span>
               </label>
 
               <div className="row">
