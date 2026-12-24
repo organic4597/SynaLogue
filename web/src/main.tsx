@@ -17,6 +17,8 @@ import { ThemeProvider, useColorMode } from "./app/ThemeContext";
 import { InspectorProvider } from "./app/InspectorContext";
 import { AppShellFrame } from "./app/AppShellFrame";
 import { SkeletonPage } from "./app/Skeleton";
+import { ErrorBoundary } from "./app/ErrorBoundary";
+import { safeDecode } from "./lib/safeDecode";
 import { LoginView } from "./app/LoginView";
 import { HomeView } from "./app/HomeView";
 import { AdminView } from "./app/AdminView";
@@ -36,7 +38,7 @@ const MyAgentsPage = lazy(() => import("./features/agents/MyAgentsPage"));
 const UserSettings = lazy(() => import("./features/settings/UserSettings"));
 
 function route() {
-  return decodeURIComponent(location.hash.slice(1).split(/[/?]/)[0]) || "홈";
+  return safeDecode(location.hash.slice(1).split(/[/?]/)[0]) || "홈";
 }
 
 function App() {
@@ -223,9 +225,14 @@ function App() {
         }
       }}
     >
-      <Suspense fallback={<SkeletonPage label="화면을 여는 중…" />}>
-        <Page key={me.id} me={me} />
-      </Suspense>
+      <ErrorBoundary
+        key={activePage}
+        message="화면을 표시하지 못했습니다. 새로고침하거나 다른 메뉴를 선택해 주세요."
+      >
+        <Suspense fallback={<SkeletonPage label="화면을 여는 중…" />}>
+          <Page key={me.id} me={me} />
+        </Suspense>
+      </ErrorBoundary>
     </AppShellFrame>
   );
 }
