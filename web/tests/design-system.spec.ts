@@ -97,8 +97,9 @@ test('모바일 주요 컨트롤은 44px 터치 타깃과 테마 전환 경로�
 
   const assertMin = async (locator: ReturnType<Page['locator']>, min = 44) => {
     if ((await locator.count()) === 0) return;
-    const box = await locator.first().boundingBox();
-    expect(box?.height ?? 0, await locator.first().evaluate((el) => el.outerHTML.slice(0, 160))).toBeGreaterThanOrEqual(min);
+    await expect
+      .poll(async () => (await locator.first().boundingBox())?.height ?? 0)
+      .toBeGreaterThanOrEqual(min);
   };
 
   await page.goto(`${BASE}/#홈`);
