@@ -70,6 +70,8 @@ jobs:
         run: bash tests/livesync-preflight.sh
       - name: LiveSync pinned 1.0.42 / 1.0.56 / 1.0.57 synthetic compatibility matrix
         run: bash tests/livesync-matrix.sh
+      - name: Authorization and exposure regressions (scopes, delivery, redirects, deleted data)
+        run: bash tests/authz.sh
       - name: PostgreSQL policy tests
         run: bash tests/postgres.sh
       - name: Deployment bootstrap and retention role tests

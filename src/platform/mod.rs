@@ -13,7 +13,10 @@ pub(crate) mod error;
 pub(crate) mod http;
 
 pub(crate) use app::App;
-pub(crate) use auth::{Actor, auth, auth_actor, auth_agent, guard, resolve_public_origin};
+pub(crate) use auth::{
+    Actor, AgentContext, auth, auth_actor, auth_agent, effective_scopes, guard,
+    resolve_public_origin,
+};
 pub(crate) use db::Tx;
 pub(crate) use error::{Error, bad, conflict, forbidden, missing, too_many, unauthorized};
 pub(crate) use http::{digest, security_headers, session_cookie};

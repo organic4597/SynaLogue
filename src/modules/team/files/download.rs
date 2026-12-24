@@ -18,7 +18,8 @@ pub(super) async fn download_file(
     let row = sqlx::query(
         "SELECT filename, content_type, size_bytes, sha256, data
            FROM app.team_files
-          WHERE id = $1 AND channel_id = $2 AND server_id = $3",
+          WHERE id = $1 AND channel_id = $2 AND server_id = $3
+            AND EXISTS (SELECT 1 FROM app.team_messages m WHERE m.id = app.team_files.message_id AND m.deleted_at IS NULL)",
     )
     .bind(fid)
     .bind(cid)

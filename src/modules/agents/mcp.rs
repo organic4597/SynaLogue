@@ -17,7 +17,7 @@ use super::handoffs::{
 use super::queue::{ack_queue_inner, enqueue_message_events, poll_queue_inner};
 use super::registry::{
     enforce_agent_channel_scope, enforce_agent_note_scope, enforce_agent_rate_limit,
-    enforce_agent_turn_limit, is_protected_note_body,
+    enforce_agent_turn_limit, is_protected_note_body, require_note_scope,
 };
 
 #[derive(Deserialize)]
@@ -544,7 +544,7 @@ async fn dispatch_tool(
 
         "poll_queue" => {
             let limit = args.get("limit").and_then(Value::as_i64).unwrap_or(20);
-            let items = poll_queue_inner(tx, agent.session_id, limit).await?;
+            let items = poll_queue_inner(tx, agent, limit).await?;
             json!({ "agent_id": agent.session_id, "items": items })
         }
 
@@ -649,6 +649,7 @@ async fn dispatch_tool(
         }
 
         "list_notes" => {
+            require_note_scope(agent)?;
             let notes = sqlx::query_scalar::<_, Value>(
                 "SELECT COALESCE(
                    jsonb_agg(

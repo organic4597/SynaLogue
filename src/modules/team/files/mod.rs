@@ -156,7 +156,8 @@ async fn list_channel_files(
          LEFT JOIN app.user_profiles u ON u.user_id = f.uploader_id
         WHERE f.server_id = $1
           AND f.channel_id = $2
-          AND ($3::uuid IS NULL OR f.message_id = $3)",
+          AND ($3::uuid IS NULL OR f.message_id = $3)
+          AND EXISTS (SELECT 1 FROM app.team_messages m WHERE m.id = f.message_id AND m.deleted_at IS NULL)",
     )
     .bind(sid)
     .bind(cid)
@@ -191,8 +192,8 @@ async fn list_message_files(
     let (mut tx, uid) = auth(&a, &h).await?;
     let info = fetch_channel_info(&mut tx, sid, cid).await?;
 
-    let msg_author_id = sqlx::query_scalar::<_, Uuid>(
-        "SELECT author_id
+    let (msg_author_id, msg_deleted) = sqlx::query_as::<_, (Uuid, bool)>(
+        "SELECT author_id, (deleted_at IS NOT NULL)
            FROM app.team_messages
           WHERE id = $1 AND channel_id = $2 AND server_id = $3",
     )
@@ -203,7 +204,7 @@ async fn list_message_files(
     .await?
     .ok_or_else(missing)?;
 
-    let can_upload = msg_author_id == uid && !info.archived;
+    let can_upload = msg_author_id == uid && !info.archived && !msg_deleted;
 
     let files = sqlx::query_scalar::<_, Value>(
         "SELECT COALESCE(
@@ -231,7 +232,8 @@ async fn list_message_files(
          LEFT JOIN app.user_profiles u ON u.user_id = f.uploader_id
         WHERE f.server_id = $1
           AND f.channel_id = $2
-          AND f.message_id = $3",
+          AND f.message_id = $3
+          AND EXISTS (SELECT 1 FROM app.team_messages m WHERE m.id = f.message_id AND m.deleted_at IS NULL)",
     )
     .bind(sid)
     .bind(cid)
