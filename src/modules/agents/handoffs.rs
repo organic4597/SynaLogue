@@ -9,7 +9,7 @@ use crate::platform::{
     Actor, App, Error, Tx, auth_actor, auth_agent, bad, conflict, forbidden, missing,
 };
 
-use super::queue::enqueue_event;
+use super::queue::{enqueue_event, owner_sees_project};
 use super::registry::{
     enforce_agent_channel_scope, enforce_agent_rate_limit, load_server_settings,
 };
@@ -184,6 +184,9 @@ pub(crate) async fn create_handoff_inner(
     if let (Some(allowed), Some(pid)) = (target_projects, channel_project_id)
         && !allowed.contains(&pid)
     {
+        return Err(forbidden());
+    }
+    if !owner_sees_project(tx, target_agent_id, channel_project_id).await? {
         return Err(forbidden());
     }
 
@@ -479,7 +482,7 @@ pub(crate) async fn heartbeat_handoff_inner(
     progress_note: Option<&str>,
 ) -> Result<Value, Error> {
     let agent = actor.agent.as_ref().ok_or_else(forbidden)?;
-    if agent.server_id != server_id {
+    if agent.server_id != server_id || !agent.has_scope("handoff") {
         return Err(forbidden());
     }
     let note = progress_note.map(str::trim).filter(|s| !s.is_empty());
@@ -686,6 +689,11 @@ pub(crate) async fn patch_handoff_inner(
         "cancel" => "cancelled",
         _ => return Err(bad("action은 reject 또는 cancel이어야 합니다.")),
     };
+    if let Some(agent) = &actor.agent
+        && (agent.server_id != server_id || !agent.has_scope("handoff"))
+    {
+        return Err(forbidden());
+    }
     let note = reason.map(str::trim).filter(|s| !s.is_empty());
 
     let row: Option<(Uuid, Uuid, Option<Uuid>, String)> = sqlx::query_as(
@@ -718,7 +726,10 @@ pub(crate) async fn patch_handoff_inner(
         .bind(actor.user_id)
         .fetch_one(&mut **tx)
         .await?;
-        if actor.user_id != from_user_id && actor.agent_id() != from_agent_id && !is_owner {
+        // Grant-style on purpose: a human actor and a human-made handoff both have
+        // no agent id, and "None != None" must not count as being the requester.
+        let is_requesting_agent = actor.agent_id().is_some() && actor.agent_id() == from_agent_id;
+        if actor.user_id != from_user_id && !is_requesting_agent && !is_owner {
             return Err(forbidden());
         }
     }

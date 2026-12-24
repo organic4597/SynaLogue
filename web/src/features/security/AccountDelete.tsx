@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
 import type { Me } from "../../lib/api";
+import { dropLocalText } from "../../lib/localText";
 
 export default function AccountDelete({
   me,
@@ -37,6 +38,7 @@ export default function AccountDelete({
       if (!response.ok) {
         throw new Error(data?.error || "계정을 삭제하지 못했습니다.");
       }
+      dropLocalText();
       if (onDeleted) onDeleted();
       else location.reload();
     } catch (err) {

@@ -63,6 +63,7 @@ import {
 import { createPortal } from 'react-dom';
 import { api, type Me } from '../../lib/api';
 import { useWorkspaceShell } from '../../app/InspectorContext';
+import { safeDecode } from '../../lib/safeDecode';
 
 type Visibility = 'restricted' | 'server_all';
 type TaskStatus = 'todo' | 'doing' | 'done';
@@ -458,7 +459,7 @@ export default function Team({ me }: { me: Me }) {
     try {
       const list = await api<Server[]>('/servers');
       setServers(list);
-      const hashParts = decodeURIComponent(location.hash.slice(1)).split('/');
+      const hashParts = safeDecode(location.hash.slice(1)).split('/');
       const hashServerId = hashParts[0] === '서버' ? hashParts[1] : undefined;
       setSelectedServerId((prev) => {
         if (hashServerId && list.some((s) => s.id === hashServerId)) return hashServerId;
@@ -498,7 +499,7 @@ export default function Team({ me }: { me: Me }) {
           if (reqId === detailReqRef.current) setHandoffs([]);
         });
       const preferred = preferredChannel(me.id, sid, data);
-      const requestedChan = decodeURIComponent(location.hash.slice(1)).split('/')[2];
+      const requestedChan = safeDecode(location.hash.slice(1)).split('/')[2];
       setSelectedChannelId((prev) => {
         if (requestedChan && data.channels.some((c) => c.id === requestedChan)) return requestedChan;
         if (prev && data.channels.some((c) => c.id === prev)) return prev;
@@ -542,7 +543,7 @@ export default function Team({ me }: { me: Me }) {
 
   useEffect(() => {
     const onHash = () => {
-      const parts = decodeURIComponent(location.hash.slice(1)).split('/');
+      const parts = safeDecode(location.hash.slice(1)).split('/');
       if (parts[0] !== '서버') return;
       const sid = parts[1];
       const cid = parts[2] || null;
@@ -605,7 +606,7 @@ export default function Team({ me }: { me: Me }) {
       setDetailServerId(selectedServerId);
       setServerAgents(agentsCacheRef.current.get(selectedServerId) ?? []);
       setHandoffs(handoffsCacheRef.current.get(selectedServerId) ?? []);
-      const requestedChan = decodeURIComponent(location.hash.slice(1)).split('/')[2];
+      const requestedChan = safeDecode(location.hash.slice(1)).split('/')[2];
       const nextChan =
         (requestedChan && cached.channels.some((c) => c.id === requestedChan) ? requestedChan : null) ??
         preferredChannel(me.id, selectedServerId, cached) ??
