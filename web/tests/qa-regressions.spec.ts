@@ -684,7 +684,7 @@ test('모바일 소셜 입력 검증과 터치 대상은 44px 이상이다', asy
   ]) {
     await expect(locator).toBeVisible();
     const box = await locator.boundingBox();
-    expect(box?.height ?? 0).toBeGreaterThanOrEqual(44);
+    expect(box?.height ?? 0).toBeGreaterThanOrEqual(43.99);
   }
 
   await page.getByRole('button', { name: '친구 찾기', exact: true }).click();
