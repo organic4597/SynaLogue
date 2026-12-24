@@ -409,8 +409,69 @@ def deleted_attachments():
     check("SOC-R-02 live attachment still downloads", status == 200 and data == b"KEEP", status)
 
 
+def note_read_scope():
+    t = Team("nr")
+
+    def note(user, title, body):
+        return user.ok("POST", "/api/v1/notes", {"title": title, "body": body})["id"]
+
+    listed_id = note(t.owner, "listed", "SECRET-LISTED")
+    shared_id = note(t.member, "shared", "SECRET-SHARED")
+    t.member.ok("POST", f"/api/v1/notes/{shared_id}/shares",
+                {"username": "nr_owner", "edit": False})
+    aid, enrollment = t.agent(t.owner, "full", ALL)
+    t.owner.ok("PATCH", t.url(f"/agents/{aid}"), {"allowed_note_ids": [listed_id]})
+    rid, reader_code = t.agent(t.owner, "chatonly", ["chat:read", "chat:write", "handoff"])
+    t.owner.ok("PATCH", t.url(f"/agents/{rid}"), {"allowed_note_ids": [listed_id]})
+
+    def exchange(code):
+        return Client(bearer=Client().ok(
+            "POST", "/api/v1/agent-sessions/exchange", {"enrollment_code": code})["access_token"])
+
+    def blocked(label, agent):
+        for tool, args in (("list_notes", {}), ("read_note", {"note_id": listed_id}),
+                           ("read_note", {"note_id": shared_id})):
+            ok, res = agent.tool(tool, **args)
+            leaked = "SECRET-" in json.dumps(res) or listed_id in json.dumps(res) or shared_id in json.dumps(res)
+            check(f"R-09 {label}: {tool} denied", not ok and not leaked, res)
+
+    def allowed(label, agent):
+        ok, res = agent.tool("list_notes")
+        check(f"R-09 {label}: list_notes works",
+              ok and listed_id in json.dumps(res) and shared_id in json.dumps(res), res)
+        for nid, text in ((listed_id, "SECRET-LISTED"), (shared_id, "SECRET-SHARED")):
+            ok, res = agent.tool("read_note", note_id=nid)
+            check(f"R-09 {label}: read_note {text}", ok and text in json.dumps(res), res)
+
+    blocked("enrolled without notes scope", exchange(reader_code))
+    narrow, token = oauth_token(t.owner, aid, ["chat:read"])
+    blocked("consent narrowed to chat:read", narrow)
+    refreshed = Client().ok("POST", "/oauth/token",
+                            {"grant_type": "refresh_token", "refresh_token": token["refresh_token"]})
+    blocked("narrowed token after refresh", Client(bearer=refreshed["access_token"]))
+
+    allowed("enrolled with notes:write", exchange(enrollment))
+    allowed("consent for notes:write only", oauth_token(t.owner, aid, ["notes:write"])[0])
+    # An agent registered without naming scopes gets the server default.
+    created = t.owner.ok("POST", t.url("/agents"), {"name": "dflt", "slug": "dflt"})
+    ok, res = exchange(created["enrollment_code"]).tool("read_note", note_id=shared_id)
+    check("R-09 default scopes can read notes", ok, res)
+    writer = exchange(t.owner.ok("POST", t.url(f"/agents/{aid}/rotate"))["enrollment_code"])
+    t.owner.ok("PATCH", t.url(f"/agents/{aid}"), {"scopes": ["chat:read"]})
+    blocked("agent narrowed after issue", writer)
+
+    # Guard: the REST note routes never accepted agent tokens, keep it that way.
+    agent = oauth_token(t.owner, rid)[0]
+    for tail in ("notes", f"notes/{listed_id}", f"notes/{shared_id}", f"notes/{listed_id}/versions",
+                 f"notes/{listed_id}/attachments", f"notes/{listed_id}/proposals",
+                 f"notes/{listed_id}/shares", "drafts", "vault/entries", f"vault/entries/{listed_id}",
+                 f"vault/entries/{listed_id}/content", "search?q=SECRET", "bookmarks"):
+        status, p = agent.call("GET", "/api/v1/" + tail)
+        check(f"R-09 agent token refused on GET {tail[:6]}..{tail[-12:]}", status == 401, (status, p))
+
+
 for section in (legacy_rows, scope_grant, queue_visibility, redirect_uris, handoff_cancel,
-                deleted_account, deleted_attachments):
+                deleted_account, deleted_attachments, note_read_scope):
     try:
         section()
     except Exception as e:  # keep going so one red section does not hide the others

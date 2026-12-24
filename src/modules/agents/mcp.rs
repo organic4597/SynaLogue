@@ -17,7 +17,7 @@ use super::handoffs::{
 use super::queue::{ack_queue_inner, enqueue_message_events, poll_queue_inner};
 use super::registry::{
     enforce_agent_channel_scope, enforce_agent_note_scope, enforce_agent_rate_limit,
-    enforce_agent_turn_limit, is_protected_note_body,
+    enforce_agent_turn_limit, is_protected_note_body, require_note_scope,
 };
 
 #[derive(Deserialize)]
@@ -649,6 +649,7 @@ async fn dispatch_tool(
         }
 
         "list_notes" => {
+            require_note_scope(agent)?;
             let notes = sqlx::query_scalar::<_, Value>(
                 "SELECT COALESCE(
                    jsonb_agg(

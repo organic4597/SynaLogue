@@ -8,7 +8,8 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::platform::{
-    Actor, App, Error, Tx, auth, auth_actor, bad, conflict, digest, forbidden, missing, too_many,
+    Actor, AgentContext, App, Error, Tx, auth, auth_actor, bad, conflict, digest, forbidden,
+    missing, too_many,
 };
 
 pub(crate) const ALLOWED_SCOPES: &[&str] = &["chat:read", "chat:write", "handoff", "notes:write"];
@@ -978,18 +979,24 @@ pub(crate) async fn enforce_agent_turn_limit(
     Ok(())
 }
 
+/// There is no separate read scope: without `notes:write` an agent sees no notes.
+pub(crate) fn require_note_scope(agent: &AgentContext) -> Result<(), Error> {
+    if !agent.has_scope("notes:write") {
+        return Err(forbidden());
+    }
+    Ok(())
+}
+
 pub(crate) async fn enforce_agent_note_scope(
     tx: &mut Tx,
     actor: &Actor,
     note_id: Uuid,
-    require_write: bool,
+    _require_write: bool,
 ) -> Result<(), Error> {
     let Some(agent) = &actor.agent else {
         return Ok(());
     };
-    if require_write && !agent.has_scope("notes:write") {
-        return Err(forbidden());
-    }
+    require_note_scope(agent)?;
     if agent.allowed_note_ids.contains(&note_id) {
         return Ok(());
     }
