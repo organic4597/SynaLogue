@@ -29,6 +29,7 @@ import {
 } from 'lucide-react';
 import { api, type Me } from '../../lib/api';
 import { SkeletonList } from '../../app/Skeleton';
+import { confirmDialog } from '../../lib/confirmDialog';
 
 type NoteContext = {
   id: string;
@@ -720,9 +721,12 @@ export default function Extras({ me, note, refresh, proposalRevision }: ExtrasPr
   const handleRevokeShare = async (share: ShareItem) => {
     if (!note.owner || note.trashed || revokingUserId) return;
     if (
-      !window.confirm(
-        `@${share.username} 사용자의 공유를 해제할까요? 해제하면 해당 사용자의 접근이 즉시 차단됩니다.`,
-      )
+      !(await confirmDialog({
+        title: '공유 해제',
+        message: `@${share.username} 사용자의 공유를 해제할까요? 해제하면 해당 사용자의 접근이 즉시 차단됩니다.`,
+        confirmLabel: '공유 해제',
+        danger: true,
+      }))
     ) {
       return;
     }

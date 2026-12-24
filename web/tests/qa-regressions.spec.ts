@@ -143,11 +143,7 @@ test('불러오기는 확인 후 제목과 본문을 바꾸고 내보내기 파�
   const body = page.getByRole('textbox', { name: '마크다운 본문' });
   await expect(title).toHaveValue('원래 제목');
 
-  const dialogMessages: string[] = [];
-  page.on('dialog', async (dialog) => {
-    dialogMessages.push(dialog.message());
-    await dialog.dismiss();
-  });
+  const dialog = page.getByRole('alertdialog');
   await page.locator('.document-options summary').click();
   let chooser = page.waitForEvent('filechooser');
   await page.getByTitle('현재 문서로 마크다운 파일 불러오기').click();
@@ -158,10 +154,9 @@ test('불러오기는 확인 후 제목과 본문을 바꾸고 내보내기 파�
   });
   await expect(title).toHaveValue('원래 제목');
   await expect(body).toContainText('원래 본문');
-  expect(dialogMessages[0]).toContain('원래 제목');
+  await expect(dialog).toContainText('원래 제목');
+  await dialog.getByRole('button', { name: '취소' }).click();
 
-  page.removeAllListeners('dialog');
-  page.on('dialog', async (dialog) => dialog.accept());
   await page.locator('.document-options summary').click();
   chooser = page.waitForEvent('filechooser');
   await page.getByTitle('현재 문서로 마크다운 파일 불러오기').click();
@@ -170,6 +165,7 @@ test('불러오기는 확인 후 제목과 본문을 바꾸고 내보내기 파�
     mimeType: 'text/markdown',
     buffer: Buffer.from('# 가져온 본문\n'),
   });
+  await dialog.getByRole('button', { name: '바꾸기' }).click();
   await expect(title).toHaveValue('가져온파일');
   await expect(body).toContainText('가져온 본문');
 
@@ -421,8 +417,8 @@ test('정리 속성 변경 취소는 저장값을 복원하고 속성 비우기�
   await page.getByRole('button', { name: '변경 취소', exact: true }).click();
   await expect(status).toHaveValue('in_progress');
 
-  page.once('dialog', async (dialog) => dialog.accept());
   await page.getByRole('button', { name: '속성 비우기', exact: true }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: '비우기' }).click();
   await expect
     .poll(async () => {
       const res = await page.request.get(`${API}/catalog/notes/${note.id}`, {
@@ -648,12 +644,12 @@ test('저장된 보기 삭제는 확인 후 실행 취소로 복원할 수 있�
   const view = page.getByRole('button', { name, exact: true });
   await expect(view).toBeVisible();
 
-  page.once('dialog', (dialog) => void dialog.dismiss());
   await page.getByRole('button', { name: `${name} 삭제` }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: '취소' }).click();
   await expect(view).toBeVisible();
 
-  page.once('dialog', (dialog) => void dialog.accept());
   await page.getByRole('button', { name: `${name} 삭제` }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: '삭제' }).click();
   await expect(view).toHaveCount(0);
   const undo = page.getByRole('button', { name: `"${name}" 보기 복원` });
   await expect(undo).toBeVisible();
@@ -893,9 +889,9 @@ test.describe('2차 검증', () => {
 
     const folder = page.locator(`[data-cat-folder-path="${name}"]`);
     await expect(folder).toBeVisible();
-    page.once('dialog', (dialog) => void dialog.accept());
     await folder.focus();
     await page.keyboard.press('Delete');
+    await page.getByRole('alertdialog').getByRole('button', { name: '삭제' }).click();
     await expect(page.locator(`[data-cat-folder-path="${name}"]`)).toHaveCount(0);
   });
 

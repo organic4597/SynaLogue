@@ -951,6 +951,9 @@
   .creation-dialog form { gap: 16px; }
   .creation-dialog label { display: grid; gap: 6px; }
   .creation-dialog .row { justify-content: end; }
+  .confirm-dialog[open] { display: grid; gap: 12px; }
+  .confirm-dialog :is(h2, p) { margin: 0; overflow-wrap: anywhere; }
+  .confirm-dialog h2 { font-size: 1.05rem; }
   @media (max-width: 740px) {
     .creation-dialog :is(input, select, button) { min-height: 44px; }
   }

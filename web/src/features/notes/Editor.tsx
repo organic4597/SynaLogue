@@ -91,6 +91,7 @@ import { api, type Me } from '../../lib/api';
 import { useWorkspaceShell } from '../../app/InspectorContext';
 import Extras from './Extras';
 import { mayKeepLocalText } from '../../lib/localText';
+import { confirmDialog } from '../../lib/confirmDialog';
 
 export interface Note {
   id: string;
@@ -3169,9 +3170,12 @@ export default function Editor({ me }: { me: Me }) {
       mode === 'replace' &&
       selectedNote &&
       canModifyCurrent &&
-      !window.confirm(
-        `현재 문서 "${selectedNote.title}"의 제목과 본문을 "${file.name}" 내용으로 바꿉니다. 계속할까요?`,
-      )
+      !(await confirmDialog({
+        title: '문서 내용 바꾸기',
+        message: `현재 문서 "${selectedNote.title}"의 제목과 본문을 "${file.name}" 내용으로 바꿉니다. 계속할까요?`,
+        confirmLabel: '바꾸기',
+        danger: true,
+      }))
     ) {
       return;
     }
@@ -3336,7 +3340,11 @@ export default function Editor({ me }: { me: Me }) {
         setNotice(`"${target}"은(는) 옵시디언 전용 파일이거나 볼트에 없는 임베드입니다.`);
         return;
       }
-      const ok = window.confirm(`"${target}" 문서를 볼트에서 찾을 수 없습니다. 새 문서로 만들까요?`);
+      const ok = await confirmDialog({
+        title: '새 문서 만들기',
+        message: `"${target}" 문서를 볼트에서 찾을 수 없습니다. 새 문서로 만들까요?`,
+        confirmLabel: '만들기',
+      });
       if (!ok) return;
       const targetParts = target.split('/').filter(Boolean);
       const cleanName =
@@ -3420,11 +3428,20 @@ export default function Editor({ me }: { me: Me }) {
       return;
     }
 
+    // 기본 confirm과 달리 확인 창은 타이머를 멈추지 않는다. 열려 있는 동안 자동 저장이 버전을
+    // 올리면 방금 안내한 버전에 덮어쓸 수 없으므로 미룬다.
+    const heldAutosave = autosaveTimerRef.current !== null;
+    if (autosaveTimerRef.current) clearTimeout(autosaveTimerRef.current);
+    autosaveTimerRef.current = null;
     if (
-      !window.confirm(
-        `현재 서버 v${fresh.version}에 복구 초안(기준 v${currentConflict.baseVersion})을 덮어씁니다. 최신 서버 변경이 사라질 수 있습니다. 계속할까요?`,
-      )
+      !(await confirmDialog({
+        title: '서버 문서 덮어쓰기',
+        message: `현재 서버 v${fresh.version}에 복구 초안(기준 v${currentConflict.baseVersion})을 덮어씁니다. 최신 서버 변경이 사라질 수 있습니다. 계속할까요?`,
+        confirmLabel: '덮어쓰기',
+        danger: true,
+      }))
     ) {
+      if (heldAutosave) scheduleAutosave();
       return;
     }
     const mine = currentRecovery(noteId);

@@ -34,6 +34,7 @@ import {
 } from 'lucide-react';
 import { api, type Me } from '../../lib/api';
 import { SkeletonList } from '../../app/Skeleton';
+import { confirmDialog } from '../../lib/confirmDialog';
 import './catalog.css';
 
 type CatalogStatus = 'none' | 'todo' | 'in_progress' | 'done' | 'archived';
@@ -738,9 +739,12 @@ export default function Catalog({ me }: { me: Me }) {
   const handleClearAttributes = async () => {
     if (!selectedItem) return;
     if (
-      !window.confirm(
-        `"${selectedItem.title}"의 상태·태그·마감일을 모두 비웁니다. 계속할까요?`,
-      )
+      !(await confirmDialog({
+        title: '속성 비우기',
+        message: `"${selectedItem.title}"의 상태·태그·마감일을 모두 비웁니다. 계속할까요?`,
+        confirmLabel: '비우기',
+        danger: true,
+      }))
     ) {
       return;
     }
@@ -812,7 +816,13 @@ export default function Catalog({ me }: { me: Me }) {
   };
 
   const handleDeleteView = async (view: SavedView) => {
-    if (!window.confirm(`보기 "${view.name}"을(를) 삭제할까요?`)) return;
+    const ok = await confirmDialog({
+      title: '저장된 보기 삭제',
+      message: `보기 "${view.name}"을(를) 삭제할까요?`,
+      confirmLabel: '삭제',
+      danger: true,
+    });
+    if (!ok) return;
     setSaving(true);
     setError(null);
     try {
@@ -958,7 +968,7 @@ export default function Catalog({ me }: { me: Me }) {
 
   const autoExpandSearch = Boolean(filters.q.trim() || filters.status || filters.tag || filters.due !== 'all');
 
-  const handleDeleteFolder = (folder: string) => {
+  const handleDeleteFolder = async (folder: string) => {
     const hasNotes = items.some(
       (item) =>
         !item.trashed &&
@@ -968,7 +978,13 @@ export default function Catalog({ me }: { me: Me }) {
       setError('문서가 남아 있는 폴더는 삭제할 수 없습니다. 문서를 먼저 이동하거나 삭제하세요.');
       return;
     }
-    if (!window.confirm(`빈 폴더 "${folder}"를 삭제할까요?`)) return;
+    const ok = await confirmDialog({
+      title: '빈 폴더 삭제',
+      message: `빈 폴더 "${folder}"를 삭제할까요?`,
+      confirmLabel: '삭제',
+      danger: true,
+    });
+    if (!ok) return;
     setExtraFolders((prev) =>
       prev.filter((p) => p !== folder && !p.startsWith(`${folder}/`)),
     );

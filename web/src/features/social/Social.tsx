@@ -21,6 +21,7 @@ import { api, type Me } from '../../lib/api';
 import { markRoomRead } from '../../lib/roomRead';
 import { safeDecode } from '../../lib/safeDecode';
 import { mayKeepLocalText } from '../../lib/localText';
+import { confirmDialog } from '../../lib/confirmDialog';
 
 type Tab = 'conversations' | 'friends';
 
@@ -877,17 +878,26 @@ export default function Social({ me }: { me: Me }) {
 
   const handleLeaveConversation = async () => {
     if (!selectedConv) return;
-    const action =
-      selectedConv.my_status === 'invited'
-        ? '그룹 초대를 거절'
-        : selectedConv.kind === 'direct'
-          ? '대화에서 나가기'
-          : '그룹 대화에서 나가기';
-    const detail =
-      selectedConv.kind === 'direct' && selectedConv.my_status !== 'invited'
+    const invited = selectedConv.my_status === 'invited';
+    const action = invited
+      ? '그룹 초대를 거절'
+      : selectedConv.kind === 'direct'
+        ? '대화에서 나가기'
+        : '그룹 대화에서 나가기';
+    const detail = invited
+      ? ''
+      : selectedConv.kind === 'direct'
         ? ' 다시 참여하면 현재 시점 이후의 새 메시지만 볼 수 있습니다.'
-        : '';
-    if (!window.confirm(`${action}하시겠어요?${detail}`)) return;
+        : ' 다시 참여하려면 새 초대가 필요합니다.';
+    const ok = await confirmDialog({
+      title: invited ? '그룹 초대 거절' : action,
+      message: `“${conversationName(selectedConv)}” ${
+        invited ? '그룹 초대를 거절하시겠어요?' : selectedConv.kind === 'direct' ? '대화에서 나가시겠어요?' : '그룹 대화에서 나가시겠어요?'
+      }${detail}`,
+      confirmLabel: invited ? '거절' : '나가기',
+      danger: true,
+    });
+    if (!ok) return;
     setError(null);
     setBusyAction('leave');
     try {
