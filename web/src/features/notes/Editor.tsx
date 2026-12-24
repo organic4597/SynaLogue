@@ -29,6 +29,17 @@ import { MermaidBlock } from './MermaidBlock';
 import { EditorContextMenu, type EditorContextMenuState } from './EditorContextMenu';
 import { VaultFolderTree } from './VaultFolderTree';
 import { SkeletonList } from '../../app/Skeleton';
+import { ErrorBoundary } from '../../app/ErrorBoundary';
+import { safeDecode } from '../../lib/safeDecode';
+import {
+  clearUnsaved,
+  enqueueSave,
+  pendingSave,
+  readUnsaved,
+  writeUnsaved,
+  type EditSession,
+  type Recovery,
+} from './editSession';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -113,12 +124,7 @@ interface ByteMeta {
   filename?: string;
 }
 
-interface ConflictPayload {
-  title: string;
-  body: string;
-  baseVersion: number;
-  savedAt: string;
-}
+type ConflictPayload = Recovery;
 
 interface DiffLine {
   type: 'same' | 'add' | 'del';
@@ -156,6 +162,8 @@ interface TemplateItem {
   title: string;
   body: string;
 }
+
+type Session = EditSession<Note>;
 
 interface BacklinkEntry {
   note: Note;
@@ -470,6 +478,7 @@ function parseConflictDraft(raw: string, fallbackTitle: string): ConflictPayload
         body: rec.body as string,
         baseVersion: typeof rec.baseVersion === 'number' ? rec.baseVersion : 0,
         savedAt: typeof rec.savedAt === 'string' ? rec.savedAt : '',
+        writer: typeof rec.writer === 'string' ? rec.writer : undefined,
       };
     }
   } catch {
@@ -480,6 +489,14 @@ function parseConflictDraft(raw: string, fallbackTitle: string): ConflictPayload
     body: raw,
     baseVersion: 0,
     savedAt: '',
+  };
+}
+
+function withOlderRecovery(newer: ConflictPayload, older: ConflictPayload): ConflictPayload {
+  return {
+    ...newer,
+    body: `${newer.body}\n\n---\n\n이전 복구 초안 (기준 v${older.baseVersion || '?'})\n\n${older.body}`,
+    writer: undefined,
   };
 }
 
@@ -1223,7 +1240,7 @@ function RichPreview({
                     return <mark className="md-highlight">{children}</mark>;
                   }
                   if (href && href.startsWith('#embed:')) {
-                    const target = decodeURIComponent(href.slice('#embed:'.length));
+                    const target = safeDecode(href.slice('#embed:'.length));
                     const resolved = resolveWikiTarget(wikiLookup, target);
                     const extMatch = target.match(/\.([a-zA-Z0-9]+)$/);
                     const badge = extMatch ? extMatch[1].toUpperCase() : 'EMBED';
@@ -1244,7 +1261,7 @@ function RichPreview({
                     );
                   }
                   if (href && href.startsWith('#wikilink:')) {
-                    const target = decodeURIComponent(href.slice('#wikilink:'.length));
+                    const target = safeDecode(href.slice('#wikilink:'.length));
                     const resolved = resolveWikiTarget(wikiLookup, target);
                     return (
                       <button
@@ -1364,6 +1381,10 @@ export default function Editor({ me }: { me: Me }) {
   } | null>(null);
 
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const draftsRef = useRef(drafts);
+  draftsRef.current = drafts;
+  /** 편집기에 본문이 올라와 있는 문서. 그 전에는 입력도 저장도 받지 않는다. */
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [conflictOpen, setConflictOpen] = useState(false);
   const [conflictResolving, setConflictResolving] = useState(false);
   const [conflictServer, setConflictServer] = useState<Note | null>(null);
@@ -1561,29 +1582,24 @@ export default function Editor({ me }: { me: Me }) {
 
   const selectedIdRef = useRef<string | null>(null);
   const selectedNoteRef = useRef<Note | null>(null);
-  const editingNoteRef = useRef<Note | null>(null);
-  const skipNextHashFlushRef = useRef(false);
+  const sessionRef = useRef<Session | null>(null);
+  const detachRef = useRef<() => void>(() => {});
   const leaseRef = useRef<EditLease | null>(null);
   const titleRef = useRef('');
   const bodyRef = useRef('');
   const byteMetaMapRef = useRef<Record<string, ByteMeta>>({});
   const lastActivityRef = useRef<number>(Date.now());
-  const savingRef = useRef(false);
-  const pendingSaveRef = useRef(false);
   const autosaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const heartbeatTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const idleTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const searchDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const saveActionRef = useRef<() => void>(() => {});
-  const flushSaveRef = useRef<() => Promise<void>>(async () => {});
-  const saveSucceededRef = useRef(false);
   const onUserActivityRef = useRef<() => void>(() => {});
   const onUserEditRef = useRef<() => void>(() => {});
   const acquireLeaseInFlightRef = useRef<{
     noteId: string;
     promise: Promise<EditLease | null>;
-    allowInactive: boolean;
   } | null>(null);
   const onDocChangeRef = useRef<(nextText: string, view: EditorView) => void>(() => {});
   const onSlashKeyRef = useRef<(key: string) => boolean>(() => false);
@@ -1626,7 +1642,7 @@ export default function Editor({ me }: { me: Me }) {
   );
   const editorEditable = Boolean(
     canModifyCurrent &&
-      selectedNote?.body_loaded !== false &&
+      editingId === selectedNote?.id &&
       !loadingBody &&
       (selectedNote?.approval_required ||
         leaseStatus === 'active' ||
@@ -1664,6 +1680,7 @@ export default function Editor({ me }: { me: Me }) {
       } else {
         bodyRef.current = updated;
         setBody(updated);
+        if (sessionRef.current) sessionRef.current.touched = true;
         onUserEditRef.current();
         if (autosaveTimerRef.current) clearTimeout(autosaveTimerRef.current);
         autosaveTimerRef.current = setTimeout(() => {
@@ -1822,7 +1839,7 @@ export default function Editor({ me }: { me: Me }) {
     return () => {
       cancelled = true;
     };
-  }, [currentConflictRaw, selectedNote?.id, selectedNote?.version]);
+  }, [Boolean(currentConflictRaw), selectedNote?.id, selectedNote?.version]);
 
   const syncEditorContent = useCallback((nextText: string) => {
     const view = viewRef.current;
@@ -1868,9 +1885,134 @@ export default function Editor({ me }: { me: Me }) {
     }
   }, []);
 
+  // 화면에 있는 세션의 글은 editor ref에, 화면을 떠난 세션의 글은 세션에 있다.
+  const textOf = useCallback(
+    (s: Session) =>
+      s === sessionRef.current
+        ? { title: titleRef.current, body: bodyRef.current }
+        : { title: s.title, body: s.body },
+    [],
+  );
+
+  const storageBodyOf = useCallback((noteId: string, text: string) => {
+    const meta = byteMetaMapRef.current[noteId];
+    return meta ? formatTextForStorage(text, meta.hasBom, meta.lineEnding) : text;
+  }, []);
+
+  const differsFromBase = useCallback(
+    (s: Session) => {
+      const mine = textOf(s);
+      return (
+        (mine.title.trim() || s.base.title) !== s.base.title ||
+        storageBodyOf(s.base.id, mine.body) !== s.base.body
+      );
+    },
+    [textOf, storageBodyOf],
+  );
+
+  const recoveryDraftOf = useCallback((noteId: string) => {
+    const raw = draftsRef.current[`${CONFLICT_PREFIX}${noteId}`];
+    return raw ? parseConflictDraft(raw, '') : null;
+  }, []);
+
+  const saveConflictDraft = useCallback(
+    async (noteId: string, copy: ConflictPayload, openPanel: boolean) => {
+      const target = `${CONFLICT_PREFIX}${noteId}`;
+      const serialized = serializeConflictDraft(copy);
+      draftsRef.current = { ...draftsRef.current, [target]: serialized };
+      setDrafts((prev) => ({ ...prev, [target]: serialized }));
+      if (openPanel && selectedIdRef.current === noteId) {
+        setConflictOpen(!window.matchMedia('(max-width: 900px)').matches);
+      }
+      try {
+        await api('/drafts', 'PUT', { target, body: serialized });
+      } catch (err) {
+        setError(
+          `복구 초안을 서버에 저장하지 못해 이 브라우저에만 보관했습니다: ${err instanceof Error ? err.message : '알 수 없는 오류'}`,
+        );
+      }
+    },
+    [],
+  );
+
+  const removeDraft = useCallback(async (noteId: string) => {
+    const target = `${CONFLICT_PREFIX}${noteId}`;
+    await api('/drafts', 'PUT', { target, body: '' });
+    const rest = { ...draftsRef.current };
+    delete rest[target];
+    draftsRef.current = rest;
+    setDrafts((prev) => {
+      const next = { ...prev };
+      delete next[target];
+      return next;
+    });
+    if (selectedIdRef.current === noteId) setConflictOpen(false);
+  }, []);
+
+  /** 사용자가 충돌을 해결했을 때: 서버 초안과 브라우저 복구본을 모두 지운다. */
+  const deleteConflictDraft = useCallback(
+    async (noteId: string) => {
+      await removeDraft(noteId);
+      clearUnsaved(me.id, noteId);
+      if (sessionRef.current?.base.id === noteId) sessionRef.current.older = undefined;
+    },
+    [me.id, removeDraft],
+  );
+
+  const recoveryOf = useCallback(
+    (s: Session): ConflictPayload => {
+      const mine = textOf(s);
+      if (s.older === undefined) {
+        const prior = recoveryDraftOf(s.base.id) ?? readUnsaved(me.id, s.base.id);
+        s.older = prior && prior.writer !== s.key && prior.body !== mine.body ? prior : null;
+      }
+      const copy: ConflictPayload = {
+        title: mine.title,
+        body: mine.body,
+        baseVersion: s.base.version,
+        savedAt: new Date().toISOString(),
+        writer: s.key,
+      };
+      return s.older ? withOlderRecovery(copy, s.older) : copy;
+    },
+    [me.id, textOf, recoveryDraftOf],
+  );
+
+  /** 문서에 저장하지 못한 글을 남긴다. 'draft'는 서버 복구 초안까지 만든다. */
+  const keepUnsaved = useCallback(
+    async (s: Session, where: 'browser' | 'draft', openPanel = false) => {
+      const copy = recoveryOf(s);
+      writeUnsaved(me.id, s.base.id, copy);
+      if (where === 'draft') await saveConflictDraft(s.base.id, copy, openPanel);
+    },
+    [me.id, recoveryOf, saveConflictDraft],
+  );
+
+  /** 문서에 저장됐으므로 이 세션이 만든 복구본만 지운다. */
+  const clearOwnRecovery = useCallback(
+    async (s: Session) => {
+      if (readUnsaved(me.id, s.base.id)?.writer === s.key) clearUnsaved(me.id, s.base.id);
+      if (recoveryDraftOf(s.base.id)?.writer === s.key) {
+        await removeDraft(s.base.id).catch(() => {});
+      }
+    },
+    [me.id, recoveryDraftOf, removeDraft],
+  );
+
   // Release active edit lease immediately on tab close/reload using keepalive fetch
   useEffect(() => {
+    const unsaved = () => {
+      const s = sessionRef.current;
+      return s && s.touched && differsFromBase(s) ? s : null;
+    };
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (!unsaved()) return;
+      event.preventDefault();
+      event.returnValue = '';
+    };
     const onPageHide = () => {
+      const s = unsaved();
+      if (s && !s.base.approval_required) void keepUnsaved(s, 'browser');
       const held = leaseRef.current;
       const nid = selectedIdRef.current;
       if (!held || !nid) return;
@@ -1887,42 +2029,13 @@ export default function Editor({ me }: { me: Me }) {
         },
       ).catch(() => {});
     };
+    window.addEventListener('beforeunload', onBeforeUnload);
     window.addEventListener('pagehide', onPageHide);
-    return () => window.removeEventListener('pagehide', onPageHide);
-  }, []);
-
-  const saveConflictDraft = useCallback(
-    async (noteId: string, draftTitle: string, draftBody: string, baseVersion: number) => {
-      const target = `${CONFLICT_PREFIX}${noteId}`;
-      const serialized = serializeConflictDraft({
-        title: draftTitle,
-        body: draftBody,
-        baseVersion,
-        savedAt: new Date().toISOString(),
-      });
-      try {
-        await api('/drafts', 'PUT', { target, body: serialized });
-        setDrafts((prev) => ({ ...prev, [target]: serialized }));
-        setConflictOpen(!window.matchMedia('(max-width: 900px)').matches);
-      } catch (err) {
-        setError(
-          `충돌 복구 초안 저장 실패: ${err instanceof Error ? err.message : '알 수 없는 오류'}`,
-        );
-      }
-    },
-    [],
-  );
-
-  const deleteConflictDraft = useCallback(async (noteId: string) => {
-    const target = `${CONFLICT_PREFIX}${noteId}`;
-    await api('/drafts', 'PUT', { target, body: '' });
-    setDrafts((prev) => {
-      const next = { ...prev };
-      delete next[target];
-      return next;
-    });
-    setConflictOpen(false);
-  }, []);
+    return () => {
+      window.removeEventListener('beforeunload', onBeforeUnload);
+      window.removeEventListener('pagehide', onPageHide);
+    };
+  }, [differsFromBase, keepUnsaved]);
 
   const fetchDrafts = useCallback(async () => {
     try {
@@ -1998,18 +2111,8 @@ export default function Editor({ me }: { me: Me }) {
   // Sync note selection when clicking recent docs in sidebar while on #문서
   useEffect(() => {
     const onHash = () => {
-      const parts = decodeURIComponent(location.hash.slice(1)).split('/');
-      if (parts[0] === '문서' && parts[1]) {
-        const nextId = parts[1];
-        if (skipNextHashFlushRef.current) {
-          skipNextHashFlushRef.current = false;
-          setSelectedId(nextId);
-          return;
-        }
-        void flushSaveRef.current().finally(() => {
-          setSelectedId(nextId);
-        });
-      }
+      const parts = safeDecode(location.hash.slice(1)).split('/');
+      if (parts[0] === '문서' && parts[1]) setSelectedId(parts[1]);
     };
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
@@ -2025,12 +2128,10 @@ export default function Editor({ me }: { me: Me }) {
   };
 
   const acquireLease = useCallback(
-    async (note: Note, allowInactive = false): Promise<EditLease | null> => {
+    async (note: Note): Promise<EditLease | null> => {
       if (!note.can_edit || note.trashed || note.approval_required) {
-        if (!allowInactive) {
-          setLease(null);
-          setLeaseStatus(note.approval_required && note.can_edit && !note.trashed ? 'proposal_mode' : 'none');
-        }
+        setLease(null);
+        setLeaseStatus(note.approval_required && note.can_edit && !note.trashed ? 'proposal_mode' : 'none');
         return null;
       }
 
@@ -2043,7 +2144,7 @@ export default function Editor({ me }: { me: Me }) {
         return inFlight.promise;
       }
 
-      if (!allowInactive) setLeaseStatus('acquiring');
+      setLeaseStatus('acquiring');
       const reqPromise = (async (): Promise<EditLease | null> => {
         try {
           const acquired = await api<EditLease>(
@@ -2052,14 +2153,10 @@ export default function Editor({ me }: { me: Me }) {
             {},
           );
 
-          // A normal save must not steal a lease after navigation. A flush of
-          // the note being left may finish with its own lease instead.
-          if (selectedIdRef.current !== note.id) {
-            if (!allowInactive) {
-              void releaseLeaseApi(note.id, acquired);
-              return null;
-            }
-            return acquired;
+          // 그사이 문서를 떠났으면 돌려준다. 떠난 세션의 저장은 따로 잠근다.
+          if (sessionRef.current?.base.id !== note.id) {
+            await releaseLeaseApi(note.id, acquired);
+            return null;
           }
 
           leaseRef.current = acquired;
@@ -2067,7 +2164,7 @@ export default function Editor({ me }: { me: Me }) {
           setLeaseStatus('active');
           lastActivityRef.current = Date.now();
 
-          if (acquired.version > note.version) {
+          if (acquired.version > sessionRef.current.base.version) {
             setNotice(`서버에 더 최신 버전(v${acquired.version})이 있어 문서를 새로 불러옵니다.`);
             void load();
           }
@@ -2091,113 +2188,149 @@ export default function Editor({ me }: { me: Me }) {
       acquireLeaseInFlightRef.current = {
         noteId: note.id,
         promise: reqPromise,
-        allowInactive,
       };
       return reqPromise;
     },
     [load, releaseLeaseApi],
   );
 
-  const performSave = useCallback(
-    async (options?: {
-      manual?: boolean;
-      forceText?: { title: string; body: string };
-      flush?: boolean;
-      noteOverride?: Note;
-    }) => {
-      const note = options?.noteOverride ?? selectedNoteRef.current;
-      saveSucceededRef.current = false;
-      if (!note || !note.can_edit || note.trashed) return;
-
-      const curTitle = options?.forceText?.title ?? titleRef.current;
-      const curBody = options?.forceText?.body ?? bodyRef.current;
-      const curMeta = byteMetaMapRef.current[note.id];
-      const storageBody = curMeta
-        ? formatTextForStorage(curBody, curMeta.hasBom, curMeta.lineEnding)
-        : curBody;
-
-      const normalizedTitle = curTitle.trim();
-      const isUnchanged =
-        normalizedTitle.length > 0 &&
-        normalizedTitle === note.title &&
-        storageBody === note.body;
-
-      if (isUnchanged) {
-        saveSucceededRef.current = true;
-        setSaveStatus('saved');
-        if (options?.manual) {
-          if (leaseRef.current) {
-            const held = leaseRef.current;
-            leaseRef.current = null;
-            setLease(null);
-            setLeaseStatus('none');
-            void releaseLeaseApi(note.id, held);
-          }
-          setNotice(`변경된 내용이 없습니다 (v${note.version}).`);
-        }
-        return;
+  const leaseFor = useCallback(
+    async (s: Session, note: Note): Promise<EditLease | null> => {
+      if (sessionRef.current === s) {
+        const held = leaseRef.current ?? (await acquireLease(note));
+        if (held || sessionRef.current === s) return held;
       }
+      // 화면을 떠난 세션: 진행 중이던 획득이 정리된 뒤 직접 잠근다.
+      const inFlight = acquireLeaseInFlightRef.current;
+      if (inFlight?.noteId === note.id) await inFlight.promise;
+      s.lease ??= await api<EditLease>(
+        `/notes/${encodeURIComponent(note.id)}/edit-leases`,
+        'POST',
+        {},
+      );
+      return s.lease;
+    },
+    [acquireLease],
+  );
+
+  /** 세션 하나를 그 세션의 문서·기준 버전에 저장한다. 저장됐으면 true. */
+  const saveSession = useCallback(
+    async (s: Session, manual: boolean): Promise<boolean> => {
+      const noteId = s.base.id;
+      const active = () => sessionRef.current === s;
+      // 떠났고 남은 변경이 없는 세션(새로 읽은 본문으로 교체된 것 포함)은 아무것도 쓰지 않는다.
+      if (!active() && !s.touched) return true;
+      // 권한·휴지통 같은 상태는 목록의 최신값을, 내용과 버전은 세션의 기준을 쓴다.
+      const flags = active() && selectedNoteRef.current?.id === noteId ? selectedNoteRef.current : s.base;
+      const note: Note = { ...flags, title: s.base.title, body: s.base.body, version: s.base.version };
+      const releaseHeld = () => {
+        const held = leaseRef.current;
+        if (!active() || !held) return;
+        leaseRef.current = null;
+        setLease(null);
+        setLeaseStatus('none');
+        void releaseLeaseApi(noteId, held);
+      };
+
+      if (!note.can_edit || note.trashed) {
+        if (!active() && differsFromBase(s)) await keepUnsaved(s, 'draft');
+        return false;
+      }
+
+      const sent = textOf(s);
+      if ((!manual || sent.title.trim()) && !differsFromBase(s)) {
+        s.touched = false;
+        await clearOwnRecovery(s);
+        if (active()) {
+          setSaveStatus('saved');
+          if (manual) {
+            releaseHeld();
+            setNotice(`변경된 내용이 없습니다 (v${note.version}).`);
+          }
+        }
+        return true;
+      }
+
+      if (s.conflicted) {
+        if (active()) setSaveStatus('error');
+        if (s.touched) await keepUnsaved(s, 'draft', manual);
+        if (manual && active()) {
+          setNotice('서버 문서가 바뀌었습니다. 충돌 복구 초안을 비교해 해결해 주세요.');
+        }
+        return false;
+      }
+
+      const storageBody = storageBodyOf(noteId, sent.body);
+      const unchangedSince = () => {
+        const now = textOf(s);
+        return now.title === sent.title && now.body === sent.body;
+      };
 
       // Approval-required notes submit proposals manually, no edit lease
       if (note.approval_required) {
-        if (!options?.manual) return;
+        if (!manual) return false;
         setProposalSubmitting(true);
         setError(null);
         try {
-          await api(`/notes/${encodeURIComponent(note.id)}/proposals`, 'POST', {
-            title: curTitle,
+          await api(`/notes/${encodeURIComponent(noteId)}/proposals`, 'POST', {
+            title: sent.title,
             body: storageBody,
             version: note.version,
           });
-          saveSucceededRef.current = true;
+          if (unchangedSince()) {
+            s.touched = false;
+            await clearOwnRecovery(s);
+          }
           setSaveStatus('saved');
           setLastSavedAt(new Date().toLocaleTimeString('ko-KR'));
           setSubmittedProposal({
-            noteId: note.id,
+            noteId,
             version: note.version,
-            title: curTitle,
-            body: curBody,
+            title: sent.title,
+            body: sent.body,
           });
           setNotice('변경 제안이 제출되었습니다. 문서 소유자의 승인 후 반영됩니다.');
           setProposalRevision((v) => v + 1);
           void load();
+          return true;
         } catch (err) {
           const msg = err instanceof Error ? err.message : '변경 제안 제출에 실패했습니다.';
           setError(msg);
           setSaveStatus('error');
           if (isConflictError(err)) {
-            await saveConflictDraft(note.id, curTitle, curBody, note.version);
+            await keepUnsaved(s, 'draft', true);
             void load();
           }
+          return false;
         } finally {
           setProposalSubmitting(false);
         }
-        return;
       }
 
-      if (savingRef.current) {
-        pendingSaveRef.current = true;
-        return;
+      let activeLease: EditLease | null = null;
+      try {
+        activeLease = await leaseFor(s, note);
+      } catch (err) {
+        setError(
+          `"${note.title}" 문서의 편집 잠금을 얻지 못했습니다: ${err instanceof Error ? err.message : '알 수 없는 오류'}`,
+        );
       }
-
-      let activeLease = leaseRef.current;
       if (!activeLease) {
-        activeLease = await acquireLease(note, options?.flush === true);
-        if (!activeLease) {
-          setSaveStatus('error');
-          await saveConflictDraft(note.id, curTitle, curBody, note.version);
-          return;
-        }
+        if (active()) setSaveStatus('error');
+        await keepUnsaved(s, 'draft', true);
+        return false;
       }
 
-      savingRef.current = true;
-      setSaveStatus('saving');
-      setError(null);
+      if (active()) {
+        setSaveStatus('saving');
+        setError(null);
+      }
       try {
         const updated = await api<Note>(
-          `/notes/${encodeURIComponent(note.id)}`,
+          `/notes/${encodeURIComponent(noteId)}`,
           'PUT',
-          { title: curTitle, body: storageBody },
+          // 제목을 비운 채로는 저장이 거절되므로, 자동 저장은 이전 제목으로 본문을 지킨다.
+          { title: !manual && !sent.title.trim() ? note.title : sent.title, body: storageBody },
           {
             'If-Match': String(note.version),
             'X-Edit-Lease': `${activeLease.id}:${activeLease.fencing}`,
@@ -2205,23 +2338,20 @@ export default function Editor({ me }: { me: Me }) {
           },
         );
 
-        saveSucceededRef.current = true;
         const mergedUpdated: Note = {
           ...note,
           ...updated,
           body_loaded: true,
           vault_path: updated.vault_path ?? note.vault_path ?? null,
         };
+        s.base = mergedUpdated;
         loadedBodiesRef.current.set(mergedUpdated.id, {
           version: mergedUpdated.version,
           body: mergedUpdated.body,
         });
         setNotes((prev) => prev.map((n) => (n.id === mergedUpdated.id ? mergedUpdated : n)));
         setAllNotes((prev) => prev.map((n) => (n.id === mergedUpdated.id ? mergedUpdated : n)));
-        if (selectedIdRef.current === mergedUpdated.id) {
-          selectedNoteRef.current = mergedUpdated;
-          editingNoteRef.current = mergedUpdated;
-        }
+        if (active()) selectedNoteRef.current = mergedUpdated;
 
         setByteMetaMap((prev) => {
           const existing = prev[updated.id];
@@ -2239,48 +2369,68 @@ export default function Editor({ me }: { me: Me }) {
           };
         });
 
-        setLastSavedAt(new Date().toLocaleTimeString('ko-KR'));
-        const latestNormalized = analyzeTextFormat(updated.body).text;
-        const stillDirty =
-          titleRef.current !== updated.title || bodyRef.current !== latestNormalized;
-        setSaveStatus(stillDirty ? 'dirty' : 'saved');
+        if (unchangedSince()) {
+          s.touched = false;
+          await clearOwnRecovery(s);
+        }
         window.dispatchEvent(new Event('profile-updated'));
-        if (options?.flush && selectedIdRef.current !== note.id) {
-          void releaseLeaseApi(note.id, activeLease);
-        }
-        if (options?.manual) {
-          if (!stillDirty && leaseRef.current) {
-            const held = leaseRef.current;
-            leaseRef.current = null;
-            setLease(null);
-            setLeaseStatus('none');
-            void releaseLeaseApi(updated.id, held);
+        if (active()) {
+          setLastSavedAt(new Date().toLocaleTimeString('ko-KR'));
+          const stillDirty =
+            titleRef.current !== updated.title ||
+            bodyRef.current !== analyzeTextFormat(updated.body).text;
+          setSaveStatus(stillDirty ? 'dirty' : 'saved');
+          if (manual) {
+            if (!stillDirty) releaseHeld();
+            setNotice(`저장되었습니다 (v${updated.version}).`);
           }
-          setNotice(`저장되었습니다 (v${updated.version}).`);
         }
+        return true;
       } catch (err) {
         const msg = err instanceof Error ? err.message : '저장에 실패했습니다.';
-        setError(msg);
-        setSaveStatus('error');
-        if (isConflictError(err)) {
-          await saveConflictDraft(note.id, curTitle, curBody, note.version);
+        const conflicted = isConflictError(err);
+        const wasActive = active();
+        if (wasActive) {
+          setError(msg);
+          setSaveStatus('error');
+        } else {
+          setError(`"${note.title}" 문서를 저장하지 못해 복구 초안으로 보관했습니다: ${msg}`);
+        }
+        await keepUnsaved(s, conflicted || !wasActive ? 'draft' : 'browser', true);
+        if (conflicted && active()) {
+          if (msg.includes('잠금')) releaseHeld();
           setNotice('버전 충돌 또는 잠금 오류가 감지되어 복구 초안으로 안전하게 백업했습니다.');
           void load();
         }
-      } finally {
-        savingRef.current = false;
-        if (pendingSaveRef.current) {
-          pendingSaveRef.current = false;
-          void performSave();
-        }
+        return false;
       }
     },
-    [acquireLease, load, releaseLeaseApi, saveConflictDraft],
+    [
+      clearOwnRecovery,
+      differsFromBase,
+      keepUnsaved,
+      leaseFor,
+      load,
+      releaseLeaseApi,
+      storageBodyOf,
+      textOf,
+    ],
+  );
+
+  // 같은 문서의 저장은 앞 저장이 끝난 뒤에 실행되고, 그때의 최신 글을 보낸다.
+  const performSave = useCallback(
+    (manual = false): Promise<boolean> => {
+      const s = sessionRef.current;
+      if (!s) return Promise.resolve(false);
+      return enqueueSave(s.base.id, () => saveSession(s, manual));
+    },
+    [saveSession],
   );
 
   const scheduleAutosave = useCallback(() => {
     const note = selectedNoteRef.current;
     if (!note || !note.can_edit || note.trashed) return;
+    if (sessionRef.current) sessionRef.current.touched = true;
     if (note.approval_required) {
       setSaveStatus('proposal_pending');
       return;
@@ -2293,6 +2443,122 @@ export default function Editor({ me }: { me: Me }) {
     }, AUTOSAVE_DEBOUNCE_MS);
   }, [performSave]);
 
+  const rememberNote = useCallback((note: Note) => {
+    loadedBodiesRef.current.set(note.id, { version: note.version, body: note.body });
+    setNotes((prev) => prev.map((n) => (n.id === note.id ? note : n)));
+    setAllNotes((prev) => prev.map((n) => (n.id === note.id ? note : n)));
+  }, []);
+
+  /** 본문을 편집기에 올리고, 그 본문의 문서·버전에 묶인 새 세션을 시작한다. */
+  const adopt = useCallback(
+    (note: Note) => {
+      if (autosaveTimerRef.current) {
+        clearTimeout(autosaveTimerRef.current);
+        autosaveTimerRef.current = null;
+      }
+      // 교체되는 세션은 더는 아무것도 저장하지 않는다.
+      if (sessionRef.current) sessionRef.current.touched = false;
+
+      const analyzed = analyzeTextFormat(note.body);
+      const pending = readUnsaved(me.id, note.id);
+      const alreadySaved =
+        pending &&
+        pending.title === note.title &&
+        analyzeTextFormat(pending.body).text === analyzed.text;
+      // 같은 버전에서 만든 복구본은 남의 변경을 덮지 않으므로 이어서 저장한다.
+      const restore =
+        pending &&
+        !alreadySaved &&
+        pending.writer &&
+        pending.baseVersion === note.version &&
+        note.can_edit &&
+        !note.trashed &&
+        !note.approval_required
+          ? pending
+          : null;
+      const session: Session = {
+        base: note,
+        title: restore?.title ?? note.title,
+        body: restore?.body ?? analyzed.text,
+        touched: Boolean(restore),
+        conflicted: false,
+        key: restore?.writer ?? newIdempotencyKey(),
+        lease: null,
+      };
+      sessionRef.current = session;
+      titleRef.current = session.title;
+      bodyRef.current = session.body;
+      setTitle(session.title);
+      setBody(session.body);
+      syncEditorContent(session.body);
+      setEditingId(note.id);
+
+      // Record format metadata, keeping imported raw bytes while they still match
+      setByteMetaMap((prev) => {
+        const held = prev[note.id];
+        if (
+          held &&
+          held.originalNormalized === analyzed.text &&
+          held.hasBom === analyzed.hasBom &&
+          held.lineEnding === analyzed.lineEnding
+        ) {
+          return prev;
+        }
+        return {
+          ...prev,
+          [note.id]: {
+            rawBytes: new TextEncoder().encode(note.body),
+            originalNormalized: analyzed.text,
+            hasBom: analyzed.hasBom,
+            lineEnding: analyzed.lineEnding,
+          },
+        };
+      });
+
+      if (restore) {
+        setNotice('저장되지 않았던 입력을 복원했습니다.');
+        scheduleAutosave();
+        return;
+      }
+      setSaveStatus('saved');
+      if (!pending) return;
+      const draft = recoveryDraftOf(note.id);
+      if (alreadySaved) {
+        clearUnsaved(me.id, note.id);
+        if (draft && draft.writer === pending.writer) void removeDraft(note.id).catch(() => {});
+      } else if (draft?.body !== pending.body) {
+        // 서버가 그사이 바뀌었다. 덮어쓰지 않고 복구 초안으로 보여 준다.
+        const copy = draft ? withOlderRecovery(pending, draft) : pending;
+        writeUnsaved(me.id, note.id, copy);
+        void saveConflictDraft(note.id, copy, true);
+      }
+    },
+    [me.id, recoveryDraftOf, removeDraft, saveConflictDraft, scheduleAutosave, syncEditorContent],
+  );
+
+  /** 문서를 떠날 때(전환·화면 이동)의 유일한 경로. 남은 변경은 여기서 저장한다. */
+  detachRef.current = () => {
+    const s = sessionRef.current;
+    if (!s) return;
+    s.title = titleRef.current;
+    s.body = bodyRef.current;
+    sessionRef.current = null;
+    setEditingId(null);
+    const noteId = s.base.id;
+    s.lease = leaseRef.current;
+    leaseRef.current = null;
+    if (s.touched && !s.base.approval_required) {
+      // 전송 중에 탭이 닫혀도 남도록 먼저 적어 둔다.
+      if (differsFromBase(s)) void keepUnsaved(s, 'browser');
+      void enqueueSave(noteId, () => saveSession(s, false));
+    }
+    void enqueueSave(noteId, async () => {
+      const held = s.lease;
+      s.lease = null;
+      if (held) await releaseLeaseApi(noteId, held);
+    });
+  };
+
   // Manage lease lifecycle when switching notes
   useEffect(() => {
     clearLeaseTimers();
@@ -2303,7 +2569,6 @@ export default function Editor({ me }: { me: Me }) {
 
     const note = selectedNote;
     if (!note) {
-      editingNoteRef.current = null;
       setTitle('');
       setBody('');
       syncEditorContent('');
@@ -2313,111 +2578,92 @@ export default function Editor({ me }: { me: Me }) {
       return;
     }
 
-    if (note.body_loaded === false) {
-      setTitle(note.title);
-      setBody('');
-      syncEditorContent('');
-      setLoadingBody(true);
-      setSaveStatus('saved');
-      setLastSavedAt(null);
-      let cancelled = false;
-      void api<Note>(`/notes/${encodeURIComponent(note.id)}`)
-        .then((fullNote) => {
-          if (cancelled || selectedIdRef.current !== note.id) return;
-          const hydrated: Note = { ...note, ...fullNote, body_loaded: true };
-          loadedBodiesRef.current.set(hydrated.id, {
-            version: hydrated.version,
-            body: hydrated.body,
-          });
-          selectedNoteRef.current = hydrated;
-          editingNoteRef.current = hydrated;
-          setNotes((prev) => prev.map((n) => (n.id === hydrated.id ? hydrated : n)));
-          setAllNotes((prev) => prev.map((n) => (n.id === hydrated.id ? hydrated : n)));
-          const fullAnalyzed = analyzeTextFormat(hydrated.body);
-          titleRef.current = hydrated.title;
-          bodyRef.current = fullAnalyzed.text;
-          setTitle(hydrated.title);
-          setBody(fullAnalyzed.text);
-          syncEditorContent(fullAnalyzed.text);
-          setByteMetaMap((prev) => ({
-            ...prev,
-            [hydrated.id]: {
-              rawBytes: new TextEncoder().encode(hydrated.body),
-              originalNormalized: fullAnalyzed.text,
-              hasBom: fullAnalyzed.hasBom,
-              lineEnding: fullAnalyzed.lineEnding,
-            },
-          }));
-        })
-        .catch((err) => {
-          if (!cancelled && selectedIdRef.current === note.id) {
-            setError(err instanceof Error ? err.message : '문서 본문을 불러오지 못했습니다.');
-          }
-        })
-        .finally(() => {
-          if (!cancelled) setLoadingBody(false);
-        });
-      leaseRef.current = null;
-      setLease(null);
-      setLeaseStatus(
-        note.can_edit && !note.trashed && note.approval_required ? 'proposal_mode' : 'none',
-      );
-      const noteIdForCleanup = note.id;
-      return () => {
-        cancelled = true;
-        setLoadingBody(false);
-        clearLeaseTimers();
-        const held = leaseRef.current;
-        if (held) {
-          leaseRef.current = null;
-          void releaseLeaseApi(noteIdForCleanup, held);
-        }
-      };
-    }
-
-    setLoadingBody(false);
-    editingNoteRef.current = note;
-    const analyzed = analyzeTextFormat(note.body);
-    setTitle(note.title);
-    setBody(analyzed.text);
-    syncEditorContent(analyzed.text);
-    setSaveStatus(note.approval_required ? 'saved' : 'saved');
-    setLastSavedAt(null);
-
-    // Record format metadata if not already tracked from raw file import
-    setByteMetaMap((prev) => {
-      if (prev[note.id]) return prev;
-      const rawBytes = new TextEncoder().encode(note.body);
-      return {
-        ...prev,
-        [note.id]: {
-          rawBytes,
-          originalNormalized: analyzed.text,
-          hasBom: analyzed.hasBom,
-          lineEnding: analyzed.lineEnding,
-        },
-      };
-    });
-
-    const hasConflict = Boolean(drafts[`${CONFLICT_PREFIX}${note.id}`]);
-    setConflictOpen(hasConflict && !window.matchMedia('(max-width: 900px)').matches);
-
     leaseRef.current = null;
     setLease(null);
     setLeaseStatus(
       note.can_edit && !note.trashed && note.approval_required ? 'proposal_mode' : 'none',
     );
+    setLastSavedAt(null);
 
-    const noteIdForCleanup = note.id;
-    return () => {
+    let cancelled = false;
+    const cleanup = () => {
+      cancelled = true;
+      setLoadingBody(false);
       clearLeaseTimers();
-      const held = leaseRef.current;
-      if (held) {
-        leaseRef.current = null;
-        void releaseLeaseApi(noteIdForCleanup, held);
-      }
+      detachRef.current();
     };
+
+    // 저장 중인 문서는 목록의 본문이 낡았으므로, 저장이 끝난 뒤 다시 읽는다.
+    const saving = pendingSave(note.id);
+    if (note.body_loaded === false || saving) {
+      setTitle(note.title);
+      setBody('');
+      syncEditorContent('');
+      setLoadingBody(true);
+      setSaveStatus('saved');
+      void Promise.resolve(saving)
+        .then(() => api<Note>(`/notes/${encodeURIComponent(note.id)}`))
+        .then((fullNote) => {
+          if (cancelled || selectedIdRef.current !== note.id) return;
+          const hydrated: Note = { ...note, ...fullNote, body_loaded: true };
+          selectedNoteRef.current = hydrated;
+          rememberNote(hydrated);
+          adopt(hydrated);
+        })
+        .catch((err) => {
+          if (cancelled || selectedIdRef.current !== note.id) return;
+          // 다시 읽지 못해도 가진 본문이 있으면 편집을 잇는다. 낡았다면 서버가 저장을 거절한다.
+          const held = selectedNoteRef.current;
+          if (held?.id === note.id && held.body_loaded !== false) adopt(held);
+          setError(err instanceof Error ? err.message : '문서 본문을 불러오지 못했습니다.');
+        })
+        .finally(() => {
+          if (!cancelled) setLoadingBody(false);
+        });
+      return cleanup;
+    }
+
+    setLoadingBody(false);
+    adopt(note);
+    const hasConflict = Boolean(drafts[`${CONFLICT_PREFIX}${note.id}`]);
+    setConflictOpen(hasConflict && !window.matchMedia('(max-width: 900px)').matches);
+    return cleanup;
   }, [selectedNote?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 목록 갱신으로 더 새 버전이 보이면: 손대지 않은 편집기는 새로 읽고, 손댄 편집기는 저장을 멈춘다.
+  useEffect(() => {
+    const s = sessionRef.current;
+    if (!s || !selectedNote || s.base.id !== selectedNote.id) return;
+    const { id, version } = selectedNote;
+    if (s.conflicted || version <= s.base.version) return;
+    void (async () => {
+      await pendingSave(id); // 버전을 올린 것이 진행 중인 내 저장일 수 있다.
+      if (sessionRef.current !== s || version <= s.base.version) return;
+      const fresh = await api<Note>(`/notes/${encodeURIComponent(id)}`);
+      if (sessionRef.current !== s || s.conflicted || fresh.version <= s.base.version) return;
+      const mine = { title: titleRef.current, body: bodyRef.current };
+      const matches = (title: string, body: string) =>
+        mine.title === title && mine.body === analyzeTextFormat(body).text;
+      const nothingToLose =
+        !s.touched ||
+        matches(fresh.title, fresh.body) ||
+        matches(s.base.title, s.base.body) ||
+        (submittedProposal?.noteId === id && matches(submittedProposal.title, submittedProposal.body));
+      if (nothingToLose) {
+        const hydrated: Note = { ...selectedNote, ...fresh, body_loaded: true };
+        selectedNoteRef.current = hydrated;
+        rememberNote(hydrated);
+        adopt(hydrated);
+        return;
+      }
+      s.conflicted = true;
+      setSaveStatus('error');
+      setNotice('서버 문서가 바뀌어 저장을 멈췄습니다. 입력한 내용은 복구 초안에 보관합니다.');
+      await keepUnsaved(s, 'draft', true);
+    })().catch(() => {
+      // 읽지 못해도 저장은 이전 버전 기준이라 서버가 거절한다.
+    });
+  }, [selectedNote?.id, selectedNote?.version]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Heartbeat (18s) & Idle release (10min) timers while lease is active
   useEffect(() => {
@@ -2440,12 +2686,9 @@ export default function Editor({ me }: { me: Me }) {
         setError(
           `편집 잠금 갱신 실패: ${err instanceof Error ? err.message : '잠금이 만료되었습니다.'}`,
         );
-        const curNote = selectedNoteRef.current;
-        if (curNote) {
-          const srvText = analyzeTextFormat(curNote.body).text;
-          if (titleRef.current !== curNote.title || bodyRef.current !== srvText) {
-            await saveConflictDraft(noteId, titleRef.current, bodyRef.current, curNote.version);
-          }
+        const s = sessionRef.current;
+        if (s?.base.id === noteId && s.touched && differsFromBase(s)) {
+          await keepUnsaved(s, 'draft', true);
         }
       });
     }, HEARTBEAT_MS);
@@ -2455,13 +2698,8 @@ export default function Editor({ me }: { me: Me }) {
       if (!currentLease || selectedIdRef.current !== noteId) return;
       if (Date.now() - lastActivityRef.current >= IDLE_RELEASE_MS) {
         const releaseIdle = async () => {
-          const curNote = selectedNoteRef.current;
-          if (curNote) {
-            const srvText = analyzeTextFormat(curNote.body).text;
-            if (titleRef.current !== curNote.title || bodyRef.current !== srvText) {
-              await performSave();
-            }
-          }
+          const s = sessionRef.current;
+          if (s?.base.id === noteId && s.touched && differsFromBase(s)) await performSave();
           const latestLease = leaseRef.current;
           if (latestLease) {
             leaseRef.current = null;
@@ -2487,14 +2725,14 @@ export default function Editor({ me }: { me: Me }) {
         idleTimerRef.current = null;
       }
     };
-  }, [lease, selectedNote?.id, selectedNote?.approval_required, performSave, releaseLeaseApi, saveConflictDraft]);
+  }, [lease, selectedNote?.id, selectedNote?.approval_required, performSave, releaseLeaseApi, differsFromBase, keepUnsaved]);
 
   // Release held edit lease if user switches to preview mode with no unsaved edits
   useEffect(() => {
     if (viewMode !== 'preview') return;
-    const note = selectedNoteRef.current;
+    const note = sessionRef.current?.base;
     const held = leaseRef.current;
-    if (!note || !held) return;
+    if (!note || !held || pendingSave(note.id)) return;
     const srvText = analyzeTextFormat(note.body).text;
     const clean = titleRef.current.trim() === note.title && bodyRef.current === srvText;
     if (!clean) return;
@@ -2506,41 +2744,15 @@ export default function Editor({ me }: { me: Me }) {
 
   // Keep refs updated for CodeMirror callbacks
   saveActionRef.current = () => {
-    void performSave({ manual: true });
-  };
-  flushSaveRef.current = async () => {
-    const noteAtStart = editingNoteRef.current;
-    if (!noteAtStart) return;
-    if (autosaveTimerRef.current) {
-      clearTimeout(autosaveTimerRef.current);
-      autosaveTimerRef.current = null;
-    }
-    const currentBody = viewRef.current?.state.doc.toString() ?? bodyRef.current;
-    await performSave({
-      flush: true,
-      noteOverride: noteAtStart,
-      forceText: { title: titleRef.current, body: currentBody },
-    });
+    void performSave(true);
   };
 
-  const selectNoteWithFlush = useCallback((nextId: string | null) => {
-    if (!nextId) {
-      setSelectedId(null);
-      return;
-    }
-    const navigate = () => {
-      setSelectedId(nextId);
-      const nextHash = `문서/${nextId}`;
-      if (decodeURIComponent(location.hash.slice(1)) !== nextHash) {
-        skipNextHashFlushRef.current = true;
-        location.hash = nextHash;
-      }
-    };
-    if (nextId !== selectedIdRef.current) {
-      void flushSaveRef.current().finally(navigate);
-      return;
-    }
-    navigate();
+  // 떠나는 문서의 저장은 전환 effect의 cleanup이 맡으므로 바로 이동한다.
+  const selectNote = useCallback((nextId: string | null) => {
+    setSelectedId(nextId);
+    if (!nextId) return;
+    const nextHash = `문서/${nextId}`;
+    if (safeDecode(location.hash.slice(1)) !== nextHash) location.hash = nextHash;
   }, []);
 
   // Cursor / selection movement only refreshes activity timestamp (never acquires a lease)
@@ -2862,7 +3074,7 @@ export default function Editor({ me }: { me: Me }) {
           newNoteId.current = created.id;
           setViewMode('edit');
         }
-        selectNoteWithFlush(created.id);
+        selectNote(created.id);
         setNotice(`새 문서 "${created.title}"을(를) 만들었습니다.`);
         return created;
       } catch (err) {
@@ -2910,7 +3122,7 @@ export default function Editor({ me }: { me: Me }) {
       await load();
       if (!trashed) {
         setSidebarTab('active');
-        selectNoteWithFlush(note.id);
+        selectNote(note.id);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : '휴지통 처리에 실패했습니다.');
@@ -2947,6 +3159,8 @@ export default function Editor({ me }: { me: Me }) {
 
       if (mode === 'new' || !selectedNote || !canModifyCurrent) {
         await createNote(baseName, storageBody, newApprovalRequired, meta);
+      } else if (sessionRef.current?.base.id !== selectedNote.id) {
+        setError('문서 본문이 준비된 뒤에 다시 불러와 주세요.');
       } else {
         setByteMetaMap((prev) => ({ ...prev, [selectedNote.id]: meta }));
         titleRef.current = baseName;
@@ -3054,18 +3268,17 @@ export default function Editor({ me }: { me: Me }) {
 
   const handleApplyVersionToCurrent = async (ver: NoteVersion) => {
     if (!selectedNote || !canModifyCurrent) return;
+    const session = sessionRef.current;
+    if (session?.base.id !== selectedNote.id) return;
     const normalized = analyzeTextFormat(ver.body).text;
     titleRef.current = ver.title;
     bodyRef.current = normalized;
     setTitle(ver.title);
     setBody(normalized);
     syncEditorContent(normalized);
+    session.touched = true;
     onUserEditRef.current();
-    await performSave({
-      manual: true,
-      forceText: { title: ver.title, body: normalized },
-    });
-    if (saveSucceededRef.current) {
+    if (await performSave(true)) {
       await loadVersions(selectedNote.id);
       setNotice(`v${ver.version} 내용을 현재 문서의 새 버전으로 적용했습니다.`);
     }
@@ -3076,7 +3289,7 @@ export default function Editor({ me }: { me: Me }) {
       const found = resolveWikiTarget(wikiLookupRef.current, target);
       if (found) {
         setSidebarTab(found.trashed ? 'trash' : 'active');
-        selectNoteWithFlush(found.id);
+        selectNote(found.id);
         if (found.vault_path) {
           const parts = found.vault_path.split('/');
           if (parts.length > 1) {
@@ -3127,6 +3340,7 @@ export default function Editor({ me }: { me: Me }) {
       view.focus();
     } else {
       const next = body ? `${body}\n\n${tpl.body}` : tpl.body;
+      bodyRef.current = next;
       setBody(next);
       syncEditorContent(next);
       scheduleAutosave();
@@ -3135,6 +3349,12 @@ export default function Editor({ me }: { me: Me }) {
   };
 
   // Conflict resolution actions
+  // 충돌 중에도 계속 입력할 수 있으므로, 그때는 화면의 글이 저장된 초안보다 새것이다.
+  const currentRecovery = (noteId: string): ConflictPayload | null => {
+    const s = sessionRef.current;
+    return s && s.base.id === noteId && s.conflicted ? recoveryOf(s) : currentConflict;
+  };
+
   const handleResolveOverwrite = async () => {
     if (!selectedNote || !currentConflict || conflictResolving) return;
     const noteId = selectedNote.id;
@@ -3155,23 +3375,28 @@ export default function Editor({ me }: { me: Me }) {
     ) {
       return;
     }
+    const mine = currentRecovery(noteId);
+    if (selectedIdRef.current !== noteId || !mine) return;
 
     setConflictResolving(true);
     try {
-      selectedNoteRef.current = fresh;
-      editingNoteRef.current = fresh;
-      setNotes((prev) => prev.map((n) => (n.id === fresh.id ? fresh : n)));
-      setAllNotes((prev) => prev.map((n) => (n.id === fresh.id ? fresh : n)));
-
-      const normalized = analyzeTextFormat(currentConflict.body).text;
-      titleRef.current = currentConflict.title;
+      const hydrated: Note = { ...selectedNote, ...fresh, body_loaded: true };
+      selectedNoteRef.current = hydrated;
+      rememberNote(hydrated);
+      clearUnsaved(me.id, noteId); // 바로 아래에서 편집기로 옮겨 담는다.
+      adopt(hydrated);
+      const session = sessionRef.current!;
+      session.older = null; // 지금 옮겨 담는 글이 기존 초안을 대신한다.
+      const normalized = analyzeTextFormat(mine.body).text;
+      session.touched = true;
+      titleRef.current = mine.title;
       bodyRef.current = normalized;
-      setTitle(currentConflict.title);
+      setTitle(mine.title);
       setBody(normalized);
       syncEditorContent(normalized);
 
-      if (!fresh.approval_required && !leaseRef.current) {
-        const acquired = await acquireLease(fresh);
+      if (!hydrated.approval_required && !leaseRef.current) {
+        const acquired = await acquireLease(hydrated);
         if (!acquired) {
           setError(
             '다른 세션이 편집 잠금을 보유 중입니다. 잠금이 해제된 뒤 다시 시도해 주세요. 충돌 초안은 유지됩니다.',
@@ -3179,11 +3404,7 @@ export default function Editor({ me }: { me: Me }) {
           return;
         }
       }
-      await performSave({
-        manual: true,
-        forceText: { title: currentConflict.title, body: normalized },
-      });
-      if (!saveSucceededRef.current) {
+      if (!(await performSave(true))) {
         setError('복구 초안을 최신 버전에 저장하지 못했습니다. 초안을 유지합니다.');
         return;
       }
@@ -3197,15 +3418,17 @@ export default function Editor({ me }: { me: Me }) {
   };
 
   const handleResolveSaveAsNew = async () => {
-    if (!selectedNote || !currentConflict) return;
-    const created = await createNote(
-      `${currentConflict.title} (충돌 복구)`,
-      currentConflict.body,
-      false,
-    );
-    if (created) {
-      await deleteConflictDraft(selectedNote.id);
-    }
+    if (!selectedNote) return;
+    const noteId = selectedNote.id;
+    const mine = currentRecovery(noteId);
+    if (!mine) return;
+    // 글을 새 문서로 옮겨 담으므로 원래 문서에는 저장하지 않는다.
+    const session = sessionRef.current;
+    const touched = session?.touched ?? false;
+    if (session) session.touched = false;
+    const created = await createNote(`${mine.title} (충돌 복구)`, mine.body, false);
+    if (created) await deleteConflictDraft(noteId);
+    else if (session) session.touched = touched;
   };
 
   const handleResolveKeepServer = async () => {
@@ -3219,28 +3442,19 @@ export default function Editor({ me }: { me: Me }) {
       setError(err instanceof Error ? err.message : '최신 문서를 불러오지 못했습니다.');
       return;
     }
+    if (selectedIdRef.current !== noteId) return;
 
-    selectedNoteRef.current = fresh;
-    editingNoteRef.current = fresh;
-    setNotes((prev) => prev.map((n) => (n.id === fresh.id ? fresh : n)));
-    setAllNotes((prev) => prev.map((n) => (n.id === fresh.id ? fresh : n)));
-    const analyzed = analyzeTextFormat(fresh.body);
-    titleRef.current = fresh.title;
-    bodyRef.current = analyzed.text;
-    setTitle(fresh.title);
-    setBody(analyzed.text);
-    syncEditorContent(analyzed.text);
-    setByteMetaMap((prev) => ({
-      ...prev,
-      [fresh.id]: {
-        rawBytes: new TextEncoder().encode(fresh.body),
-        originalNormalized: analyzed.text,
-        hasBom: analyzed.hasBom,
-        lineEnding: analyzed.lineEnding,
-      },
-    }));
+    // 버리기로 한 글이 뒤늦게 다시 초안이 되지 않게 먼저 멈춘다.
+    if (autosaveTimerRef.current) clearTimeout(autosaveTimerRef.current);
+    autosaveTimerRef.current = null;
+    if (sessionRef.current) sessionRef.current.touched = false;
+    await pendingSave(noteId);
     await deleteConflictDraft(noteId);
-    setSaveStatus('saved');
+    if (selectedIdRef.current !== noteId) return;
+    const hydrated: Note = { ...selectedNote, ...fresh, body_loaded: true };
+    selectedNoteRef.current = hydrated;
+    rememberNote(hydrated);
+    adopt(hydrated);
     await load();
     if (versionsOpen) await loadVersions(noteId);
     setNotice('서버 버전을 유지하고 충돌 복구 초안을 삭제했습니다.');
@@ -3548,7 +3762,7 @@ export default function Editor({ me }: { me: Me }) {
             conflictPrefix={CONFLICT_PREFIX}
             externalExpandFolder={expandFolderTarget}
             onSelectNote={(n) => {
-              selectNoteWithFlush(n.id);
+              selectNote(n.id);
               closeMobileDrawer();
             }}
           />
@@ -3901,7 +4115,7 @@ export default function Editor({ me }: { me: Me }) {
                       type="button"
                       className="primary"
                       disabled={proposalSubmitting}
-                      onClick={() => void performSave({ manual: true })}
+                      onClick={() => void performSave(true)}
                       style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
                     >
                       <Send size={14} aria-hidden="true" />
@@ -3913,7 +4127,7 @@ export default function Editor({ me }: { me: Me }) {
                         type="button"
                         className="primary"
                         disabled={saveStatus === 'saving'}
-                        onClick={() => void performSave({ manual: true })}
+                        onClick={() => void performSave(true)}
                         style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
                       >
                         <Save size={14} aria-hidden="true" />
@@ -4537,12 +4751,17 @@ export default function Editor({ me }: { me: Me }) {
                   <h1 className="writing-preview-title">
                     {title || '(제목 없음)'}
                   </h1>
-                  <RichPreview
-                    content={body}
-                    wikiLookup={wikiLookup}
-                    onNavigateWiki={(target, isEmbed) => void handleNavigateWiki(target, isEmbed)}
-                    onToggleCheckbox={editorEditable ? togglePreviewTaskAtIndex : undefined}
-                  />
+                  <ErrorBoundary
+                    resetKey={body}
+                    message="미리보기를 표시하지 못했습니다. 편집 화면에서 내용을 확인해 주세요."
+                  >
+                    <RichPreview
+                      content={body}
+                      wikiLookup={wikiLookup}
+                      onNavigateWiki={(target, isEmbed) => void handleNavigateWiki(target, isEmbed)}
+                      onToggleCheckbox={editorEditable ? togglePreviewTaskAtIndex : undefined}
+                    />
+                  </ErrorBoundary>
                 </div>
               )}
             </div>
@@ -4612,7 +4831,7 @@ export default function Editor({ me }: { me: Me }) {
                           <button
                             key={bl.note.id}
                             type="button"
-                            onClick={() => selectNoteWithFlush(bl.note.id)}
+                            onClick={() => selectNote(bl.note.id)}
                             className="panel stack"
                             style={{ textAlign: 'left', padding: '0.45rem 0.6rem', gap: '0.2rem' }}
                           >
