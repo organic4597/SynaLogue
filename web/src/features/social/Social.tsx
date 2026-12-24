@@ -1,6 +1,6 @@
 import { ContextTray, useWorkspaceShell } from '../../app/InspectorContext';
 import { SkeletonList } from '../../app/Skeleton';
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -222,6 +222,9 @@ function writeStoredDrafts(userId: string, drafts: Record<string, string>) {
   }
 }
 
+// 읽던 위치. 화면을 옮겼다 돌아와도 남도록 컴포넌트 밖에 두며 새로고침하면 사라진다.
+const readingPositions = new Map<string, { seq: number; offset: number; lastSeq: number }>();
+
 export default function Social({ me }: { me: Me }) {
   const [tab, setTab] = useState<Tab>(tabFromHash);
   // 탭을 바꾸면 주소도 함께 바꿔 새로고침과 뒤로 가기가 같은 화면을 연다.
@@ -304,6 +307,13 @@ export default function Social({ me }: { me: Me }) {
   } | null>(null);
   const stickToBottomRef = useRef(true);
   const forceBottomRef = useRef(false);
+  // 대화를 바꾸거나 목록이 다시 그려지면 읽던 위치를 한 번 되돌린다.
+  const restorePendingRef = useRef(true);
+  const restoreConvRef = useRef<string | null>(null);
+  const attachMessageList = useCallback((node: HTMLDivElement | null) => {
+    messageListRef.current = node;
+    if (node) restorePendingRef.current = true;
+  }, []);
 
   useEffect(() => {
     selectedConvRef.current = selectedConvId;
@@ -354,13 +364,51 @@ export default function Social({ me }: { me: Me }) {
     const atBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 80;
     stickToBottomRef.current = atBottom;
     if (atBottom) setNewMessages(0);
+    // 다른 대화의 메시지가 아직 화면에 있을 때는 기록하지 않는다.
+    if (restorePendingRef.current || !selectedConvId || messages[0]?.conversation_id !== selectedConvId) return;
+    const key = `${me.id}:${selectedConvId}`;
+    if (atBottom) {
+      readingPositions.delete(key);
+      return;
+    }
+    const top = list.getBoundingClientRect().top;
+    const first = Array.from(list.querySelectorAll<HTMLElement>('[data-seq]')).find(
+      (node) => node.getBoundingClientRect().bottom > top,
+    );
+    if (!first) return;
+    readingPositions.set(key, {
+      seq: Number(first.dataset.seq),
+      offset: first.getBoundingClientRect().top - top,
+      // 마지막으로 끝까지 본 곳. 위를 읽는 동안 온 메시지는 계속 새 메시지로 센다.
+      lastSeq: readingPositions.get(key)?.lastSeq ?? messages[messages.length - 1].seq,
+    });
   };
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    if (restoreConvRef.current !== selectedConvId) {
+      restoreConvRef.current = selectedConvId;
+      restorePendingRef.current = true;
+    }
+    const list = messageListRef.current;
+    if (restorePendingRef.current) {
+      if (!list || !selectedConvId || messages[0]?.conversation_id !== selectedConvId) return;
+      restorePendingRef.current = false;
+      const saved = readingPositions.get(`${me.id}:${selectedConvId}`);
+      const anchor = saved
+        && Array.from(list.querySelectorAll<HTMLElement>('[data-seq]')).find((node) => Number(node.dataset.seq) >= saved.seq);
+      if (saved && anchor) {
+        forceBottomRef.current = false;
+        stickToBottomRef.current = false;
+        list.scrollTop += anchor.getBoundingClientRect().top - list.getBoundingClientRect().top - saved.offset;
+        setNewMessages(messages.filter((m) => m.seq > saved.lastSeq && m.sender_id !== me.id).length);
+        return;
+      }
+      forceBottomRef.current = true;
+    }
     if (forceBottomRef.current || stickToBottomRef.current) {
       scrollMessagesToBottom();
     }
-  }, [messages, selectedConvId, scrollMessagesToBottom]);
+  }, [messages, selectedConvId, tab, showNewGroup, me.id, scrollMessagesToBottom]);
 
   const selectedConv = useMemo(
     () => conversations.find((c) => c.id === selectedConvId) ?? null,
@@ -1474,7 +1522,7 @@ export default function Social({ me }: { me: Me }) {
                 )}
 
                 <div
-                  ref={messageListRef}
+                  ref={attachMessageList}
                   className="panel scroll stack social-message-list"
                   aria-live="polite"
                   aria-label="메시지 목록"
@@ -1490,6 +1538,7 @@ export default function Social({ me }: { me: Me }) {
                       return (
                         <article
                           key={m.id}
+                          data-seq={m.seq}
                           className={`panel stack message-bubble ${mine ? 'selected mine' : 'other'}`}
                           aria-label={`${m.sender_display_name}님의 메시지`}
                         >
