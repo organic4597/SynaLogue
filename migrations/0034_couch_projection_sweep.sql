@@ -1,6 +1,24 @@
 -- LiveSync: let the server find queued remote revisions that no request will revisit
--- (expired or abandoned edit leases, failed projections). Additive only: no existing
--- row is rewritten.
+-- (expired or abandoned edit leases, failed projections), and let LiveSync writers take
+-- the same vault lock as note writes. Additive only: no existing row is rewritten.
+
+-- A note write locks its vault row (app.project_note) before LiveSync publishing locks the
+-- vault sequence, so device uploads must take the two in that order too. synalogue_app has
+-- no UPDATE privilege on app.vaults, which a row lock requires.
+CREATE OR REPLACE FUNCTION app.lock_sync_vault(p_vault_id uuid)
+RETURNS void
+LANGUAGE sql
+SECURITY DEFINER
+SET search_path = pg_catalog, app
+AS $$
+    SELECT 1 FROM app.vaults
+     WHERE id = p_vault_id
+       AND owner_user_id = app.current_user_id()
+       AND app.server_authorized()
+       FOR UPDATE
+$$;
+REVOKE ALL ON FUNCTION app.lock_sync_vault(uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION app.lock_sync_vault(uuid) TO synalogue_app;
 
 -- The queue is newer than 0018, so its SECURITY DEFINER reader needs its own policy.
 DROP POLICY IF EXISTS owner_read ON app.couch_projection_queue;
