@@ -34,8 +34,12 @@ import { safeDecode } from '../../lib/safeDecode';
 import {
   clearUnsaved,
   enqueueSave,
+  parseConflictDraft,
   pendingSave,
   readUnsaved,
+  registerFlush,
+  serializeConflictDraft,
+  withOlderRecovery,
   writeUnsaved,
   type EditSession,
   type Recovery,
@@ -84,6 +88,7 @@ import {
 import { api, type Me } from '../../lib/api';
 import { useWorkspaceShell } from '../../app/InspectorContext';
 import Extras from './Extras';
+import { mayKeepLocalText } from '../../lib/localText';
 
 export interface Note {
   id: string;
@@ -457,47 +462,6 @@ function encodeExportBytes(currentText: string, meta?: ByteMeta): Uint8Array<Arr
   out[2] = 0xbf;
   out.set(encoded, 3);
   return out;
-}
-
-function serializeConflictDraft(payload: ConflictPayload): string {
-  return JSON.stringify({ __synalogue_conflict: 1, ...payload });
-}
-
-function parseConflictDraft(raw: string, fallbackTitle: string): ConflictPayload {
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    if (
-      parsed &&
-      typeof parsed === 'object' &&
-      '__synalogue_conflict' in parsed &&
-      typeof (parsed as Record<string, unknown>).body === 'string'
-    ) {
-      const rec = parsed as Record<string, unknown>;
-      return {
-        title: typeof rec.title === 'string' ? rec.title : fallbackTitle,
-        body: rec.body as string,
-        baseVersion: typeof rec.baseVersion === 'number' ? rec.baseVersion : 0,
-        savedAt: typeof rec.savedAt === 'string' ? rec.savedAt : '',
-        writer: typeof rec.writer === 'string' ? rec.writer : undefined,
-      };
-    }
-  } catch {
-    // Plain text fallback for externally saved conflict drafts
-  }
-  return {
-    title: fallbackTitle,
-    body: raw,
-    baseVersion: 0,
-    savedAt: '',
-  };
-}
-
-function withOlderRecovery(newer: ConflictPayload, older: ConflictPayload): ConflictPayload {
-  return {
-    ...newer,
-    body: `${newer.body}\n\n---\n\n이전 복구 초안 (기준 v${older.baseVersion || '?'})\n\n${older.body}`,
-    writer: undefined,
-  };
 }
 
 function isConflictError(err: unknown): boolean {
@@ -1917,6 +1881,8 @@ export default function Editor({ me }: { me: Me }) {
 
   const saveConflictDraft = useCallback(
     async (noteId: string, copy: ConflictPayload, openPanel: boolean) => {
+      // 로그아웃한 뒤 늦게 온 저장이 다른 계정의 초안에 쓰지 않게 한다.
+      if (!mayKeepLocalText(me.id)) return;
       const target = `${CONFLICT_PREFIX}${noteId}`;
       const serialized = serializeConflictDraft(copy);
       draftsRef.current = { ...draftsRef.current, [target]: serialized };
@@ -1932,7 +1898,7 @@ export default function Editor({ me }: { me: Me }) {
         );
       }
     },
-    [],
+    [me.id],
   );
 
   const removeDraft = useCallback(async (noteId: string) => {
@@ -2003,7 +1969,7 @@ export default function Editor({ me }: { me: Me }) {
   useEffect(() => {
     const unsaved = () => {
       const s = sessionRef.current;
-      return s && s.touched && differsFromBase(s) ? s : null;
+      return s && s.touched && mayKeepLocalText(me.id) && differsFromBase(s) ? s : null;
     };
     const onBeforeUnload = (event: BeforeUnloadEvent) => {
       if (!unsaved()) return;
@@ -2035,7 +2001,7 @@ export default function Editor({ me }: { me: Me }) {
       window.removeEventListener('beforeunload', onBeforeUnload);
       window.removeEventListener('pagehide', onPageHide);
     };
-  }, [differsFromBase, keepUnsaved]);
+  }, [me.id, differsFromBase, keepUnsaved]);
 
   const fetchDrafts = useCallback(async () => {
     try {
@@ -2218,6 +2184,7 @@ export default function Editor({ me }: { me: Me }) {
     async (s: Session, manual: boolean): Promise<boolean> => {
       const noteId = s.base.id;
       const active = () => sessionRef.current === s;
+      if (!mayKeepLocalText(me.id)) return false;
       // 떠났고 남은 변경이 없는 세션(새로 읽은 본문으로 교체된 것 포함)은 아무것도 쓰지 않는다.
       if (!active() && !s.touched) return true;
       // 권한·휴지통 같은 상태는 목록의 최신값을, 내용과 버전은 세션의 기준을 쓴다.
@@ -2406,6 +2373,7 @@ export default function Editor({ me }: { me: Me }) {
       }
     },
     [
+      me.id,
       clearOwnRecovery,
       differsFromBase,
       keepUnsaved,
@@ -2425,6 +2393,20 @@ export default function Editor({ me }: { me: Me }) {
       return enqueueSave(s.base.id, () => saveSession(s, manual));
     },
     [saveSession],
+  );
+
+  useEffect(
+    () =>
+      registerFlush(async () => {
+        const s = sessionRef.current;
+        if (!s || !s.touched || !differsFromBase(s)) return;
+        if (autosaveTimerRef.current) clearTimeout(autosaveTimerRef.current);
+        autosaveTimerRef.current = null;
+        // 저장 요청이 끝나지 않아도 남도록 먼저 적는다. 승인 필요 문서는 복구 초안으로만 남긴다.
+        await keepUnsaved(s, 'browser');
+        if (!s.base.approval_required) await performSave();
+      }),
+    [differsFromBase, keepUnsaved, performSave],
   );
 
   const scheduleAutosave = useCallback(() => {
