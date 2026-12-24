@@ -891,7 +891,9 @@ export default function Social({ me }: { me: Me }) {
         : ' 다시 참여하려면 새 초대가 필요합니다.';
     const ok = await confirmDialog({
       title: invited ? '그룹 초대 거절' : action,
-      message: `“${conversationName(selectedConv)}” ${action}하시겠어요?${detail}`,
+      message: `“${conversationName(selectedConv)}” ${
+        invited ? '그룹 초대를 거절하시겠어요?' : selectedConv.kind === 'direct' ? '대화에서 나가시겠어요?' : '그룹 대화에서 나가시겠어요?'
+      }${detail}`,
       confirmLabel: invited ? '거절' : '나가기',
       danger: true,
     });
