@@ -22,6 +22,7 @@ import {
 
 export function TimelineDashboard({
   displayName,
+  defaultWeeks = 6,
   members,
   projects,
   tasks,
@@ -32,6 +33,7 @@ export function TimelineDashboard({
   onOpenNewTask,
 }: {
   displayName: string;
+  defaultWeeks?: 2 | 6;
   members: PlanningMember[];
   projects: PlanningProject[];
   tasks: PlanningTask[];
@@ -41,7 +43,7 @@ export function TimelineDashboard({
   onShiftTask: (task: PlanningTask, deltaDays: number) => void;
   onOpenNewTask: (projectId?: string) => void;
 }) {
-  const [horizonWeeks, setHorizonWeeks] = useState<2 | 6>(6);
+  const [horizonWeeks, setHorizonWeeks] = useState<2 | 6>(defaultWeeks);
   const today = todayIso();
   const weekMon = mondayOfWeek(today);
   const workdaysThisWeek = useMemo(() => nextWorkdays(5, weekMon), [weekMon]);

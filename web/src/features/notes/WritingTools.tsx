@@ -162,7 +162,7 @@ export function duplicateCurrentLine(view: EditorView) {
   return true;
 }
 
-export function indentListLines(view: EditorView, dir: 1 | -1) {
+export function indentListLines(view: EditorView, dir: 1 | -1, size = 2) {
   if (view.state.readOnly || view.composing) return false;
   const { from, to } = view.state.selection.main;
   const startLine = view.state.doc.lineAt(from).number;
@@ -180,12 +180,12 @@ export function indentListLines(view: EditorView, dir: 1 | -1) {
   for (let ln = startLine; ln <= endLine; ln += 1) {
     const line = view.state.doc.line(ln);
     if (dir === 1) {
-      changes.push({ from: line.from, to: line.from, insert: '  ' });
-    } else if (line.text.startsWith('  ')) {
-      changes.push({ from: line.from, to: line.from + 2, insert: '' });
-    } else if (line.text.startsWith('\t')) {
-      changes.push({ from: line.from, to: line.from + 1, insert: '' });
+      changes.push({ from: line.from, to: line.from, insert: ' '.repeat(size) });
+      continue;
     }
+    const spaces = Math.min(size, line.text.length - line.text.replace(/^ +/, '').length);
+    const cut = spaces || (line.text.startsWith('\t') ? 1 : 0);
+    if (cut) changes.push({ from: line.from, to: line.from + cut, insert: '' });
   }
   if (changes.length === 0) return false;
   view.dispatch({ changes, scrollIntoView: true, userEvent: 'input.indent' });

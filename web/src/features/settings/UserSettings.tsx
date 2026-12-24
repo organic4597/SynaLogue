@@ -340,6 +340,14 @@ export default function UserSettings({ me }: { me: Me }) {
         timeline_default_weeks: timelineDefaultWeeks,
         default_daily_hours: hoursNum,
       });
+      // 이 브라우저에 남은 편집기 조정값이 새로 고른 설정을 가리지 않게 한다.
+      const before = data?.preferences;
+      try {
+        if (editorMode !== before?.editor_mode && editorMode !== 'split') {
+          localStorage.setItem('syna:editor:live', editorMode === 'live' ? '1' : '0');
+        }
+        if (editorLineWidth !== before?.editor_line_width) localStorage.removeItem('syna:editor:width');
+      } catch {}
       setNotice('문서 편집기 및 협업 환경설정을 서버에 저장했습니다.');
       await load();
       window.dispatchEvent(new Event('profile-updated'));
@@ -793,7 +801,7 @@ export default function UserSettings({ me }: { me: Me }) {
                     }
                   >
                     <option value="narrow">좁게 (집중 읽기 · 680px)</option>
-                    <option value="normal">보통 (균형 · 820px)</option>
+                    <option value="normal">보통 (균형 · 760px)</option>
                     <option value="wide">넓게 (표·코드 중심 · 전체 폭)</option>
                   </select>
                 </div>
@@ -819,10 +827,10 @@ export default function UserSettings({ me }: { me: Me }) {
                       setEditorAutoSaveSec(Number(e.target.value) as 3 | 5 | 10 | 30)
                     }
                   >
-                    <option value={3}>3초 (즉시 동기화)</option>
-                    <option value={5}>5초 (권장)</option>
-                    <option value={10}>10초</option>
-                    <option value={30}>30초</option>
+                    <option value={3}>3초마다</option>
+                    <option value={5}>기본 · 입력을 멈추면 바로 (권장)</option>
+                    <option value={10}>10초마다</option>
+                    <option value={30}>30초마다</option>
                   </select>
                 </div>
               </div>

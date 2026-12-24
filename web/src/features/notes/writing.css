@@ -1596,3 +1596,11 @@ button.md-embed-chip.is-resolved .md-embed-badge {
     font-size: 1.8rem;
   }
 }
+
+/* 사용자 설정: 편집기 글꼴. sans는 기본 규칙 그대로다. */
+.writing-page[data-editor-font='serif'] :is(.writing-body .cm-editor .cm-scroller, .md-preview) {
+  font-family: 'Noto Serif KR', 'Nanum Myeongjo', AppleMyungjo, Batang, serif;
+}
+.writing-page[data-editor-font='mono'] :is(.writing-body .cm-editor .cm-scroller, .md-preview) {
+  font-family: var(--syna-font-mono);
+}
