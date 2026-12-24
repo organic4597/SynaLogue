@@ -261,11 +261,12 @@ export default function Catalog({ me }: { me: Me }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [trashUndo, setTrashUndo] = useState<{ item: CatalogItem; message: string } | null>(null);
   useEffect(() => {
     if (!notice) return;
-    const timer = window.setTimeout(() => setNotice(null), 5000);
+    const timer = window.setTimeout(() => setNotice(null), trashUndo?.message === notice ? 8000 : 5000);
     return () => window.clearTimeout(timer);
-  }, [notice]);
+  }, [notice, trashUndo]);
   const [clearedAttributes, setClearedAttributes] = useState<{
     status: CatalogStatus;
     tags: string[];
@@ -650,11 +651,11 @@ export default function Catalog({ me }: { me: Me }) {
     setError(null);
     try {
       await api(`/notes/${item.id}/trash`, 'POST', { trashed: !item.trashed });
-      setNotice(
-        item.trashed
-          ? `"${item.title}"을(를) 복원했습니다.`
-          : `"${item.title}"을(를) 휴지통으로 이동했습니다.`,
-      );
+      const message = item.trashed
+        ? `"${item.title}"을(를) 복원했습니다.`
+        : `"${item.title}"을(를) 휴지통으로 이동했습니다.`;
+      setTrashUndo(item.trashed ? null : { item: { ...item, trashed: true }, message });
+      setNotice(message);
       await loadAll(filters);
     } catch (err) {
       setError(err instanceof Error ? err.message : '휴지통 상태를 변경하지 못했습니다.');
@@ -1301,6 +1302,11 @@ export default function Catalog({ me }: { me: Me }) {
       {notice && (
         <div className="banner" role="status">
           {notice}
+          {trashUndo?.message === notice && (
+            <button type="button" disabled={saving} onClick={() => void toggleTrashNote(trashUndo.item)}>
+              실행 취소
+            </button>
+          )}
         </div>
       )}
 
