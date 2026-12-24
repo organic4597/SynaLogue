@@ -344,7 +344,7 @@ function buildTemplates(): TemplateItem[] {
     name: '회의록',
     description: '안건, 결정 사항, 후속 액션 아이템 정리',
     title: `회의록 (${today})`,
-    body: `# 회의록\n\n:::callout info 회의 개요\n- **일시**: ${today}\n- **참석자**: \n- **관련 문서**: [[프로젝트 홈]]\n:::\n\n## 주요 안건\n1. 현황 공유\n2. 이슈 논의\n\n## 결정 사항\n- \n\n## 액션 아이템\n- [ ] 담당자 / 기한 / 할 일\n\n:::toggle 참고 자료 및 메모\n추가 메모를 여기에 정리하세요.\n:::\n`,
+    body: `# 회의록\n\n:::callout info 회의 개요\n- **일시**: ${today}\n- **참석자**: \n- **관련 문서**: 프로젝트 홈 (예시)\n:::\n\n## 주요 안건\n1. 현황 공유\n2. 이슈 논의\n\n## 결정 사항\n- \n\n## 액션 아이템\n- [ ] 담당자 / 기한 / 할 일\n\n:::toggle 참고 자료 및 메모\n추가 메모를 여기에 정리하세요.\n:::\n`,
   },
   {
     id: 'rfc',
@@ -1343,6 +1343,11 @@ export default function Editor({ me }: { me: Me }) {
   const loadedBodiesRef = useRef<Map<string, { version: number; body: string }>>(new Map());
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(null), 5000);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
 
   const [viewMode, setViewMode] = useState<ViewMode>('edit');
   const [lease, setLease] = useState<EditLease | null>(null);
@@ -1495,6 +1500,7 @@ export default function Editor({ me }: { me: Me }) {
   const optionsMenuRef = useRef<HTMLDetailsElement | null>(null);
   const outlinePanelRef = useRef<HTMLElement | null>(null);
   const linksPanelRef = useRef<HTMLDivElement | null>(null);
+  const versionsPanelRef = useRef<HTMLDivElement | null>(null);
   const closeOptionsMenu = useCallback(() => {
     if (optionsMenuRef.current) optionsMenuRef.current.open = false;
   }, []);
@@ -1509,6 +1515,15 @@ export default function Editor({ me }: { me: Me }) {
       target.focus({ preventScroll: true });
     });
   }, [closeOptionsMenu]);
+  useEffect(() => {
+    if (!versionsOpen) return;
+    const frame = window.requestAnimationFrame(() => {
+      versionsPanelRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      versionsPanelRef.current?.focus({ preventScroll: true });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [versionsOpen]);
+
   useEffect(() => {
     if (!outlineOpen && !linksPanelOpen) return;
     if (outlineOpen) outlinePanelRef.current?.focus();
@@ -3387,6 +3402,7 @@ export default function Editor({ me }: { me: Me }) {
               onClick={() => { closeMobileDrawer(); setTemplatesOpen((v) => !v); }}
               aria-expanded={templatesOpen}
               title="템플릿 선택"
+              aria-label="템플릿 선택"
             >
               <BookOpen size={14} aria-hidden="true" />
             </button>
@@ -3507,13 +3523,20 @@ export default function Editor({ me }: { me: Me }) {
         {loadingList && notes.length === 0 ? (
           <SkeletonList rows={6} label="문서 목록을 불러오는 중…" />
         ) : visibleSidebarNotes.length === 0 ? (
-          <p className="muted" style={{ fontSize: '0.84rem', padding: '0.4rem 0.2rem' }}>
-            {sidebarTab === 'trash'
-              ? '휴지통이 비어 있습니다.'
-              : searchQ.trim()
-                ? '검색 결과가 없습니다.'
-                : '문서가 없습니다. 새 문서를 만들어보세요.'}
-          </p>
+          <div className="stack" style={{ padding: '0.4rem 0.2rem', gap: 6 }}>
+            <p className="muted" style={{ fontSize: '0.84rem', margin: 0 }}>
+              {sidebarTab === 'trash'
+                ? '휴지통이 비어 있습니다.'
+                : searchQ.trim()
+                  ? '검색 결과가 없습니다.'
+                  : '문서가 없습니다. 새 문서를 만들어보세요.'}
+            </p>
+            {sidebarTab === 'trash' && (
+              <button type="button" onClick={() => setSidebarTab('active')} style={{ fontSize: '0.8rem' }}>
+                전체 문서 보기
+              </button>
+            )}
+          </div>
         ) : (
           <VaultFolderTree
             key={sidebarTab}
@@ -4010,15 +4033,15 @@ export default function Editor({ me }: { me: Me }) {
                         type="button"
                         className={livePreviewEnabled ? 'selected' : ''}
                         onClick={() => {
-                          setLivePreviewEnabled((prev) => {
-                            const next = !prev;
-                            try { localStorage.setItem('syna:editor:live', next ? '1' : '0'); } catch {}
-                            return next;
-                          });
+                          const next = !livePreviewEnabled;
+                          setLivePreviewEnabled(next);
+                          try { localStorage.setItem('syna:editor:live', next ? '1' : '0'); } catch {}
+                          setNotice(`실시간 서식: ${next ? '켜짐' : '꺼짐'}`);
+                          closeOptionsMenu();
                         }}
                       >
                         <Eye size={14} aria-hidden="true" />
-                        <span>실시간 서식: {livePreviewEnabled ? '켜짐' : '원본'}</span>
+                        <span>실시간 서식: {livePreviewEnabled ? '켜짐' : '꺼짐'}</span>
                       </button>
 
                       <div className="document-options-sep" aria-hidden="true" />
@@ -4049,6 +4072,7 @@ export default function Editor({ me }: { me: Me }) {
                         <button
                           type="button"
                           className={versionsOpen ? 'selected' : ''}
+                          aria-expanded={versionsOpen}
                           onClick={() => { handleToggleVersions(); closeOptionsMenu(); }}
                         >
                           <History size={14} aria-hidden="true" />
@@ -4607,7 +4631,7 @@ export default function Editor({ me }: { me: Me }) {
 
             {/* Version History & Diff Panel (Owner only) */}
             {versionsOpen && selectedNote.owner && (
-              <div className="panel stack" style={{ padding: '0.75rem', gap: '0.75rem' }}>
+              <div ref={versionsPanelRef} tabIndex={-1} className="panel stack" style={{ padding: '0.75rem', gap: '0.75rem' }}>
                 <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
                   <strong style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
                     <History size={15} aria-hidden="true" />
