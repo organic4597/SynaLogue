@@ -135,11 +135,56 @@ journalctl -u synalogue -b --no-pager
 
 ## Update and rollback
 
-Extract a new release into `releases/<version>`, verify its checksum and
-`BUILD-PROVENANCE.txt`, then atomically repoint `current` and restart
-`synalogue.service`. Keep the previous release directory. To roll back code,
-repoint `current` to that directory and restart the service. Database changes
-are forward-only; do not restore a backup automatically during a code rollback.
+Extract a new release into `releases/<version>` and verify its checksum and
+`BUILD-PROVENANCE.txt`. Keep the previous release directory. There is no
+automatic migration runner and no applied-migration table: compare
+`migrations/` with the previous release and apply each new file yourself.
+
+When the release adds migrations:
+
+1. Take a dedicated pre-update dump. Do not rely on `scripts/backup.py` here:
+   it does nothing when a set already exists for the same UTC date, and the
+   daily timer later replaces the only retained set.
+
+   ```sh
+   findmnt --target /srv/nas/wd-1tb   # confirm the backup disk is mounted
+   dir=/srv/nas/wd-1tb/service-backups/synalogue-pre-<version>
+   install -d -m 0700 "$dir"
+   (umask 077; docker exec -u postgres synalogue-postgres \
+     pg_dump -Fc -d synalogue > "$dir/synalogue.dump")
+   docker exec -i -u postgres synalogue-postgres \
+     pg_restore --list < "$dir/synalogue.dump" > /dev/null
+   ```
+
+2. Stop `synalogue.service`.
+3. Apply each new migration in order, one transaction per file, stopping at the
+   first error:
+
+   ```sh
+   docker exec -i -u postgres synalogue-postgres \
+     psql -X -v ON_ERROR_STOP=1 --single-transaction -d synalogue \
+     -c 'SET ROLE synalogue_owner' -f - < migrations/<file>.sql
+   ```
+
+4. Atomically repoint `current` and start `synalogue.service`.
+
+A release without migrations only needs the repoint and a restart.
+
+To roll back code, repoint `current` to the previous directory and restart the
+service. Database changes are forward-only; do not restore a backup
+automatically during a code rollback.
+
+### v0.11.1
+
+- New migrations: `0033_authz_fixes.sql`, then `0034_couch_projection_sweep.sql`.
+  Without 0033 agent authentication fails.
+- 0033 permanently deletes the avatar and preferences, and clears the bio, of
+  accounts that are already deleted.
+- OAuth grants older than one day cannot be narrowed retroactively. Revoke
+  agent tokens after the update so agents consent again.
+- Listing and reading notes now requires the `notes:write` agent scope.
+- A rollback to v0.11.0 issues agent tokens without the consented scope limit.
+  Revoke agent tokens after rolling back and again after re-applying v0.11.1.
 
 ## Backup and restore
 
