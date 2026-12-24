@@ -38,7 +38,7 @@ test("가입 후 한글 문서 작성과 화면 전환", async ({ page }) => {
   await expect(page.getByRole("region",{name:"충돌 복구 초안"})).toBeVisible({timeout:8000});
   for (const width of [1280, 768, 390]) {
     await page.setViewportSize({width,height:850});
-    for (const name of ["문서", "서버", "대화", "홈"]) {
+    for (const name of ["문서", "서버", "소통", "홈"]) {
       await page.getByRole("link", { name, exact: true }).click();
       await expect(page.getByRole("heading",{name,level:1})).toBeVisible();
       await expect(page.getByText("화면을 여는 중…")).toHaveCount(0);

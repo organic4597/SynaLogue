@@ -147,7 +147,7 @@ test('알림 피드는 미확인 강조·절대 시각·이력 범위와 더 보
   await expect(page.getByText('최근 120건 표시 중')).toBeVisible();
 });
 
-test('새 그룹 대화 폼은 닫을 때 초기화되고 차단 탭은 정책과 친구 목록 CTA를 보여준다', async ({ page }) => {
+test('새 그룹 대화 폼은 닫을 때 초기화되고 차단 관리는 친구 설정에서 정책을 보여준다', async ({ page }) => {
   const username = tag();
   await signup(page.request, username, '소셜폼 테스터');
   await loginPage(page, username);
@@ -160,10 +160,9 @@ test('새 그룹 대화 폼은 닫을 때 초기화되고 차단 탭은 정책�
   await page.getByRole('button', { name: '새 그룹 대화 만들기' }).click();
   await expect(page.locator('#new-group-title')).toHaveValue('');
 
-  await page.getByRole('tab', { name: /차단 \(/ }).click();
+  await page.getByRole('tab', { name: /친구 \(/ }).click();
+  await page.getByText(/차단 관리 \(/).click();
   await expect(page.getByText('해제 후 다시 대화하려면 친구 요청을 다시 보내야 합니다.')).toBeVisible();
-  await page.getByRole('button', { name: '친구 목록 보기' }).click();
-  await expect(page.getByRole('tab', { name: /친구 \(/ })).toHaveAttribute('aria-selected', 'true');
 });
 
 test('대화 목록 메타·미리보기 말줄임·Ctrl+Enter 전송·나간 그룹 상태가 일관된다', async ({ page }) => {

@@ -80,7 +80,7 @@ test("화면을 열고 목록을 불러오는 동안 탐색 메뉴가 움직이�
   }
   await page.setViewportSize({ width: 1280, height: 800 });
   const start = (await docs.boundingBox())!.y;
-  await page.getByRole("link", { name: "대화", exact: true }).click();
+  await page.getByRole("link", { name: "개인 대화" }).click();
   await expect(
     page.getByRole("button", { name: "친구 찾기", exact: true }),
   ).toBeVisible();
