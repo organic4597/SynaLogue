@@ -764,6 +764,13 @@ async fn dispatch_tool(
             .execute(&mut **tx)
             .await?;
 
+            crate::modules::couchdb::projection::publish_native_note_if_synced(
+                tx,
+                actor.user_id,
+                nid,
+            )
+            .await?;
+
             json!({ "id": nid, "title": title, "version": 1, "link": format!("#문서/{nid}") })
         }
 
@@ -872,6 +879,9 @@ async fn dispatch_tool(
             .bind(owner_id)
             .execute(&mut **tx)
             .await?;
+
+            crate::modules::couchdb::projection::publish_native_note_if_synced(tx, owner_id, nid)
+                .await?;
 
             json!({ "id": nid, "version": new_version, "link": format!("#문서/{nid}") })
         }

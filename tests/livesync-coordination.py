@@ -272,13 +272,15 @@ st, b5 = couch_req(
 )
 assert st == 201, (st, b5)
 
-# Meanwhile web edits line1 locally -> native body diverges from base on line1!
-# Note: update_note publishes to CouchDB too, which would advance couch_note_links.last_synced_body.
-# To simulate a true concurrent divergence against the old common ancestor, update app.notes.body directly
-# (representing local uncommitted edit saved before remote drain) then release lease2:
-psql_query(
-    f"UPDATE app.notes SET body = E'line1-WEB-CONFLICT\\nline2\\nline3\\nline4-remote\\n' WHERE id = '{note_id}'"
+# Meanwhile the web editor, still holding the lease, saves an overlapping line1 edit
+# through the real API. The pending remote revision must not become its ancestor.
+st, saved2 = web_req(
+    "PUT",
+    f"/api/v1/notes/{note_id}",
+    {"title": "협업문서", "body": "line1-WEB-CONFLICT\nline2\nline3\nline4-remote\n"},
+    {"If-Match": "3", "X-Edit-Lease": lease2_hdr, "Idempotency-Key": "coord-conflict-1"},
 )
+assert st == 200 and saved2["version"] == 4, (st, saved2)
 st, rel2 = web_req(
     "DELETE",
     f"/api/v1/notes/{note_id}/edit-leases/{lease2['id']}",
@@ -292,6 +294,10 @@ orig = [n for n in notes_after_conflict if n["id"] == note_id][0]
 conflicts = [n for n in notes_after_conflict if "LiveSync 충돌" in n["title"]]
 assert orig["body"] == "line1-WEB-CONFLICT\nline2\nline3\nline4-remote\n", orig
 assert len(conflicts) == 1 and conflicts[0]["body"] == conf_remote_body, conflicts
+# Both sides converge: the device sees the web text, and its own text as a new file.
+st, winner = couch_req("GET", f"/{db_name}/{urllib.parse.quote('협업문서.md')}", token)
+st, rows = couch_req("POST", f"/{db_name}/_all_docs?include_docs=true", token, {"keys": winner["children"]})
+assert "".join(r["doc"]["data"] for r in rows["rows"]) == orig["body"], winner
 
 # 8. Native trash/restore/permanent-delete must publish CouchDB tombstones.
 st, trash_note = web_req(
