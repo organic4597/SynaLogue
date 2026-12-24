@@ -21,6 +21,7 @@ import { ErrorBoundary } from "./app/ErrorBoundary";
 import { safeDecode } from "./lib/safeDecode";
 import { claimLocalText, dropLocalText } from "./lib/localText";
 import { secureBeforeLogout } from "./features/notes/logout";
+import { confirmDialog } from "./lib/confirmDialog";
 import { LoginView } from "./app/LoginView";
 import { HomeView } from "./app/HomeView";
 import { AdminView } from "./app/AdminView";
@@ -182,9 +183,12 @@ function App() {
       const unsaved = await secureBeforeLogout(userId);
       if (
         unsaved &&
-        !window.confirm(
-          `문서 ${unsaved}개의 입력을 서버에 보관하지 못했습니다. 로그아웃하면 이 내용은 삭제됩니다. 로그아웃할까요?`,
-        )
+        !(await confirmDialog({
+          title: "저장하지 못한 문서가 있습니다",
+          message: `문서 ${unsaved}개의 입력을 서버에 보관하지 못했습니다. 로그아웃하면 이 내용은 삭제됩니다. 로그아웃할까요?`,
+          confirmLabel: "로그아웃",
+          danger: true,
+        }))
       )
         return;
       try {

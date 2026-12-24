@@ -298,8 +298,8 @@ async function conflicted(page: Page) {
 
 test('충돌 해결: 내 초안으로 저장하면 마지막 입력까지 반영되고 초안이 정리된다', async ({ page }) => {
   const a = await conflicted(page);
-  page.on('dialog', (d) => d.accept());
   await page.getByRole('button', { name: '내 초안으로 최신 버전에 저장' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: '덮어쓰기' }).click();
   await expect.poll(async () => (await server(page, a.id)).body).toBe('첫 줄 MINE LATER');
   await expect.poll(() => drafts(page)).toBe('[]');
   await expect(page.getByRole('region', { name: '충돌 복구 초안' })).toHaveCount(0);
@@ -391,7 +391,10 @@ async function topDraft(page: Page) {
   return list.length ? (JSON.parse(list[0].body) as { body: string }).body : null;
 }
 
-const resolve = (page: Page, name: string) => page.getByRole('button', { name }).click();
+const resolve = async (page: Page, name: string) => {
+  await page.getByRole('button', { name }).click();
+  if (name === OVERWRITE) await page.getByRole('alertdialog').getByRole('button', { name: '덮어쓰기' }).click();
+};
 const OVERWRITE = '내 초안으로 최신 버전에 저장';
 const AS_NEW = '초안을 새 문서로 저장';
 const KEEP_SERVER = '서버 버전 유지 (초안 삭제)';
@@ -472,6 +475,34 @@ for (const [name, button] of [['새 문서로 저장', AS_NEW], ['최신 버전�
     await expect.poll(() => drafts(page)).toBe('[]');
   });
 }
+
+test('덮어쓰기 확인 창을 열어 둔 동안에는 자동 저장을 미루고, 그 직전 입력도 잃지 않는다', async ({ page }) => {
+  const a = await withOldDraft(page);
+  await page.route(`**/api/v1/notes/${a.id}`, async (r) => {
+    if (r.request().method() === 'GET') await new Promise((done) => setTimeout(done, 800));
+    await r.continue();
+  });
+  await editor(page).click();
+  await page.keyboard.press('Control+End');
+  const dialog = page.getByRole('alertdialog');
+  await page.getByRole('button', { name: OVERWRITE }).click();
+  await editor(page).click();
+  await page.keyboard.press('Control+End');
+  // 창이 뜨기 직전까지 계속 입력해 자동 저장 타이머가 남은 상태를 만든다.
+  while (!(await dialog.isVisible())) {
+    await page.keyboard.type('y');
+    await page.waitForTimeout(100);
+  }
+  const before = await server(page, a.id);
+  await page.waitForTimeout(3000);
+  expect((await server(page, a.id)).version).toBe(before.version);
+  await dialog.getByRole('button', { name: '덮어쓰기' }).click();
+  await expect.poll(async () => (await server(page, a.id)).body).toBe('OLD-DRAFT');
+  // 방금 쓴 글은 덮어쓰기 뒤에도 초안이나 이력에 남는다.
+  const history = async () => (await (await page.request.get(`${API}/notes/${a.id}/versions`)).text());
+  await expect.poll(async () => `${await drafts(page)}\n${await history()}`).toContain('yy');
+  await expect(page.getByRole('alert').filter({ hasText: '저장하지 못했습니다' })).toHaveCount(0);
+});
 
 test('B 새 문서를 만드는 동안 입력한 글도 남는다', async ({ page }) => {
   const a = await conflicted(page);
