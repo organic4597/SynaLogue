@@ -14,8 +14,6 @@ export type EditSession<N> = {
   conflicted: boolean;
   /** 이 세션이 만든 복구본에 남기는 표식. 저장에 성공하면 표식이 같은 복구본만 지운다. */
   key: string;
-  /** 복구 초안 자리에 이미 있던 다른 초안. 새 초안에 이어 붙여 잃지 않는다. */
-  older?: Recovery | null;
   lease: { id: string; fencing: number; version: number } | null;
 };
 
@@ -25,6 +23,8 @@ export type Recovery = {
   baseVersion: number;
   savedAt: string;
   writer?: string;
+  /** 아직 해결하지 않은 앞 초안. 글을 이어 붙이지 않고 따로 두어 각 글의 주인이 남는다. */
+  older?: Recovery;
 };
 
 // 서버에 닿지 않아도 남도록 브라우저에도 둔다. 저장에 성공하면 지운다.
@@ -63,29 +63,29 @@ export function clearUnsaved(userId: string, noteId: string) {
   }
 }
 
-export const RECOVERY_SEPARATOR = '\n\n---\n\n이전 복구 초안';
-
 export function serializeConflictDraft(payload: Recovery): string {
   return JSON.stringify({ __synalogue_conflict: 1, ...payload });
+}
+
+function toRecovery(value: unknown, fallbackTitle: string): Recovery | undefined {
+  const rec = value as Record<string, unknown> | null;
+  if (!rec || typeof rec !== 'object' || typeof rec.body !== 'string') return undefined;
+  return {
+    title: typeof rec.title === 'string' ? rec.title : fallbackTitle,
+    body: rec.body,
+    baseVersion: typeof rec.baseVersion === 'number' ? rec.baseVersion : 0,
+    savedAt: typeof rec.savedAt === 'string' ? rec.savedAt : '',
+    writer: typeof rec.writer === 'string' ? rec.writer : undefined,
+    older: toRecovery(rec.older, fallbackTitle),
+  };
 }
 
 export function parseConflictDraft(raw: string, fallbackTitle: string): Recovery {
   try {
     const parsed: unknown = JSON.parse(raw);
-    if (
-      parsed &&
-      typeof parsed === 'object' &&
-      '__synalogue_conflict' in parsed &&
-      typeof (parsed as Record<string, unknown>).body === 'string'
-    ) {
-      const rec = parsed as Record<string, unknown>;
-      return {
-        title: typeof rec.title === 'string' ? rec.title : fallbackTitle,
-        body: rec.body as string,
-        baseVersion: typeof rec.baseVersion === 'number' ? rec.baseVersion : 0,
-        savedAt: typeof rec.savedAt === 'string' ? rec.savedAt : '',
-        writer: typeof rec.writer === 'string' ? rec.writer : undefined,
-      };
+    if (parsed && typeof parsed === 'object' && '__synalogue_conflict' in parsed) {
+      const rec = toRecovery(parsed, fallbackTitle);
+      if (rec) return rec;
     }
   } catch {
     // Plain text fallback for externally saved conflict drafts
@@ -98,13 +98,34 @@ export function parseConflictDraft(raw: string, fallbackTitle: string): Recovery
   };
 }
 
-export function withOlderRecovery(newer: Recovery, older: Recovery): Recovery {
-  return {
-    ...newer,
-    body: `${newer.body}${RECOVERY_SEPARATOR} (기준 v${older.baseVersion || '?'})\n\n${older.body}`,
-    writer: undefined,
-  };
+type Copy = Recovery | null | undefined;
+
+const sameText = (a: Recovery, b: Recovery) => a.title === b.title && a.body === b.body;
+const sameOwner = (a: Recovery, b: Recovery) => (a.writer ? a.writer === b.writer : sameText(a, b));
+
+function layers(copy: Copy): Recovery[] {
+  const out: Recovery[] = [];
+  for (let at = copy; at; at = at.older) out.push({ ...at, older: undefined });
+  return out;
 }
+
+const build = (list: Recovery[]) =>
+  list.reduceRight<Recovery | null>((older, copy) => ({ ...copy, older: older ?? undefined }), null);
+
+/** 앞에 준 것일수록 새것이다. 같은 작성자나 같은 글은 위의 것만 남긴다. */
+export function stackRecovery(...copies: Copy[]): Recovery | null {
+  const all = copies.flatMap(layers);
+  return build(
+    all.filter((copy, i) => !all.slice(0, i).some((above) => sameOwner(above, copy) || sameText(above, copy))),
+  );
+}
+
+export const holdsRecovery = (copy: Copy, done: Recovery) =>
+  layers(copy).some((layer) => sameOwner(done, layer));
+
+/** 문서에 저장했거나 해결한 글만 뺀다. */
+export const dropRecovery = (copy: Copy, done: Recovery) =>
+  build(layers(copy).filter((layer) => !sameOwner(done, layer)));
 
 export function unsavedNoteIds(userId: string): string[] {
   const start = prefix(userId);

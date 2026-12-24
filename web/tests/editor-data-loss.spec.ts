@@ -368,3 +368,196 @@ test('S-12 화면 코드를 받지 못해도 흰 화면 대신 안내와 메뉴�
   await page.getByRole('link', { name: '문서', exact: true }).first().click();
   await expect(page.locator('.document-workspace')).toBeVisible();
 });
+
+// 앞서 해결하지 않은 복구 초안이 있는 문서.
+async function withOldDraft(page: Page) {
+  await signup(page);
+  const a = await create(page, '겹친초안', 'BASE');
+  const old = { __synalogue_conflict: 1, title: '겹친초안', body: 'OLD-DRAFT', baseVersion: 1, savedAt: '2026-01-01T00:00:00Z', writer: 'old-writer' };
+  const res = await page.request.put(`${API}/drafts`, { headers: H, data: { target: `conflict:${a.id}`, body: JSON.stringify(old) } });
+  expect(res.ok(), await res.text()).toBeTruthy();
+  page.on('dialog', (d) => void d.accept());
+  await openNote(page, a.id, 'BASE');
+  await expect(page.getByRole('region', { name: '충돌 복구 초안' })).toBeVisible();
+  const toggle = page.getByRole('button', { name: '비교 및 해결' });
+  if (await toggle.isVisible()) await toggle.click();
+  await expect(page.getByRole('button', { name: '초안을 새 문서로 저장' })).toBeVisible();
+  return a;
+}
+
+/** 서버 복구 초안의 맨 위 글. */
+async function topDraft(page: Page) {
+  const list = (await (await page.request.get(`${API}/drafts`)).json()) as { body: string }[];
+  return list.length ? (JSON.parse(list[0].body) as { body: string }).body : null;
+}
+
+const resolve = (page: Page, name: string) => page.getByRole('button', { name }).click();
+const OVERWRITE = '내 초안으로 최신 버전에 저장';
+const AS_NEW = '초안을 새 문서로 저장';
+const KEEP_SERVER = '서버 버전 유지 (초안 삭제)';
+
+async function openRecoveryPanel(page: Page) {
+  await expect(page.getByRole('region', { name: '충돌 복구 초안' })).toBeVisible();
+  const toggle = page.getByRole('button', { name: '비교 및 해결' });
+  if (await toggle.isVisible()) await toggle.click();
+}
+
+/** 저장이 실패한 채 문서를 떠났다가 돌아온다. 내 글은 복구 초안 맨 위에 있고 화면에도 복원된다. */
+async function failedSaveOverOldDraft(page: Page) {
+  const a = await withOldDraft(page);
+  const note = `**/api/v1/notes/${a.id}`;
+  await page.route(note, (r) => (r.request().method() === 'PUT' ? r.abort() : r.continue()));
+  await typeAtEnd(page, ' NEW');
+  await go(page, '홈');
+  await expect.poll(() => drafts(page)).toContain('BASE NEW');
+  await go(page, `문서/${a.id}`);
+  return { a, note };
+}
+
+test('A 앞 초안이 있어도 저장에 성공하면 내 글은 초안에서 빠지고 앞 초안만 남는다', async ({ page }) => {
+  const { a, note } = await failedSaveOverOldDraft(page);
+  await expect(editor(page)).toHaveText('BASE NEW');
+  await page.unroute(note);
+  await typeAtEnd(page, '!');
+  await expect.poll(async () => (await server(page, a.id)).body).toBe('BASE NEW!');
+  await expect.poll(() => topDraft(page)).toBe('OLD-DRAFT');
+  expect(await drafts(page)).not.toContain('BASE NEW');
+  await openRecoveryPanel(page);
+  await resolve(page, OVERWRITE);
+  await expect.poll(async () => (await server(page, a.id)).body).toBe('OLD-DRAFT');
+  await expect.poll(() => drafts(page)).toBe('[]');
+});
+
+test('A 앞 초안이 있는 문서에서 입력 직후 새로고침해도 입력은 문서로 복원된다', async ({ page }) => {
+  const a = await withOldDraft(page);
+  await typeAtEnd(page, ' NEW');
+  await page.waitForTimeout(400);
+  await page.reload();
+  await expect(editor(page)).toHaveText('BASE NEW');
+  await expect.poll(async () => (await server(page, a.id)).body).toBe('BASE NEW');
+  await expect.poll(() => topDraft(page)).toBe('OLD-DRAFT');
+  expect((await drafts(page)).split('OLD-DRAFT')).toHaveLength(2);
+});
+
+for (const [name, button] of [['새 문서로 저장', AS_NEW], ['최신 버전에 저장', OVERWRITE]] as const) {
+  test(`B 내 초안을 ${name}할 때 자동 저장을 기다리던 입력도 따라간다`, async ({ page }) => {
+    const { a, note } = await failedSaveOverOldDraft(page);
+    await expect(editor(page)).toHaveText('BASE NEW');
+    await openRecoveryPanel(page);
+    // 복원된 글의 자동 저장이 실패한 뒤에 잠금 해제.
+    await page.waitForTimeout(2500);
+    await page.unroute(note);
+    await typeAtEnd(page, ' LATER');
+    await resolve(page, button);
+    if (button === AS_NEW) {
+      await expect(titleBox(page)).toHaveValue('겹친초안 (충돌 복구)');
+      await expect(editor(page)).toHaveText('BASE NEW LATER');
+    } else {
+      await expect.poll(async () => (await server(page, a.id)).body).toBe('BASE NEW LATER');
+    }
+    // 앞 초안은 따로 남아 이어서 해결할 수 있다.
+    await expect.poll(() => topDraft(page)).toBe('OLD-DRAFT');
+  });
+}
+
+for (const [name, button] of [['새 문서로 저장', AS_NEW], ['최신 버전에 저장', OVERWRITE], ['버리기', KEEP_SERVER]] as const) {
+  test(`B 앞 초안을 ${name}해도 방금 입력한 글은 사라지지 않는다`, async ({ page }) => {
+    const a = await withOldDraft(page);
+    await typeAtEnd(page, ' TYPED');
+    await resolve(page, button);
+    const history = async () => (await (await page.request.get(`${API}/notes/${a.id}/versions`)).text());
+    await expect.poll(async () => `${(await server(page, a.id)).body}\n${await history()}`).toContain('BASE TYPED');
+    if (button === OVERWRITE) await expect.poll(async () => (await server(page, a.id)).body).toBe('OLD-DRAFT');
+    if (button === KEEP_SERVER) await expect(editor(page)).toHaveText('BASE TYPED');
+    await expect.poll(() => drafts(page)).toBe('[]');
+  });
+}
+
+test('B 새 문서를 만드는 동안 입력한 글도 남는다', async ({ page }) => {
+  const a = await conflicted(page);
+  let release!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
+  await page.route('**/api/v1/notes', async (r) => {
+    if (r.request().method() === 'POST') await gate;
+    await r.continue();
+  });
+  await resolve(page, AS_NEW);
+  await typeAtEnd(page, ' WHILE-CREATING');
+  release();
+  await expect(titleBox(page)).toHaveValue('충돌문서 (충돌 복구)');
+  await page.waitForTimeout(3000);
+  expect(await drafts(page)).toContain('WHILE-CREATING');
+  expect(await server(page, a.id)).toMatchObject({ body: 'THEIRS' });
+});
+
+/** 서버에는 저장됐지만 응답을 잃는다. 응답은 release()까지 붙잡는다. */
+async function loseResponse(page: Page, id: string) {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
+  let puts = 0;
+  let gets: Promise<void> = Promise.resolve();
+  let secondPut: Promise<void> = Promise.resolve();
+  const holds = {
+    release,
+    puts: () => puts,
+    holdReads(until: Promise<void>) { gets = until; },
+    holdSecondSave(until: Promise<void>) { secondPut = until; },
+  };
+  await page.route(`**/api/v1/notes/${id}`, async (r) => {
+    if (r.request().method() === 'GET') {
+      await gets;
+      return r.continue();
+    }
+    if (r.request().method() !== 'PUT') return r.continue();
+    puts += 1;
+    if (puts === 1) {
+      const res = await r.fetch();
+      await gate;
+      return r.fulfill({ status: 503, json: { error: '의도한 단절' } });
+    }
+    await secondPut;
+    return r.continue();
+  });
+  return holds;
+}
+
+test('저장 응답을 잃은 뒤의 버전 충돌은 복구 화면이 사라지지 않고 남는다', async ({ page }) => {
+  await signup(page);
+  const a = await create(page, '응답유실', '원본');
+  await openNote(page, a.id, '원본');
+  const lost = await loseResponse(page, a.id);
+  await typeAtEnd(page, ' 새글');
+  await expect.poll(async () => (await server(page, a.id)).version).toBe(2);
+  await page.keyboard.press('Control+s');
+  lost.release();
+  await expect.poll(lost.puts).toBe(2);
+  await page.waitForTimeout(3000);
+  await expect(page.getByRole('region', { name: '충돌 복구 초안' })).toBeVisible();
+  expect(await topDraft(page)).toBe('원본 새글');
+});
+
+test('저장 중에 편집기가 새 본문으로 바뀌어도 옛 글이 복구 초안이 되지 않는다', async ({ page }) => {
+  await signup(page);
+  const a = await create(page, '교체세션', '원본');
+  await openNote(page, a.id, '원본');
+  const lost = await loseResponse(page, a.id);
+  let readNow!: () => void;
+  let saveNow!: () => void;
+  lost.holdReads(new Promise<void>((r) => { readNow = r; }));
+  lost.holdSecondSave(new Promise<void>((r) => { saveNow = r; }));
+  await typeAtEnd(page, ' 새글');
+  await expect.poll(async () => (await server(page, a.id)).version).toBe(2);
+  lost.release();
+  // 목록 갱신이 v2를 보여 주면 편집기가 다시 읽기를 시작한다(응답은 붙잡혀 있다).
+  await page.getByRole('button', { name: '문서 목록 새로고침' }).click();
+  await page.waitForTimeout(1000);
+  await editor(page).click();
+  await page.keyboard.press('Control+s');
+  await expect.poll(lost.puts).toBe(2);
+  readNow();
+  await page.waitForTimeout(1000);
+  saveNow();
+  await page.waitForTimeout(3000);
+  const top = await topDraft(page);
+  expect(top === null || top === '원본 새글', `복구 초안: ${top}`).toBeTruthy();
+});

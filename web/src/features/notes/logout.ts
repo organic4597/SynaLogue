@@ -1,12 +1,11 @@
 import { api } from '../../lib/api';
 import {
-  RECOVERY_SEPARATOR,
   flushSaves,
   parseConflictDraft,
   readUnsaved,
   serializeConflictDraft,
+  stackRecovery,
   unsavedNoteIds,
-  withOlderRecovery,
 } from './editSession';
 
 // 응답이 없는 요청 때문에 로그아웃이 멈추지 않게 한다. 시간이 지나면 저장 못 한 것으로 본다.
@@ -22,17 +21,10 @@ async function secure(userId: string, noteId: string, raw: string | undefined) {
   if (!copy) return;
   const note = await api<{ title: string; body: string }>(`/notes/${encodeURIComponent(noteId)}`)
     .catch(() => null);
-  if (note && note.title === copy.title && plain(note.body) === plain(copy.body)) return;
-  const older = raw ? parseConflictDraft(raw, '') : null;
-  const kept =
-    older &&
-    older.title === copy.title &&
-    (older.body === copy.body || older.body.startsWith(copy.body + RECOVERY_SEPARATOR));
-  if (kept) return;
-  const next =
-    older && older.writer !== copy.writer && !copy.body.includes(older.body)
-      ? withOlderRecovery(copy, older)
-      : copy;
+  const saved = note && note.title === copy.title && plain(note.body) === plain(copy.body);
+  if (saved && !copy.older) return;
+  const next = stackRecovery(saved ? copy.older : copy, raw ? parseConflictDraft(raw, '') : null);
+  if (!next || serializeConflictDraft(next) === raw) return;
   await api('/drafts', 'PUT', { target: `conflict:${noteId}`, body: serializeConflictDraft(next) });
 }
 
