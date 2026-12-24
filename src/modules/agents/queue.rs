@@ -9,7 +9,54 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::platform::{App, Error, Tx, auth_agent, forbidden};
+use crate::platform::{AgentContext, App, Error, Tx, auth_agent, forbidden};
+
+/// Events about a channel are delivered only while the agent may see it: the
+/// channel must be visible to the owner (RLS of the current transaction) and
+/// inside the agent project restriction ($2).
+macro_rules! visible_event {
+    () => {
+        "(payload->>'channel_id' IS NULL OR EXISTS (
+            SELECT 1 FROM app.team_channels c
+             WHERE c.id = (payload->>'channel_id')::uuid
+               AND ($2::uuid[] IS NULL OR c.project_id IS NULL OR c.project_id = ANY($2))
+         ))"
+    };
+}
+
+/// Whether the owner of an agent can currently see a channel of `project_id`
+/// (`None` = server-wide channel). Used when the acting user is someone else.
+pub(crate) async fn owner_sees_project(
+    tx: &mut Tx,
+    agent_session_id: Uuid,
+    project_id: Option<Uuid>,
+) -> Result<bool, Error> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (
+           SELECT 1
+             FROM app.agent_sessions s
+             JOIN app.team_server_roster r
+               ON r.server_id = s.server_id AND r.user_id = s.owner_user_id AND r.active
+            WHERE s.id = $1
+              AND ($2::uuid IS NULL OR EXISTS (
+                SELECT 1
+                  FROM app.team_projects p
+                 WHERE p.id = $2 AND p.server_id = s.server_id
+                   AND (
+                     p.visibility = 'server_all'
+                     OR EXISTS (SELECT 1 FROM app.team_servers t
+                                 WHERE t.id = p.server_id AND t.owner_id = s.owner_user_id)
+                     OR EXISTS (SELECT 1 FROM app.team_project_roster pr
+                                 WHERE pr.project_id = p.id AND pr.user_id = s.owner_user_id)
+                   )
+              ))
+         )",
+    )
+    .bind(agent_session_id)
+    .bind(project_id)
+    .fetch_one(&mut **tx)
+    .await?)
+}
 
 #[derive(Deserialize)]
 pub(super) struct PollQuery {
@@ -118,6 +165,9 @@ pub(crate) async fn enqueue_message_events(
             {
                 continue;
             }
+            if !owner_sees_project(tx, aid, project_id).await? {
+                continue;
+            }
             enqueue_event(
                 tx,
                 server_id,
@@ -164,6 +214,9 @@ pub(crate) async fn enqueue_message_events(
             if let (Some(allowed), Some(pid)) = (allowed_projects, project_id)
                 && !allowed.contains(&pid)
             {
+                continue;
+            }
+            if !owner_sees_project(tx, aid, project_id).await? {
                 continue;
             }
             enqueue_event(
@@ -226,19 +279,23 @@ pub(crate) async fn enqueue_proposal_decision(
 
 pub(crate) async fn poll_queue_inner(
     tx: &mut Tx,
-    agent_id: Uuid,
+    agent: &AgentContext,
     limit: i64,
 ) -> Result<Value, Error> {
     let clamped = limit.clamp(1, 50);
-    let items = sqlx::query_scalar::<_, Value>(
+    // `excerpt` is a message body: it needs chat:read and a message that still exists.
+    let items = sqlx::query_scalar::<_, Value>(concat!(
         "WITH picked AS (
            SELECT seq
            FROM app.agent_inbox_events
            WHERE agent_session_id = $1
              AND acked_at IS NULL
              AND expires_at > now()
+             AND ",
+        visible_event!(),
+        "
            ORDER BY seq ASC
-           LIMIT $2
+           LIMIT $3
            FOR UPDATE SKIP LOCKED
          ),
          updated AS (
@@ -255,7 +312,13 @@ pub(crate) async fn poll_queue_inner(
                'seq', seq,
                'delivery_id', delivery_id,
                'kind', kind,
-               'payload', payload,
+               'payload', CASE
+                 WHEN NOT $4 OR EXISTS (
+                   SELECT 1 FROM app.team_messages m
+                    WHERE m.id = (payload->>'message_id')::uuid AND m.deleted_at IS NOT NULL
+                 ) THEN payload - 'excerpt'
+                 ELSE payload
+               END,
                'delivery_attempts', delivery_attempts,
                'created_at', created_at
              )
@@ -263,10 +326,12 @@ pub(crate) async fn poll_queue_inner(
            ),
            '[]'::jsonb
          )
-         FROM updated",
-    )
-    .bind(agent_id)
+         FROM updated"
+    ))
+    .bind(agent.session_id)
+    .bind(&agent.allowed_project_ids)
     .bind(clamped)
+    .bind(agent.has_scope("chat:read"))
     .fetch_one(&mut **tx)
     .await?;
     Ok(items)
@@ -279,7 +344,7 @@ pub(super) async fn poll_queue(
 ) -> Result<Json<Value>, Error> {
     let (mut tx, actor) = auth_agent(&a, &h).await?;
     let agent = actor.agent.as_ref().ok_or_else(forbidden)?;
-    let items = poll_queue_inner(&mut tx, agent.session_id, q.limit.unwrap_or(20)).await?;
+    let items = poll_queue_inner(&mut tx, agent, q.limit.unwrap_or(20)).await?;
     tx.commit().await?;
     Ok(Json(json!({
         "agent_id": agent.session_id,
@@ -351,11 +416,15 @@ pub(super) async fn agent_stream(
                 break;
             };
             let cur_aid = cur_actor.agent_id();
-            let pending: i64 = sqlx::query_scalar(
+            // Count only what poll would return, or hidden rows would wake it forever.
+            let pending: i64 = sqlx::query_scalar(concat!(
                 "SELECT count(*) FROM app.agent_inbox_events
-                 WHERE agent_session_id = $1 AND acked_at IS NULL AND expires_at > now()",
-            )
+                 WHERE agent_session_id = $1 AND acked_at IS NULL AND expires_at > now()
+                   AND ",
+                visible_event!()
+            ))
             .bind(agent_id)
+            .bind(cur_actor.agent.and_then(|a| a.allowed_project_ids))
             .fetch_one(&mut *tx)
             .await
             .unwrap_or(0);

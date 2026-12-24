@@ -36,8 +36,8 @@ pub(super) async fn upload_message_file(
     if info.archived {
         return Err(conflict("보관된 프로젝트는 읽기 전용입니다."));
     }
-    let msg_author_id = sqlx::query_scalar::<_, Uuid>(
-        "SELECT author_id
+    let (msg_author_id, msg_deleted) = sqlx::query_as::<_, (Uuid, bool)>(
+        "SELECT author_id, (deleted_at IS NOT NULL)
            FROM app.team_messages
           WHERE id = $1 AND channel_id = $2 AND server_id = $3",
     )
@@ -50,6 +50,9 @@ pub(super) async fn upload_message_file(
 
     if msg_author_id != uid {
         return Err(forbidden());
+    }
+    if msg_deleted {
+        return Err(conflict("이미 삭제된 메시지입니다."));
     }
     if let Some(note_id) = sqlx::query_scalar::<_, Uuid>("SELECT n.id FROM app.notes n JOIN app.vaults v ON v.id=n.vault_id WHERE v.id=$1 AND n.id=$2 AND v.owner_user_id=$3")
         .bind(sid).bind(mid).bind(uid).fetch_optional(&mut *tx).await? {

@@ -21,6 +21,8 @@ pub(crate) struct PutResult {
     pub(crate) id: String,
     pub(crate) rev: String,
     pub(crate) local_seq: i64,
+    /// The revision was not already stored (false for a replayed replication write).
+    pub(crate) inserted: bool,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -295,6 +297,7 @@ pub(crate) async fn put_new_edit(
         id: doc_id.to_string(),
         rev: next_rev,
         local_seq: seq,
+        inserted: true,
     })
 }
 
@@ -338,9 +341,12 @@ pub(crate) async fn bulk_insert_replicated(
                 id: doc.id.clone(),
                 rev: doc.rev.clone(),
                 local_seq: leaf_seq,
+                inserted: false,
             });
             continue;
         }
+
+        let inserted = !existing_map.contains_key(&doc.rev);
 
         // Lock vault sequence row and allocate consecutive seqs for every newly inserted entry
         let mut next_seq = allocate_seqs(tx, p, missing_entries.len() as i64).await?;
@@ -390,6 +396,7 @@ pub(crate) async fn bulk_insert_replicated(
             id: doc.id.clone(),
             rev: doc.rev.clone(),
             local_seq: last_seq,
+            inserted,
         });
     }
 
