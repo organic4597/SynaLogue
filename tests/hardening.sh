@@ -455,6 +455,57 @@ $presence_check$;
 ROLLBACK;
 SQL
 
+# 4c. A removed member cannot switch their own access back on with direct SQL.
+sql_postgres -d postgres <<'SQL'
+INSERT INTO app.team_invites (server_id, code_hash, created_by, used_by, used_at) VALUES
+  ('00000000-0000-7000-8000-000000000051', 'hardening-removed-member', '00000000-0000-7000-8000-000000000001',
+   '00000000-0000-7000-8000-000000000002', now());
+INSERT INTO app.team_memberships (server_id, user_id, active) VALUES
+  ('00000000-0000-7000-8000-000000000051', '00000000-0000-7000-8000-000000000002', false);
+SQL
+sql_app -v server_secret="$server_secret" <<'SQL'
+BEGIN;
+SELECT set_config('app.server_secret', :'server_secret', true);
+SELECT set_config('app.user_id', '00000000-0000-7000-8000-000000000002', true);
+DO $removed_member$
+DECLARE
+  v_stmt text;
+  v_count bigint;
+BEGIN
+  IF app.current_user_id() <> '00000000-0000-7000-8000-000000000002'::uuid THEN
+    RAISE EXCEPTION 'FAIL: removed-member context not active';
+  END IF;
+  FOREACH v_stmt IN ARRAY ARRAY[
+    $s$UPDATE app.team_memberships SET active = true WHERE user_id = '00000000-0000-7000-8000-000000000002'$s$,
+    $s$INSERT INTO app.team_memberships (server_id, user_id, active) VALUES ('00000000-0000-7000-8000-000000000051', '00000000-0000-7000-8000-000000000002', true) ON CONFLICT (server_id, user_id) DO UPDATE SET active = true$s$,
+    $s$UPDATE app.team_server_roster SET active = true WHERE user_id = '00000000-0000-7000-8000-000000000002'$s$
+  ] LOOP
+    BEGIN
+      EXECUTE v_stmt;
+      GET DIAGNOSTICS v_count = ROW_COUNT;
+      IF v_count <> 0 THEN
+        RAISE EXCEPTION 'FAIL: removed member restored access with: %', v_stmt;
+      END IF;
+    EXCEPTION WHEN insufficient_privilege THEN
+      NULL;
+    END;
+  END LOOP;
+  BEGIN
+    PERFORM app.remove_server_member('00000000-0000-7000-8000-000000000051', '00000000-0000-7000-8000-000000000001');
+    RAISE EXCEPTION 'FAIL: removed member called remove_server_member on the owner';
+  EXCEPTION WHEN insufficient_privilege OR no_data_found THEN
+    NULL;
+  END;
+END
+$removed_member$;
+ROLLBACK;
+SQL
+sql_postgres -d postgres <<'SQL'
+DELETE FROM app.team_memberships WHERE user_id = '00000000-0000-7000-8000-000000000002'
+  AND server_id = '00000000-0000-7000-8000-000000000051';
+DELETE FROM app.team_invites WHERE code_hash = 'hardening-removed-member';
+SQL
+
 # 5. Negative control: wrong server secret must still fail authorization.
 wrong_secret="${server_secret}x"
 sql_app -v wrong_secret="$wrong_secret" <<'SQL'
