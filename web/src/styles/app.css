@@ -2541,3 +2541,72 @@
     }
   }
 }
+
+@layer app {
+  .friend-name-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px 8px;
+    min-width: 0;
+  }
+
+  .presence-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 0.78rem;
+    line-height: 1.2;
+    white-space: nowrap;
+    color: var(--syna-ink-muted);
+  }
+
+  .presence-dot {
+    position: relative;
+    width: 10px;
+    height: 10px;
+    flex: 0 0 auto;
+    border-radius: 50%;
+    background: #80848e;
+  }
+
+  .presence-badge.is-online .presence-dot {
+    background: #23a55a;
+  }
+
+  .presence-badge.is-away .presence-dot {
+    background: #f0b232;
+  }
+
+  .presence-badge.is-dnd .presence-dot {
+    background: #f23f43;
+  }
+
+  .presence-badge.is-dnd .presence-dot::after {
+    content: "";
+    position: absolute;
+    left: 2px;
+    right: 2px;
+    top: 4px;
+    height: 2px;
+    border-radius: 1px;
+    background: #fff;
+  }
+
+  .presence-badge.is-offline .presence-dot {
+    width: 8px;
+    height: 8px;
+    border: 2px solid #80848e;
+    background: transparent;
+  }
+
+  .presence-settings select {
+    min-height: 36px;
+  }
+
+  @media (max-width: 740px) {
+    .presence-settings select {
+      min-height: 44px;
+    }
+  }
+}

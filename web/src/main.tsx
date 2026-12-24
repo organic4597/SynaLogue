@@ -139,6 +139,28 @@ function App() {
     };
   }, [me]);
 
+  useEffect(() => {
+    if (!me) return;
+    let stopped = false;
+    const beat = () => {
+      if (stopped || document.hidden || !navigator.onLine) return;
+      api("/social/presence/heartbeat", "POST", {}).catch(() => {});
+    };
+    const onVisible = () => {
+      if (!document.hidden) beat();
+    };
+    beat();
+    const timer = window.setInterval(beat, 30000);
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("online", onVisible);
+    return () => {
+      stopped = true;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("online", onVisible);
+    };
+  }, [me]);
+
   if (me === undefined) {
     return (
       <main className="loading-shell">
