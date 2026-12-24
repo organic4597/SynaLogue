@@ -31,8 +31,17 @@ interface SearchUserItem extends UserSummary {
   is_friend: boolean;
 }
 
+type PresenceStatus = 'online' | 'offline' | 'away' | 'dnd';
+type PresenceMode = 'auto' | PresenceStatus | 'invisible';
+
+interface PresenceResponse {
+  mode: PresenceMode;
+  status: PresenceStatus;
+}
+
 interface FriendItem extends UserSummary {
   since: string;
+  presence: PresenceStatus;
 }
 
 interface FriendRequestItem extends UserSummary {
@@ -115,6 +124,22 @@ function makeClientMsgId(): string {
     return crypto.randomUUID();
   }
   return `msg-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+const PRESENCE_LABELS: Record<PresenceStatus, string> = {
+  online: '온라인',
+  offline: '오프라인',
+  away: '자리비움',
+  dnd: '방해금지',
+};
+
+function PresenceBadge({ status }: { status: PresenceStatus }) {
+  return (
+    <span className={`presence-badge is-${status}`} data-presence={status}>
+      <span className="presence-dot" aria-hidden="true" />
+      {PRESENCE_LABELS[status]}
+    </span>
+  );
 }
 
 function formatTime(iso: string): string {
@@ -202,6 +227,10 @@ export default function Social({ me }: { me: Me }) {
   const [busyAction, setBusyAction] = useState<string | null>(null);
 
   const [friends, setFriends] = useState<FriendItem[]>([]);
+  const [myPresence, setMyPresence] = useState<PresenceResponse>({
+    mode: 'auto',
+    status: 'offline',
+  });
   const [incomingReqs, setIncomingReqs] = useState<FriendRequestItem[]>([]);
   const [outgoingReqs, setOutgoingReqs] = useState<FriendRequestItem[]>([]);
   const [blocks, setBlocks] = useState<BlockItem[]>([]);
@@ -409,17 +438,19 @@ export default function Social({ me }: { me: Me }) {
   const loadSocialLists = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
     try {
-      const [fr, rq, bl, cv] = await Promise.all([
+      const [fr, rq, bl, cv, presence] = await Promise.all([
         api<{ friends: FriendItem[] }>('/social/friends'),
         api<{ incoming: FriendRequestItem[]; outgoing: FriendRequestItem[] }>('/social/requests'),
         api<{ blocks: BlockItem[] }>('/social/blocks'),
         api<{ conversations: ConversationItem[] }>('/social/conversations'),
+        api<PresenceResponse>('/social/presence'),
       ]);
       setFriends(fr.friends);
       setIncomingReqs(rq.incoming);
       setOutgoingReqs(rq.outgoing);
       setBlocks(bl.blocks);
       setConversations(cv.conversations);
+      setMyPresence(presence);
       applyConversationTarget(cv.conversations);
     } catch (e) {
       if (!silent) setError(e instanceof Error ? e.message : '소셜 정보를 불러오지 못했습니다.');
@@ -433,6 +464,18 @@ export default function Social({ me }: { me: Me }) {
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
   }, [applyConversationTarget]);
+
+  const handlePresenceModeChange = async (mode: PresenceMode) => {
+    setError(null);
+    try {
+      const next = await api<PresenceResponse>('/social/presence', 'PATCH', { mode });
+      setMyPresence(next);
+      setNotice(`내 접속 상태를 '${PRESENCE_LABELS[next.status]}'(으)로 변경했습니다.`);
+      await loadSocialLists(true);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '접속 상태를 변경하지 못했습니다.');
+    }
+  };
 
   const syncConversationDetail = useCallback(
     async (convId: string, resetMessages: boolean, silent = false) => {
@@ -1084,8 +1127,11 @@ export default function Social({ me }: { me: Me }) {
               친구 {friends.length}명 · 받은 요청 {incomingReqs.length}건 · 보낸 요청 {outgoingReqs.length}건
             </p>
             {friends.map((f) => (
-              <div key={f.user_id} className="panel stack">
-                <strong>{f.display_name}</strong>
+              <div key={f.user_id} className="panel stack" data-user-id={f.user_id}>
+                <div className="friend-name-row">
+                  <strong>{f.display_name}</strong>
+                  <PresenceBadge status={f.presence} />
+                </div>
                 <span className="muted">@{f.username}</span>
                 <button
                   type="button"
@@ -1522,6 +1568,34 @@ export default function Social({ me }: { me: Me }) {
 
         {tab === 'friends' && (
           <div className="stack syna-enter">
+            <section className="panel stack presence-settings" aria-label="내 접속 상태 설정">
+              <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+                <h3 style={{ margin: 0 }}>내 접속 상태</h3>
+                <span className="muted" aria-live="polite">
+                  내 상태: {PRESENCE_LABELS[myPresence.status]}
+                </span>
+              </div>
+              <label className="stack">
+                <span className="muted">상태 선택</span>
+                <select
+                  aria-label="내 접속 상태"
+                  value={myPresence.mode}
+                  onChange={(e) => void handlePresenceModeChange(e.target.value as PresenceMode)}
+                >
+                  <option value="auto">자동 (온라인/오프라인)</option>
+                  <option value="online">온라인</option>
+                  <option value="away">자리비움</option>
+                  <option value="dnd">방해금지</option>
+                  <option value="invisible">오프라인으로 표시</option>
+                </select>
+              </label>
+              <p className="muted" style={{ margin: 0, fontSize: '0.85rem' }}>
+                자동은 최근 90초 내 활동이 있으면 온라인으로 표시합니다. 수동 상태는 활동이
+                끊기면 오프라인으로 바뀌고, 오프라인으로 표시를 선택하면 친구에게 항상
+                오프라인으로 보입니다.
+              </p>
+            </section>
+
             <form
               className="panel stack"
               onSubmit={(e) => {
@@ -1665,10 +1739,19 @@ export default function Social({ me }: { me: Me }) {
                 <p className="muted">등록된 친구가 없습니다.</p>
               ) : (
                 friends.map((f) => (
-                  <div key={f.user_id} className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+                  <div
+                    key={f.user_id}
+                    className="row"
+                    data-user-id={f.user_id}
+                    style={{ justifyContent: 'space-between', alignItems: 'center' }}
+                  >
                     <div>
-                      <strong>{f.display_name}</strong> <span className="muted">@{f.username}</span>
-                      <span className="muted" style={{ marginLeft: 8, fontSize: '0.85em' }}>
+                      <div className="friend-name-row">
+                        <strong>{f.display_name}</strong>
+                        <span className="muted">@{f.username}</span>
+                        <PresenceBadge status={f.presence} />
+                      </div>
+                      <span className="muted" style={{ fontSize: '0.85em' }}>
                         친구 등록: {formatTime(f.since)}
                       </span>
                     </div>
