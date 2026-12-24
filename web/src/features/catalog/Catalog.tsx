@@ -261,6 +261,11 @@ export default function Catalog({ me }: { me: Me }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(null), 5000);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
   const [clearedAttributes, setClearedAttributes] = useState<{
     status: CatalogStatus;
     tags: string[];
@@ -1457,6 +1462,7 @@ export default function Catalog({ me }: { me: Me }) {
                       value={tagDraft}
                       onChange={(e) => setTagDraft(e.target.value)}
                       placeholder="태그 입력 (쉼표 구분)"
+                      aria-label="태그 입력"
                     />
                   </div>
 
@@ -1508,6 +1514,7 @@ export default function Catalog({ me }: { me: Me }) {
                   value={newViewName}
                   onChange={(e) => setNewViewName(e.target.value)}
                   placeholder="현재 필터를 보기로 저장..."
+                  aria-label="저장할 보기 이름"
                   style={{ flex: 1, minWidth: 0, height: 32, minHeight: 32 }}
                 />
                 <button type="submit" className="cat-toolbar-btn" disabled={saving || !newViewName.trim()}>

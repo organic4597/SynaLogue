@@ -337,6 +337,9 @@ export default function Search({ me }: { me: Me }) {
 
   return (
     <div className="stack" aria-label="통합 검색 및 북마크">
+      <a className="skip-content" href="#search-results">
+        검색 결과로 건너뛰기
+      </a>
       <ContextTray inlineWhenNoTray>
       <aside className="stack scroll" aria-label="검색 필터">
         <div className="panel stack">
@@ -469,7 +472,7 @@ export default function Search({ me }: { me: Me }) {
       </aside>
       </ContextTray>
 
-      <section className="stack scroll" aria-label="검색 결과 영역">
+      <section id="search-results" tabIndex={-1} className="stack scroll" aria-label="검색 결과 영역">
         <form className="panel row" role="search" onSubmit={handleSubmit}>
           <input
             type="search"
