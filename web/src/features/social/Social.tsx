@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { api, type Me } from '../../lib/api';
 import { safeDecode } from '../../lib/safeDecode';
+import { mayKeepLocalText } from '../../lib/localText';
 
 type Tab = 'conversations' | 'friends' | 'blocks';
 
@@ -208,6 +209,7 @@ function readStoredDrafts(userId: string): Record<string, string> {
 }
 
 function writeStoredDrafts(userId: string, drafts: Record<string, string>) {
+  if (!mayKeepLocalText(userId)) return;
   try {
     localStorage.setItem(socialDraftsKey(userId), JSON.stringify(drafts));
   } catch {

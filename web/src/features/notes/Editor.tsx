@@ -34,8 +34,14 @@ import { safeDecode } from '../../lib/safeDecode';
 import {
   clearUnsaved,
   enqueueSave,
+  parseConflictDraft,
   pendingSave,
   readUnsaved,
+  registerFlush,
+  dropRecovery,
+  holdsRecovery,
+  serializeConflictDraft,
+  stackRecovery,
   writeUnsaved,
   type EditSession,
   type Recovery,
@@ -84,6 +90,7 @@ import {
 import { api, type Me } from '../../lib/api';
 import { useWorkspaceShell } from '../../app/InspectorContext';
 import Extras from './Extras';
+import { mayKeepLocalText } from '../../lib/localText';
 
 export interface Note {
   id: string;
@@ -457,47 +464,6 @@ function encodeExportBytes(currentText: string, meta?: ByteMeta): Uint8Array<Arr
   out[2] = 0xbf;
   out.set(encoded, 3);
   return out;
-}
-
-function serializeConflictDraft(payload: ConflictPayload): string {
-  return JSON.stringify({ __synalogue_conflict: 1, ...payload });
-}
-
-function parseConflictDraft(raw: string, fallbackTitle: string): ConflictPayload {
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    if (
-      parsed &&
-      typeof parsed === 'object' &&
-      '__synalogue_conflict' in parsed &&
-      typeof (parsed as Record<string, unknown>).body === 'string'
-    ) {
-      const rec = parsed as Record<string, unknown>;
-      return {
-        title: typeof rec.title === 'string' ? rec.title : fallbackTitle,
-        body: rec.body as string,
-        baseVersion: typeof rec.baseVersion === 'number' ? rec.baseVersion : 0,
-        savedAt: typeof rec.savedAt === 'string' ? rec.savedAt : '',
-        writer: typeof rec.writer === 'string' ? rec.writer : undefined,
-      };
-    }
-  } catch {
-    // Plain text fallback for externally saved conflict drafts
-  }
-  return {
-    title: fallbackTitle,
-    body: raw,
-    baseVersion: 0,
-    savedAt: '',
-  };
-}
-
-function withOlderRecovery(newer: ConflictPayload, older: ConflictPayload): ConflictPayload {
-  return {
-    ...newer,
-    body: `${newer.body}\n\n---\n\n이전 복구 초안 (기준 v${older.baseVersion || '?'})\n\n${older.body}`,
-    writer: undefined,
-  };
 }
 
 function isConflictError(err: unknown): boolean {
@@ -1917,6 +1883,8 @@ export default function Editor({ me }: { me: Me }) {
 
   const saveConflictDraft = useCallback(
     async (noteId: string, copy: ConflictPayload, openPanel: boolean) => {
+      // 로그아웃한 뒤 늦게 온 저장이 다른 계정의 초안에 쓰지 않게 한다.
+      if (!mayKeepLocalText(me.id)) return false;
       const target = `${CONFLICT_PREFIX}${noteId}`;
       const serialized = serializeConflictDraft(copy);
       draftsRef.current = { ...draftsRef.current, [target]: serialized };
@@ -1926,46 +1894,62 @@ export default function Editor({ me }: { me: Me }) {
       }
       try {
         await api('/drafts', 'PUT', { target, body: serialized });
+        return true;
       } catch (err) {
         setError(
           `복구 초안을 서버에 저장하지 못해 이 브라우저에만 보관했습니다: ${err instanceof Error ? err.message : '알 수 없는 오류'}`,
         );
+        return false;
       }
     },
-    [],
+    [me.id],
   );
 
   const removeDraft = useCallback(async (noteId: string) => {
     const target = `${CONFLICT_PREFIX}${noteId}`;
-    await api('/drafts', 'PUT', { target, body: '' });
-    const rest = { ...draftsRef.current };
-    delete rest[target];
-    draftsRef.current = rest;
-    setDrafts((prev) => {
-      const next = { ...prev };
-      delete next[target];
-      return next;
-    });
+    // 요청 중에 다른 저장이 지운 초안을 다시 읽지 않도록 상태에서 먼저 뺀다(draftsRef는 렌더마다 상태를 따른다).
+    const removed = draftsRef.current[target];
+    const without = (all: Record<string, string>) => {
+      const { [target]: _gone, ...rest } = all;
+      return rest;
+    };
+    draftsRef.current = without(draftsRef.current);
+    setDrafts(without);
+    try {
+      await api('/drafts', 'PUT', { target, body: '' });
+    } catch (err) {
+      if (removed) {
+        draftsRef.current = { ...draftsRef.current, [target]: removed };
+        setDrafts((prev) => ({ ...prev, [target]: removed }));
+      }
+      throw err;
+    }
     if (selectedIdRef.current === noteId) setConflictOpen(false);
   }, []);
 
-  /** 사용자가 충돌을 해결했을 때: 서버 초안과 브라우저 복구본을 모두 지운다. */
-  const deleteConflictDraft = useCallback(
-    async (noteId: string) => {
-      await removeDraft(noteId);
-      clearUnsaved(me.id, noteId);
-      if (sessionRef.current?.base.id === noteId) sessionRef.current.older = undefined;
-    },
-    [me.id, removeDraft],
+  /** 문서에 저장했거나 사용자가 해결한 글 하나를 뺀다. 그 아래의 앞 초안은 남는다. */
+  const settleRecovery = useCallback(
+    // 저장 성공과 사용자의 해결이 겹쳐도 서로가 지운 글을 되살리지 않게 문서별로 차례대로 한다.
+    (noteId: string, done: Recovery) => enqueueSave(`recovery:${noteId}`, async () => {
+      const local = readUnsaved(me.id, noteId);
+      const draft = recoveryDraftOf(noteId);
+      if (!holdsRecovery(local, done) && !holdsRecovery(draft, done)) return;
+      const rest = stackRecovery(dropRecovery(local, done), dropRecovery(draft, done));
+      if (!rest) {
+        clearUnsaved(me.id, noteId);
+        if (draft) await removeDraft(noteId);
+      } else if (await saveConflictDraft(noteId, rest, false)) {
+        clearUnsaved(me.id, noteId);
+      } else {
+        writeUnsaved(me.id, noteId, rest);
+      }
+    }),
+    [me.id, recoveryDraftOf, removeDraft, saveConflictDraft],
   );
 
   const recoveryOf = useCallback(
     (s: Session): ConflictPayload => {
       const mine = textOf(s);
-      if (s.older === undefined) {
-        const prior = recoveryDraftOf(s.base.id) ?? readUnsaved(me.id, s.base.id);
-        s.older = prior && prior.writer !== s.key && prior.body !== mine.body ? prior : null;
-      }
       const copy: ConflictPayload = {
         title: mine.title,
         body: mine.body,
@@ -1973,7 +1957,7 @@ export default function Editor({ me }: { me: Me }) {
         savedAt: new Date().toISOString(),
         writer: s.key,
       };
-      return s.older ? withOlderRecovery(copy, s.older) : copy;
+      return stackRecovery(copy, readUnsaved(me.id, s.base.id), recoveryDraftOf(s.base.id))!;
     },
     [me.id, textOf, recoveryDraftOf],
   );
@@ -1991,19 +1975,17 @@ export default function Editor({ me }: { me: Me }) {
   /** 문서에 저장됐으므로 이 세션이 만든 복구본만 지운다. */
   const clearOwnRecovery = useCallback(
     async (s: Session) => {
-      if (readUnsaved(me.id, s.base.id)?.writer === s.key) clearUnsaved(me.id, s.base.id);
-      if (recoveryDraftOf(s.base.id)?.writer === s.key) {
-        await removeDraft(s.base.id).catch(() => {});
-      }
+      await settleRecovery(s.base.id, { title: '', body: '', baseVersion: 0, savedAt: '', writer: s.key })
+        .catch(() => {});
     },
-    [me.id, recoveryDraftOf, removeDraft],
+    [settleRecovery],
   );
 
   // Release active edit lease immediately on tab close/reload using keepalive fetch
   useEffect(() => {
     const unsaved = () => {
       const s = sessionRef.current;
-      return s && s.touched && differsFromBase(s) ? s : null;
+      return s && s.touched && mayKeepLocalText(me.id) && differsFromBase(s) ? s : null;
     };
     const onBeforeUnload = (event: BeforeUnloadEvent) => {
       if (!unsaved()) return;
@@ -2035,7 +2017,7 @@ export default function Editor({ me }: { me: Me }) {
       window.removeEventListener('beforeunload', onBeforeUnload);
       window.removeEventListener('pagehide', onPageHide);
     };
-  }, [differsFromBase, keepUnsaved]);
+  }, [me.id, differsFromBase, keepUnsaved]);
 
   const fetchDrafts = useCallback(async () => {
     try {
@@ -2218,6 +2200,7 @@ export default function Editor({ me }: { me: Me }) {
     async (s: Session, manual: boolean): Promise<boolean> => {
       const noteId = s.base.id;
       const active = () => sessionRef.current === s;
+      if (!mayKeepLocalText(me.id)) return false;
       // 떠났고 남은 변경이 없는 세션(새로 읽은 본문으로 교체된 것 포함)은 아무것도 쓰지 않는다.
       if (!active() && !s.touched) return true;
       // 권한·휴지통 같은 상태는 목록의 최신값을, 내용과 버전은 세션의 기준을 쓴다.
@@ -2389,6 +2372,8 @@ export default function Editor({ me }: { me: Me }) {
       } catch (err) {
         const msg = err instanceof Error ? err.message : '저장에 실패했습니다.';
         const conflicted = isConflictError(err);
+        // 서버가 다른 버전이다. 새로 읽어 조용히 바꾸지 않고, 사용자가 해결할 때까지 멈춘다.
+        if (/버전이 충돌/.test(msg)) s.conflicted = true;
         const wasActive = active();
         if (wasActive) {
           setError(msg);
@@ -2406,6 +2391,7 @@ export default function Editor({ me }: { me: Me }) {
       }
     },
     [
+      me.id,
       clearOwnRecovery,
       differsFromBase,
       keepUnsaved,
@@ -2425,6 +2411,20 @@ export default function Editor({ me }: { me: Me }) {
       return enqueueSave(s.base.id, () => saveSession(s, manual));
     },
     [saveSession],
+  );
+
+  useEffect(
+    () =>
+      registerFlush(async () => {
+        const s = sessionRef.current;
+        if (!s || !s.touched || !differsFromBase(s)) return;
+        if (autosaveTimerRef.current) clearTimeout(autosaveTimerRef.current);
+        autosaveTimerRef.current = null;
+        // 저장 요청이 끝나지 않아도 남도록 먼저 적는다. 승인 필요 문서는 복구 초안으로만 남긴다.
+        await keepUnsaved(s, 'browser');
+        if (!s.base.approval_required) await performSave();
+      }),
+    [differsFromBase, keepUnsaved, performSave],
   );
 
   const scheduleAutosave = useCallback(() => {
@@ -2456,8 +2456,14 @@ export default function Editor({ me }: { me: Me }) {
         clearTimeout(autosaveTimerRef.current);
         autosaveTimerRef.current = null;
       }
-      // 교체되는 세션은 더는 아무것도 저장하지 않는다.
-      if (sessionRef.current) sessionRef.current.touched = false;
+      // 교체되는 세션은 더는 새로 저장하지 않는다. 진행 중인 저장이 옛 글을 복구 초안으로
+      // 남기지 않도록 지금의 글을 세션에 옮겨 둔다.
+      const replaced = sessionRef.current;
+      if (replaced) {
+        replaced.title = titleRef.current;
+        replaced.body = bodyRef.current;
+        replaced.touched = false;
+      }
 
       const analyzed = analyzeTextFormat(note.body);
       const pending = readUnsaved(me.id, note.id);
@@ -2524,16 +2530,15 @@ export default function Editor({ me }: { me: Me }) {
       if (!pending) return;
       const draft = recoveryDraftOf(note.id);
       if (alreadySaved) {
-        clearUnsaved(me.id, note.id);
-        if (draft && draft.writer === pending.writer) void removeDraft(note.id).catch(() => {});
+        void settleRecovery(note.id, pending).catch(() => {});
       } else if (draft?.body !== pending.body) {
         // 서버가 그사이 바뀌었다. 덮어쓰지 않고 복구 초안으로 보여 준다.
-        const copy = draft ? withOlderRecovery(pending, draft) : pending;
+        const copy = stackRecovery(pending, draft)!;
         writeUnsaved(me.id, note.id, copy);
         void saveConflictDraft(note.id, copy, true);
       }
     },
-    [me.id, recoveryDraftOf, removeDraft, saveConflictDraft, scheduleAutosave, syncEditorContent],
+    [me.id, recoveryDraftOf, settleRecovery, saveConflictDraft, scheduleAutosave, syncEditorContent],
   );
 
   /** 문서를 떠날 때(전환·화면 이동)의 유일한 경로. 남은 변경은 여기서 저장한다. */
@@ -3349,10 +3354,27 @@ export default function Editor({ me }: { me: Me }) {
   };
 
   // Conflict resolution actions
-  // 충돌 중에도 계속 입력할 수 있으므로, 그때는 화면의 글이 저장된 초안보다 새것이다.
-  const currentRecovery = (noteId: string): ConflictPayload | null => {
+  // 화면의 세션이 맨 위 초안을 쓴 세션이거나 충돌 중이면, 화면의 글이 그 초안보다 새것이다.
+  const draftingSession = (noteId: string): Session | null => {
     const s = sessionRef.current;
-    return s && s.base.id === noteId && s.conflicted ? recoveryOf(s) : currentConflict;
+    return s?.base.id === noteId && (s.conflicted || currentConflict?.writer === s.key) ? s : null;
+  };
+  const currentRecovery = (noteId: string): ConflictPayload | null => {
+    const s = draftingSession(noteId);
+    return s ? recoveryOf(s) : currentConflict;
+  };
+
+  /** 적용할 초안과는 별개로, 화면에 저장하지 않은 글이 있는 세션. */
+  const unsavedBeside = (noteId: string): Session | null => {
+    const s = sessionRef.current;
+    return s?.base.id === noteId && !draftingSession(noteId) && s.touched && differsFromBase(s) ? s : null;
+  };
+  /** 앞 초안을 다루기 전에 화면의 글을 먼저 저장한다. 저장할 수 없으면 초안으로 남긴다. */
+  const saveBeside = async (noteId: string) => {
+    const s = unsavedBeside(noteId);
+    if (!s) return;
+    if (!s.base.approval_required && (await performSave())) return;
+    await keepUnsaved(s, 'draft');
   };
 
   const handleResolveOverwrite = async () => {
@@ -3360,6 +3382,7 @@ export default function Editor({ me }: { me: Me }) {
     const noteId = selectedNote.id;
     setError(null);
     await load();
+    await saveBeside(noteId);
     let fresh: Note;
     try {
       fresh = await api<Note>(`/notes/${encodeURIComponent(noteId)}`);
@@ -3383,10 +3406,19 @@ export default function Editor({ me }: { me: Me }) {
       const hydrated: Note = { ...selectedNote, ...fresh, body_loaded: true };
       selectedNoteRef.current = hydrated;
       rememberNote(hydrated);
-      clearUnsaved(me.id, noteId); // 바로 아래에서 편집기로 옮겨 담는다.
+      // 저장을 기다리는 사이에 더 쓴 글은 따로 남긴다.
+      const late = unsavedBeside(noteId);
+      if (late) void keepUnsaved(late, 'draft');
+      // 적용할 글과 앞 초안들을 서버 초안에 둔 뒤, 바로 아래에서 편집기로 옮겨 담는다.
+      void saveConflictDraft(
+        noteId,
+        stackRecovery(mine, readUnsaved(me.id, noteId), recoveryDraftOf(noteId))!,
+        false,
+      );
+      clearUnsaved(me.id, noteId);
       adopt(hydrated);
       const session = sessionRef.current!;
-      session.older = null; // 지금 옮겨 담는 글이 기존 초안을 대신한다.
+      session.key = mine.writer ?? session.key;
       const normalized = analyzeTextFormat(mine.body).text;
       session.touched = true;
       titleRef.current = mine.title;
@@ -3408,7 +3440,7 @@ export default function Editor({ me }: { me: Me }) {
         setError('복구 초안을 최신 버전에 저장하지 못했습니다. 초안을 유지합니다.');
         return;
       }
-      await deleteConflictDraft(noteId);
+      await settleRecovery(noteId, mine);
       await load();
       if (versionsOpen) await loadVersions(noteId);
       setNotice('복구 초안을 최신 버전에 반영하고 초안을 정리했습니다.');
@@ -3422,19 +3454,32 @@ export default function Editor({ me }: { me: Me }) {
     const noteId = selectedNote.id;
     const mine = currentRecovery(noteId);
     if (!mine) return;
-    // 글을 새 문서로 옮겨 담으므로 원래 문서에는 저장하지 않는다.
-    const session = sessionRef.current;
-    const touched = session?.touched ?? false;
-    if (session) session.touched = false;
+    // 화면의 글을 옮겨 담을 때는 원래 문서에 저장하지 않는다. 앞 초안이라면 화면의 글은 그대로 저장한다.
+    const s = draftingSession(noteId);
+    const sent = s ? textOf(s) : null;
+    const touched = s?.touched ?? false;
+    if (s) s.touched = false;
     const created = await createNote(`${mine.title} (충돌 복구)`, mine.body, false);
-    if (created) await deleteConflictDraft(noteId);
-    else if (session) session.touched = touched;
+    if (!created) {
+      if (s) s.touched = touched;
+      return;
+    }
+    // 만드는 동안 더 쓴 글이 있으면 초안을 지우지 않고 그 글로 갱신한다.
+    if (s && sent && (textOf(s).title !== sent.title || textOf(s).body !== sent.body)) {
+      await keepUnsaved(s, 'draft');
+      return;
+    }
+    await settleRecovery(noteId, mine);
   };
 
   const handleResolveKeepServer = async () => {
     if (!selectedNote) return;
     const noteId = selectedNote.id;
     setError(null);
+    const drafting = draftingSession(noteId);
+    const discarded = currentRecovery(noteId);
+    if (!discarded) return;
+    if (!drafting) await saveBeside(noteId);
     let fresh: Note;
     try {
       fresh = await api<Note>(`/notes/${encodeURIComponent(noteId)}`);
@@ -3445,13 +3490,17 @@ export default function Editor({ me }: { me: Me }) {
     if (selectedIdRef.current !== noteId) return;
 
     // 버리기로 한 글이 뒤늦게 다시 초안이 되지 않게 먼저 멈춘다.
-    if (autosaveTimerRef.current) clearTimeout(autosaveTimerRef.current);
-    autosaveTimerRef.current = null;
-    if (sessionRef.current) sessionRef.current.touched = false;
+    if (drafting) {
+      if (autosaveTimerRef.current) clearTimeout(autosaveTimerRef.current);
+      autosaveTimerRef.current = null;
+      drafting.touched = false;
+    }
     await pendingSave(noteId);
-    await deleteConflictDraft(noteId);
+    await settleRecovery(noteId, discarded);
     if (selectedIdRef.current !== noteId) return;
     const hydrated: Note = { ...selectedNote, ...fresh, body_loaded: true };
+    const late = unsavedBeside(noteId);
+    if (late && !drafting) void keepUnsaved(late, 'draft');
     selectedNoteRef.current = hydrated;
     rememberNote(hydrated);
     adopt(hydrated);
@@ -4015,6 +4064,10 @@ export default function Editor({ me }: { me: Me }) {
                     서버 버전 유지 (초안 삭제)
                   </button>
                 </div>}
+
+                {conflictOpen && currentConflict.older && (
+                  <p className="muted">이 초안을 해결하면 이전 복구 초안이 이어서 표시됩니다.</p>
+                )}
 
                 {conflictOpen && !conflictDiff && (
                   <p className="muted" role="status">
