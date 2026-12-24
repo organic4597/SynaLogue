@@ -49,6 +49,6 @@ pub(crate) fn routes() -> Router<App> {
         .route("/servers/{sid}/tasks/{tid}", patch(tasks::update_task))
         .route(
             "/servers/{sid}/members/{uid}",
-            patch(servers::update_member_profile),
+            patch(servers::update_member_profile).delete(servers::remove_member),
         )
 }

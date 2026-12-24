@@ -37,3 +37,8 @@
   .server-settings :is(button, input:not([type="checkbox"]), select, label.row),
   .tray-server-head .icon-btn { min-height: 44px; min-width: 44px; }
 }
+
+.server-settings .member-remove { margin-left: auto; min-height: 44px; }
+.server-settings .member-confirm { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.server-settings .member-confirm p { flex-basis: 100%; margin: 0; }
+.server-settings .member-confirm button { min-height: 44px; }
