@@ -16,7 +16,7 @@ pub mod path;
 
 pub use codec::{
     DEFAULT_CHUNK_SIZE_BYTES, DecodedEntry, EncodeOptions, EncodedEntry, classify_record,
-    decode_entry, encode_entry,
+    decode_entry, encode_entry, encoded_content_limit,
 };
 pub use compression::{compress_chunk_data, decompress_chunk_data};
 pub use links::{
