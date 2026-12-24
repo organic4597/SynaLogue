@@ -196,3 +196,16 @@ test('멘션·답글 알림을 끄면 목록과 배지에서 빠진다', async (
   await expect(page.locator('.rail-badge')).toHaveCount(0);
   await context.close();
 });
+
+test("기능이 없는 알림 설정은 보이지 않고, 저장해도 기존 값은 남는다", async ({ page }) => {
+  await signup(page, { notify_handoffs: false, notify_sound: true, dnd_enabled: true });
+  await page.goto(`${BASE}/#설정`);
+  await page.getByRole("tab", { name: /화면/ }).click();
+  await expect(page.getByLabel(/메시지 알림 받기/).first()).toBeVisible();
+  for (const label of [/작업 인계/, /알림음 재생/, /방해 금지/]) await expect(page.getByLabel(label)).toHaveCount(0);
+  await expect(page.getByText("방해 금지")).toHaveCount(0);
+  await page.getByRole("button", { name: "환경설정 저장" }).click();
+  await expect(page.getByRole("status")).toContainText("서버에 저장했습니다");
+  const { preferences } = await call(page, "get", "me/settings");
+  expect(preferences).toMatchObject({ notify_handoffs: false, notify_sound: true, dnd_enabled: true });
+});
