@@ -2062,6 +2062,7 @@ export default function Team({ me }: { me: Me }) {
               <div className="scroll syna-enter">
                 <TimelineDashboard
                   displayName={me.display_name || me.username}
+                  defaultWeeks={me.preferences?.timeline_default_weeks}
                   members={detail.members}
                   projects={detail.projects}
                   tasks={detail.tasks}

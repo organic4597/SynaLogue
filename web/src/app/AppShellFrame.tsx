@@ -125,6 +125,7 @@ export function AppShellFrame({
   const live = networkOnline && wsConnected;
   const {
     sidebarCollapsed,
+    setSidebarCollapsed,
     toggleSidebar,
     inspector,
     closeInspector,
@@ -216,6 +217,11 @@ export function AppShellFrame({
   useEffect(() => {
     document.documentElement.dataset.fontScale = me.preferences?.font_scale ?? "normal";
   }, [me.preferences?.font_scale]);
+
+  // 저장된 값이 바뀔 때만 맞춘다. 그 뒤의 접기/펼치기는 이 화면에서 그대로 유지된다.
+  useEffect(() => {
+    setSidebarCollapsed(me.preferences?.sidebar_collapsed ?? false);
+  }, [me.preferences?.sidebar_collapsed, setSidebarCollapsed]);
 
   useEffect(() => {
     registerMobileDrawerCloser(closeMobileDrawer);

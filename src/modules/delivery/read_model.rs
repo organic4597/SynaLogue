@@ -8,8 +8,11 @@ macro_rules! unified_sql {
         concat!(
             r#"
 WITH me AS (
-    SELECT up.user_id, up.username
+    SELECT up.user_id, up.username,
+        coalesce(p.notify_mentions, true) AS notify_mentions,
+        coalesce(p.notify_replies, true) AS notify_replies
     FROM app.user_profiles up
+    LEFT JOIN app.user_preferences p ON p.user_id = up.user_id
     WHERE up.user_id = app.current_user_id()
 ),
 mention_items AS (
@@ -31,6 +34,7 @@ mention_items AS (
       ON c.id = m.channel_id
      AND c.server_id = m.server_id
     WHERE m.author_id <> me.user_id
+      AND me.notify_mentions
       AND me.username <> ''
       AND m.body ~* (
           '(^|[^A-Za-z0-9_-])@'
@@ -57,6 +61,7 @@ reply_items AS (
     JOIN app.team_channels c
       ON c.id = m.channel_id
      AND c.server_id = m.server_id
+    JOIN me ON me.notify_replies
     WHERE parent.author_id = app.current_user_id()
       AND m.author_id <> app.current_user_id()
 ),
