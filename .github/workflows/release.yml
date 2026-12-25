@@ -1,0 +1,116 @@
+name: Release
+
+# Publishing happens only when someone dispatches this workflow on main. A pull
+# request that touches the packaging builds the package and publishes nothing.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release tag, vX.Y.Z
+        required: true
+      commit:
+        description: Full hash of the tested commit on main
+        required: true
+      notes:
+        description: Release notes (Markdown)
+        required: false
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - scripts/package-release.sh
+      - scripts/deploy.py
+      - deploy/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.event_name == 'pull_request' && github.ref || 'publish' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  verify:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Require a tested main commit and an unused version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          COMMIT: ${{ inputs.commit }}
+        run: |
+          [[ $GITHUB_REF == refs/heads/main ]] || { echo "dispatch on main only"; exit 1; }
+          [[ $COMMIT == "$GITHUB_SHA" ]] || { echo "main is at $GITHUB_SHA, not $COMMIT"; exit 1; }
+          [[ $VERSION =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]] || { echo "bad version"; exit 1; }
+          refs=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$VERSION" \
+            --jq "[.[] | select(.ref == \"refs/tags/$VERSION\")] | length")
+          [[ $refs == 0 ]] || { echo "tag $VERSION already exists"; exit 1; }
+          passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=main&event=push&head_sha=$COMMIT" \
+            --jq '[.workflow_runs[] | select(.conclusion == "success")] | length')
+          (( passed > 0 )) || { echo "CI on main has not succeeded for $COMMIT"; exit 1; }
+
+  package:
+    needs: verify
+    if: ${{ !cancelled() && (github.event_name == 'pull_request' || needs.verify.result == 'success') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      VERSION: ${{ inputs.version || 'v0.0.0-pr' }}
+    steps:
+      # See ci.yml: this repository uses Git's SHA-256 object format.
+      - name: Check out triggering commit
+        run: |
+          git clone --no-tags "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$GITHUB_WORKSPACE"
+          cd "$GITHUB_WORKSPACE"
+          git fetch --no-tags origin "$GITHUB_REF"
+          git checkout --detach "$GITHUB_SHA"
+          git rev-parse HEAD
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@1.100.1
+      - name: Package
+        run: scripts/package-release.sh "$VERSION" "$RUNNER_TEMP/release"
+      - name: Binary links on the production OS (Debian 13)
+        run: |
+          linked=$(docker run --rm -v "$PWD/target/release/synalogue:/synalogue:ro" debian:13 ldd /synalogue)
+          echo "$linked"
+          if grep -q 'not found' <<<"$linked"; then exit 1; fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-package
+          path: ${{ runner.temp }}/release/
+          if-no-files-found: error
+
+  publish:
+    needs: [verify, package]
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && needs.verify.result == 'success' && needs.package.result == 'success' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-package
+          path: release
+      - name: Tag the tested commit and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          NOTES: ${{ inputs.notes }}
+        run: |
+          (cd release && sha256sum -c SHA256SUMS)
+          grep -qx "Source commit: $GITHUB_SHA" release/BUILD-PROVENANCE.txt
+          grep -qx "Version: $VERSION" release/BUILD-PROVENANCE.txt
+          object=$(gh api "repos/$GITHUB_REPOSITORY/git/tags" -f tag="$VERSION" \
+            -f message="SynaLogue $VERSION" -f object="$GITHUB_SHA" -f type=commit --jq .sha)
+          gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$VERSION" -f sha="$object" >/dev/null
+          flags=()
+          if [[ $VERSION == *-* ]]; then flags+=(--prerelease); fi
+          gh release create "$VERSION" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "SynaLogue $VERSION" --notes "${NOTES:-SynaLogue $VERSION}" "${flags[@]}" \
+            "release/synalogue-$VERSION-linux-x86_64.tar.gz" \
+            release/BUILD-PROVENANCE.txt release/SHA256SUMS

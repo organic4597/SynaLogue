@@ -830,14 +830,25 @@
   }
 
   .workspace-nav .nav-group {
+    align-items: start;
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .workspace-nav .nav-group-label { grid-column: 1 / -1; }
-  .nav-parent { display: flex; align-items: center; min-width: 0; }
-  .nav-parent .nav-link { flex: 1; min-width: 0; }
-  .nav-sub:not([hidden]) { display: grid; grid-column: 1 / -1; grid-template-columns: repeat(2, minmax(0, 1fr)); padding-left: 12px; }
+  .nav-group-items:not([hidden]) { display: contents; }
+  button.nav-group-toggle { display: flex; align-items: center; gap: 8px; min-height: 36px; border-color: transparent; text-align: left; }
+  .nav-group-current { padding: 1px 8px; border-radius: var(--syna-radius-sm); background: var(--syna-bg-active); color: var(--syna-ink); }
+  .nav-group-toggle svg { margin-left: auto; transition: transform var(--syna-dur) var(--syna-ease); }
+  .nav-group-toggle[aria-expanded="false"] svg { transform: rotate(-90deg); }
+  .nav-social { display: flex; flex-direction: column; gap: 2px; min-width: 0; align-self: start; }
+  button.nav-social-toggle { width: 100%; gap: 0; padding-right: 2px; border-color: transparent; color: var(--syna-ink); font-size: 0.94rem; font-weight: 520; }
+  button.nav-social-toggle svg { flex: none; }
+  button.nav-social-toggle > svg { transition: transform var(--syna-dur) var(--syna-ease); }
+  button.nav-social-toggle[aria-expanded="false"] > svg { transform: rotate(-90deg); }
+  .nav-sub:not([hidden]) { display: flex; flex-direction: column; gap: 2px; margin-left: 12px; border-left: 1px solid var(--syna-border-strong); }
+  .nav-sub .nav-link { padding-inline: 6px 4px; }
+  .nav-sub .nav-link-main { gap: 6px; }
   .friend-blocks > summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; gap: 6px; font-weight: 600; }
 
   .sidebar-context-slot {
@@ -954,8 +965,18 @@
   .confirm-dialog[open] { display: grid; gap: 12px; }
   .confirm-dialog :is(h2, p) { margin: 0; overflow-wrap: anywhere; }
   .confirm-dialog h2 { font-size: 1.05rem; }
+  .file-preview { width: min(960px, calc(100% - 16px)); max-height: 94dvh; padding: 16px; }
+  .file-preview[open] { display: flex; flex-direction: column; gap: 12px; }
+  .file-preview :is(h2, p) { margin: 0; overflow-wrap: anywhere; }
+  .file-preview h2 { font-size: 1.05rem; }
+  .file-preview-body { flex: 1; min-height: 0; overflow: auto; }
+  .file-preview-body :is(img, canvas) { display: block; max-width: 100%; height: auto; margin: 0 auto; }
+  .file-preview-body canvas { width: 100%; background: #fff; }
+  .file-preview .file-preview-pager { justify-content: center; align-items: center; }
+  .file-preview-pager[hidden] { display: none; }
   @media (max-width: 740px) {
     .creation-dialog :is(input, select, button) { min-height: 44px; }
+    .file-preview-open { min-width: 44px; min-height: 44px; }
   }
 
   .team-layout {

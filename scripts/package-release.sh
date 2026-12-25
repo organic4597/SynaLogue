@@ -27,7 +27,7 @@ install -d "$pkg/web" "$pkg/scripts" "$pkg/deploy"
 install -m 0755 target/release/synalogue "$pkg/synalogue"
 cp -a web/dist "$pkg/web/dist"
 cp -a migrations "$pkg/migrations"
-cp -a scripts/backup.py scripts/retention.sql scripts/package-release.sh "$pkg/scripts/"
+cp -a scripts/backup.py scripts/retention.sql scripts/package-release.sh scripts/deploy.py "$pkg/scripts/"
 cp -a deploy/. "$pkg/deploy/"
 cp -a README.md LICENSE docs "$pkg/"
 if [[ -d tools ]]; then
@@ -68,6 +68,7 @@ for required in \
     synalogue/scripts/backup.py \
     synalogue/scripts/retention.sql \
     synalogue/scripts/package-release.sh \
+    synalogue/scripts/deploy.py \
     synalogue/deploy/synalogue.service \
     synalogue/deploy/synalogue-postgres.service \
     synalogue/deploy/synalogue-backup.service \
@@ -88,6 +89,7 @@ for required in \
     synalogue/docs/architecture.md \
     synalogue/tools/synalogue-mcp/index.mjs \
     synalogue/tools/synalogue-mcp/README.md \
+    synalogue/tools/synalogue-mcp/skills/synalogue/SKILL.md \
     synalogue/BUILD-PROVENANCE.txt \
     synalogue/SHA256SUMS
 do

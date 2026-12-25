@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -132,6 +132,57 @@ test('synalogue-mcp stdio adapter exchanges enrollment code, persists 0600 token
     };
     expect(saved.access_token?.startsWith('syna_agt_')).toBe(true);
     expect(saved.refresh_token?.startsWith('syna_rft_')).toBe(true);
+  } finally {
+    await ctx.dispose();
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('실서버: 토큰 파일을 공유한 여러 어댑터가 동시에 갱신해도 세션이 회수되지 않는다', async () => {
+  const ctx = await request.newContext({ baseURL: BASE_URL, extraHTTPHeaders: HEADERS });
+  const tmp = mkdtempSync(join(tmpdir(), 'synalogue-mcp-race-'));
+  const tokenFile = join(tmp, 'agent-token.json');
+  const adapterPath = resolve(process.cwd(), '../tools/synalogue-mcp/index.mjs');
+  try {
+    const username = `race${randomUUID().slice(0, 8)}`;
+    const su = await ctx.post('signup', {
+      data: {
+        email: `${username}@example.test`,
+        username,
+        display_name: '경쟁 테스터',
+        password: 'test-pass-long-password',
+        invite: 'dev-only',
+      },
+    });
+    expect(su.ok(), await su.text()).toBe(true);
+    const srv = (await (await ctx.post('servers', { data: { name: '경쟁 테스트' } })).json()) as {
+      id: string;
+    };
+    const created = (await (
+      await ctx.post(`servers/${srv.id}/agents`, {
+        data: { name: '경쟁 봇', slug: 'race_bot', scopes: ['chat:read'] },
+      })
+    ).json()) as { enrollment_code: string };
+    const ex = await ctx.post('agent-sessions/exchange', {
+      data: { enrollment_code: created.enrollment_code },
+    });
+    const tokens = (await ex.json()) as { access_token: string; refresh_token: string };
+    const env = { SYNALOGUE_URL: ORIGIN, SYNALOGUE_TOKEN_FILE: tokenFile };
+    const call = [{ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }];
+
+    for (let round = 0; round < 3; round++) {
+      // Keep the current refresh token but force every process into a 401.
+      const current = round === 0 ? tokens : JSON.parse(readFileSync(tokenFile, 'utf8'));
+      writeFileSync(
+        tokenFile,
+        JSON.stringify({ access_token: 'syna_agt_expired', refresh_token: current.refresh_token }),
+        { mode: 0o600 },
+      );
+      const replies = await Promise.all(
+        Array.from({ length: 6 }, () => sendJsonRpcOverStdio(adapterPath, env, call)),
+      );
+      expect(replies.flat().filter((r) => r.error)).toEqual([]);
+    }
   } finally {
     await ctx.dispose();
     rmSync(tmp, { recursive: true, force: true });

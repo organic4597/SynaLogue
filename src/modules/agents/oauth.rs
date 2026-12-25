@@ -16,7 +16,9 @@ use crate::platform::{
     resolve_public_origin, unauthorized,
 };
 
-use super::registry::{ALLOWED_SCOPES, gen_secret, validate_scopes};
+use super::registry::{
+    ALLOWED_SCOPES, connection_lifetime, disconnect_agent, gen_secret, lock_agent, validate_scopes,
+};
 
 #[derive(Deserialize)]
 pub(super) struct ExchangeIn {
@@ -58,6 +60,8 @@ pub(super) struct ApproveOAuthIn {
     state: Option<String>,
     #[serde(default)]
     scopes: Option<Vec<String>>,
+    #[serde(default)]
+    connection_lifetime_days: Option<i32>,
 }
 
 #[derive(Deserialize)]
@@ -85,6 +89,7 @@ type RefreshTokenRow = (
     bool,
     Option<Vec<String>>,
 );
+type EnrollmentRow = (Uuid, Uuid, Uuid, Vec<String>, Option<i32>);
 type OAuthCodeRow = (
     Uuid,
     Uuid,
@@ -92,22 +97,50 @@ type OAuthCodeRow = (
     Option<String>,
     Option<String>,
     Vec<String>,
+    Option<i32>,
 );
 
+struct IssuedTokens {
+    access_token: String,
+    refresh_token: String,
+    expires_in: i64,
+    lifetime_days: Option<i32>,
+    /// `null` when unlimited, or for a connection that still expires when idle.
+    ends_at: Value,
+}
+
+impl IssuedTokens {
+    fn add_to(&self, mut body: Value) -> Value {
+        body["token_type"] = json!("Bearer");
+        body["access_token"] = json!(self.access_token);
+        body["refresh_token"] = json!(self.refresh_token);
+        body["expires_in"] = json!(self.expires_in);
+        body["connection_lifetime_days"] = json!(self.lifetime_days);
+        body["connection_expires_at"] = self.ends_at.clone();
+        body
+    }
+}
+
+/// `lifetime_days` matters for the first pair of a family only: the database
+/// trigger of migration 0036 carries the end date over to every rotation.
 async fn issue_token_pair(
     tx: &mut Tx,
     agent_session_id: Uuid,
     owner_user_id: Uuid,
     family_id: Uuid,
     scopes: Option<&[String]>,
-) -> Result<(String, String), Error> {
+    lifetime_days: Option<i32>,
+) -> Result<IssuedTokens, Error> {
     let access_token = gen_secret("syna_agt_");
     let refresh_token = gen_secret("syna_rft_");
-    sqlx::query(
+    let (expires_in, lifetime_days, ends_at): (i64, Option<i32>, Option<Value>) = sqlx::query_as(
         "INSERT INTO app.agent_tokens
            (agent_session_id, owner_user_id, family_id, access_hash, refresh_hash,
-            access_expires_at, refresh_expires_at, scopes)
-         VALUES ($1, $2, $3, $4, $5, now() + interval '1 hour', now() + interval '30 days', $6)",
+            access_expires_at, refresh_expires_at, scopes, lifetime_days)
+         VALUES ($1, $2, $3, $4, $5, now() + interval '1 hour', now() + interval '30 days', $6, $7)
+         RETURNING ceil(extract(epoch FROM access_expires_at - now()))::bigint,
+                   lifetime_days,
+                   CASE WHEN lifetime_days > 0 THEN to_jsonb(refresh_expires_at) END",
     )
     .bind(agent_session_id)
     .bind(owner_user_id)
@@ -115,9 +148,16 @@ async fn issue_token_pair(
     .bind(digest(&access_token))
     .bind(digest(&refresh_token))
     .bind(scopes)
-    .execute(&mut **tx)
+    .bind(lifetime_days)
+    .fetch_one(&mut **tx)
     .await?;
-    Ok((access_token, refresh_token))
+    Ok(IssuedTokens {
+        access_token,
+        refresh_token,
+        expires_in,
+        lifetime_days,
+        ends_at: ends_at.unwrap_or(Value::Null),
+    })
 }
 
 /// HTTPS, or plain HTTP to exactly a loopback host. The URL is parsed rather than
@@ -234,6 +274,7 @@ pub(super) async fn approve_oauth_pkce(
         return Err(bad("code_challenge 형식이 올바르지 않습니다."));
     }
 
+    lock_agent(&mut tx, x.agent_id).await?;
     let row: Option<(Uuid, Vec<String>, bool)> = sqlx::query_as(
         "SELECT owner_user_id, scopes, (revoked_at IS NOT NULL)
          FROM app.agent_sessions
@@ -266,12 +307,15 @@ pub(super) async fn approve_oauth_pkce(
         return Err(bad("허용 가능한 스코프가 없습니다."));
     }
 
+    let lifetime = connection_lifetime(x.connection_lifetime_days)?;
+    // Like a new enrollment code: what was connected before is disconnected now.
+    disconnect_agent(&mut tx, x.agent_id).await?;
     let code = gen_secret("syna_oac_");
     sqlx::query(
         "INSERT INTO app.agent_auth_codes
            (kind, code_hash, agent_session_id, user_id, client_id, redirect_uri,
-            code_challenge, scopes, expires_at)
-         VALUES ('oauth_pkce', $1, $2, $3, $4, $5, $6, $7, now() + interval '10 minutes')",
+            code_challenge, scopes, expires_at, lifetime_days)
+         VALUES ('oauth_pkce', $1, $2, $3, $4, $5, $6, $7, now() + interval '10 minutes', $8)",
     )
     .bind(digest(&code))
     .bind(x.agent_id)
@@ -280,6 +324,7 @@ pub(super) async fn approve_oauth_pkce(
     .bind(redirect_uri)
     .bind(x.code_challenge.trim())
     .bind(&granted_scopes)
+    .bind(lifetime)
     .execute(&mut *tx)
     .await?;
 
@@ -306,6 +351,24 @@ pub(super) async fn approve_oauth_pkce(
     })))
 }
 
+/// `lock_agent` for the agent a code belongs to, before the code itself is consumed.
+async fn lock_code_agent(tx: &mut Tx, code: &str) -> Result<(), Error> {
+    let owner: Option<(Uuid, Uuid)> = sqlx::query_as(
+        "SELECT agent_session_id, user_id FROM app.agent_auth_codes WHERE code_hash = $1",
+    )
+    .bind(digest(code))
+    .fetch_optional(&mut **tx)
+    .await?;
+    if let Some((agent_id, owner_uid)) = owner {
+        sqlx::query("SELECT set_config('app.user_id', $1, true)")
+            .bind(owner_uid.to_string())
+            .execute(&mut **tx)
+            .await?;
+        lock_agent(tx, agent_id).await?;
+    }
+    Ok(())
+}
+
 /// Headless one-time enrollment code exchange -> short-lived access + rotating refresh token
 pub(super) async fn exchange_enrollment(
     State(a): State<App>,
@@ -316,20 +379,21 @@ pub(super) async fn exchange_enrollment(
         return Err(bad("등록 코드를 입력해 주세요."));
     }
     let mut tx = a.pool.begin().await?;
-    let row: Option<(Uuid, Uuid, Uuid, Vec<String>)> = sqlx::query_as(
+    lock_code_agent(&mut tx, raw_code).await?;
+    let row: Option<EnrollmentRow> = sqlx::query_as(
         "UPDATE app.agent_auth_codes c
             SET consumed_at = now()
           WHERE c.code_hash = $1
             AND c.kind = 'enrollment'
             AND c.consumed_at IS NULL
             AND c.expires_at > now()
-         RETURNING c.id, c.agent_session_id, c.user_id, c.scopes",
+         RETURNING c.id, c.agent_session_id, c.user_id, c.scopes, c.lifetime_days",
     )
     .bind(digest(raw_code))
     .fetch_optional(&mut *tx)
     .await?;
 
-    let Some((_code_id, agent_id, owner_uid, scopes)) = row else {
+    let Some((_code_id, agent_id, owner_uid, scopes, lifetime)) = row else {
         return Err(unauthorized());
     };
 
@@ -390,8 +454,7 @@ pub(super) async fn exchange_enrollment(
     }
 
     let family_id = Uuid::now_v7();
-    let (access_token, refresh_token) =
-        issue_token_pair(&mut tx, agent_id, owner_uid, family_id, None).await?;
+    let tokens = issue_token_pair(&mut tx, agent_id, owner_uid, family_id, None, lifetime).await?;
     let instance_id: Option<Uuid> = sqlx::query_scalar("SELECT app.server_instance_id()")
         .fetch_one(&mut *tx)
         .await?;
@@ -404,11 +467,7 @@ pub(super) async fn exchange_enrollment(
         .await?;
 
     tx.commit().await?;
-    Ok(Json(json!({
-        "token_type": "Bearer",
-        "access_token": access_token,
-        "refresh_token": refresh_token,
-        "expires_in": 3600,
+    Ok(Json(tokens.add_to(json!({
         "agent_id": agent_id,
         "server_id": server_id,
         "server_instance_id": instance_id,
@@ -416,7 +475,7 @@ pub(super) async fn exchange_enrollment(
         "slug": slug,
         "role": role,
         "scopes": scopes,
-    })))
+    }))))
 }
 
 async fn do_refresh_token(a: &App, raw_refresh: &str) -> Result<Value, Error> {
@@ -425,6 +484,19 @@ async fn do_refresh_token(a: &App, raw_refresh: &str) -> Result<Value, Error> {
         return Err(bad("refresh_token이 필요합니다."));
     }
     let mut tx = a.pool.begin().await?;
+    let owner: Option<(Uuid, Uuid)> = sqlx::query_as(
+        "SELECT agent_session_id, owner_user_id FROM app.agent_tokens WHERE refresh_hash = $1",
+    )
+    .bind(digest(trimmed))
+    .fetch_optional(&mut *tx)
+    .await?;
+    if let Some((agent_id, owner_uid)) = owner {
+        sqlx::query("SELECT set_config('app.user_id', $1, true)")
+            .bind(owner_uid.to_string())
+            .execute(&mut *tx)
+            .await?;
+        lock_agent(&mut tx, agent_id).await?;
+    }
     let row: Option<RefreshTokenRow> = sqlx::query_as(
         "SELECT id, agent_session_id, owner_user_id, family_id,
                 (rotated_at IS NOT NULL),
@@ -538,25 +610,28 @@ async fn do_refresh_token(a: &App, raw_refresh: &str) -> Result<Value, Error> {
         .execute(&mut *tx)
         .await?;
 
-    let (access_token, refresh_token) =
-        issue_token_pair(&mut tx, agent_id, owner_uid, family_id, granted.as_deref()).await?;
+    let tokens = issue_token_pair(
+        &mut tx,
+        agent_id,
+        owner_uid,
+        family_id,
+        granted.as_deref(),
+        None,
+    )
+    .await?;
     let instance_id: Option<Uuid> = sqlx::query_scalar("SELECT app.server_instance_id()")
         .fetch_one(&mut *tx)
         .await?;
     tx.commit().await?;
     let scopes = effective_scopes(scopes, granted.as_deref());
 
-    Ok(json!({
-        "token_type": "Bearer",
-        "access_token": access_token,
-        "refresh_token": refresh_token,
-        "expires_in": 3600,
+    Ok(tokens.add_to(json!({
         "agent_id": agent_id,
         "server_id": server_id,
         "server_instance_id": instance_id,
         "scope": scopes.join(" "),
         "scopes": scopes,
-    }))
+    })))
 }
 
 pub(super) async fn refresh_token(
@@ -673,6 +748,7 @@ pub(super) async fn oauth_token(
                 .filter(|s| !s.is_empty())
                 .ok_or_else(|| bad("PKCE code_verifier가 필요합니다."))?;
             let mut tx = a.pool.begin().await?;
+            lock_code_agent(&mut tx, code).await?;
             let row: Option<OAuthCodeRow> = sqlx::query_as(
                 "UPDATE app.agent_auth_codes
                     SET consumed_at = now()
@@ -680,13 +756,22 @@ pub(super) async fn oauth_token(
                     AND kind = 'oauth_pkce'
                     AND consumed_at IS NULL
                     AND expires_at > now()
-                 RETURNING agent_session_id, user_id, client_id, redirect_uri, code_challenge, scopes",
+                 RETURNING agent_session_id, user_id, client_id, redirect_uri, code_challenge, scopes,
+                           lifetime_days",
             )
             .bind(digest(code))
             .fetch_optional(&mut *tx)
             .await?;
 
-            let Some((agent_id, owner_uid, expected_client, expected_uri, challenge, scopes)) = row
+            let Some((
+                agent_id,
+                owner_uid,
+                expected_client,
+                expected_uri,
+                challenge,
+                scopes,
+                lifetime,
+            )) = row
             else {
                 return Err(unauthorized());
             };
@@ -736,8 +821,15 @@ pub(super) async fn oauth_token(
             }
 
             let family_id = Uuid::now_v7();
-            let (access_token, refresh_token) =
-                issue_token_pair(&mut tx, agent_id, owner_uid, family_id, Some(&scopes)).await?;
+            let tokens = issue_token_pair(
+                &mut tx,
+                agent_id,
+                owner_uid,
+                family_id,
+                Some(&scopes),
+                lifetime,
+            )
+            .await?;
             let instance_id: Option<Uuid> = sqlx::query_scalar("SELECT app.server_instance_id()")
                 .fetch_one(&mut *tx)
                 .await?;
@@ -751,16 +843,12 @@ pub(super) async fn oauth_token(
             .await?;
             tx.commit().await?;
 
-            Ok(Json(json!({
-                "token_type": "Bearer",
-                "access_token": access_token,
-                "refresh_token": refresh_token,
-                "expires_in": 3600,
+            Ok(Json(tokens.add_to(json!({
                 "scope": effective_scopes(session_scopes, Some(&scopes)).join(" "),
                 "agent_id": agent_id,
                 "server_id": server_id,
                 "server_instance_id": instance_id,
-            })))
+            }))))
         }
         _ => Err(bad("지원하지 않는 grant_type입니다.")),
     }

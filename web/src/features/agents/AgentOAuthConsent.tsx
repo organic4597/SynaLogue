@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Bot, ShieldCheck } from 'lucide-react';
 import { Badge } from '@astryxdesign/core/Badge';
 import { api, type Me } from '../../lib/api';
+import { LIFETIMES, UNLIMITED_NOTE } from './connection';
 import './agents.css';
 
 interface MyAgentEntry {
@@ -33,6 +34,7 @@ export default function AgentOAuthConsent({ me }: { me: Me }) {
 
   const [agents, setAgents] = useState<MyAgentEntry[]>([]);
   const [selectedId, setSelectedId] = useState('');
+  const [lifetime, setLifetime] = useState(30);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -76,6 +78,7 @@ export default function AgentOAuthConsent({ me }: { me: Me }) {
         code_challenge_method: codeChallengeMethod,
         state: state || undefined,
         scopes: requestedScopes.length > 0 ? requestedScopes : undefined,
+        connection_lifetime_days: lifetime,
       });
       setResultRedirect(res.redirect_to);
       window.location.assign(res.redirect_to);
@@ -137,7 +140,7 @@ export default function AgentOAuthConsent({ me }: { me: Me }) {
             ) : agents.length === 0 ? (
               <div className="stack">
                 <p className="muted">
-                  이 계정에 등록된 활성 에이전트가 없습니다. 먼저 팀 서버의 서버 설정 → 에이전트 탭에서 에이전트를 등록해 주세요.
+                  이 계정에 등록된 활성 에이전트가 없습니다. 먼저 팀 서버의 서버 설정 → 에이전트 탭의 “에이전트 연결”에서 에이전트를 등록해 주세요.
                 </p>
                 <a className="button" href="#서버">서버로 이동</a>
               </div>
@@ -158,8 +161,20 @@ export default function AgentOAuthConsent({ me }: { me: Me }) {
                   </select>
                 </label>
 
+                <label>
+                  사용 기한
+                  <select value={lifetime} onChange={(e) => setLifetime(Number(e.target.value))}>
+                    {LIFETIMES.map((l) => (
+                      <option key={l.days} value={l.days}>
+                        {l.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {lifetime === 0 && <p className="muted">{UNLIMITED_NOTE}</p>}
+
                 <p className="muted" style={{ fontSize: '0.84rem' }}>
-                  <Bot size={13} aria-hidden="true" /> 승인하면 해당 에이전트의 권한 범위와 내 현재 계정 권한의 교집합 안에서만 동작하며, 서버 설정에서 언제든 즉시 회수할 수 있습니다.
+                  <Bot size={13} aria-hidden="true" /> 승인하면 이 에이전트의 기존 연결은 끊깁니다(에이전트당 연결 하나). 이 클라이언트는 해당 에이전트의 권한 범위와 내 현재 계정 권한의 교집합 안에서만 동작하며, 서버 설정에서 언제든 즉시 회수할 수 있습니다.
                 </p>
 
                 <div className="row" style={{ justifyContent: 'flex-end' }}>

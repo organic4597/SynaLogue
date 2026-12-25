@@ -16,31 +16,23 @@
 ## 2. 브랜치 모델
 
 ```text
-main ───────────────●──────────────●────────  운영 릴리스
-                     \            / \
-                      \          /   \ merge back
-                       \        /     \
-develop ───────●────────●──────●──────●──────  다음 릴리스 통합
-                \      / \
-                 \    /   \ feature/fix/...
-                  \  /     \
-                   ●        ●
-
-hotfix/x.y.z: main에서 분기 → main으로 PR·태그 → develop으로 되병합
-release/x.y.z: develop에서 분기 → main으로 PR·태그 → develop으로 되병합
+feature/fix/... ──PR(squash)──▶ develop ──"릴리즈 해" PR(merge commit)──▶ main ──▶ Release ──▶ 101
+hotfix/x.y.z ─────PR(merge commit)───────────────────────────────────────▶ main
+                                 develop ◀──────── PR(hotfix 동기화) ───────┘
 ```
 
 | 브랜치 | 분기 원점 | 병합 대상 | 용도 |
 |---|---|---|---|
 | `main` | — | — | 항상 배포 가능한 운영 정본 |
-| `develop` | `main` | — | 다음 릴리스 통합 |
+| `develop` | `main` | `main` | 다음 릴리스가 쌓이는 곳 |
 | `feature/<이름>` | `develop` | `develop` | 새 기능 |
 | `fix/<이름>` | `develop` | `develop` | 일반 결함 수정 |
 | `refactor/<이름>` | `develop` | `develop` | 동작 보존 구조 개선 |
 | `docs/<이름>` | `develop` | `develop` | 문서 |
 | `chore/<이름>` | `develop` | `develop` | 빌드·도구·유지보수 |
-| `release/x.y.z` | `develop` | `main` | 릴리스 안정화 |
 | `hotfix/x.y.z` | `main` | `main` | 운영 긴급 수정 |
+
+`release/x.y.z` 브랜치와 릴리스 후 `main` → `develop` 되병합 PR은 만들지 않는다. `main`에 직접 들어간 핫픽스만 `develop`에 동기화한다.
 
 브랜치 이름은 짧은 영문 소문자와 하이픈을 쓴다. 예: `feature/note-share`, `fix/websocket-origin`, `refactor/backend-modules`.
 
@@ -60,8 +52,8 @@ release/x.y.z: develop에서 분기 → main으로 PR·태그 → develop으로 
 PR을 열 때 `.github/pull_request_template.md`의 항목을 채운다.
 
 - `feature/*`, `fix/*`, `refactor/*`, `docs/*`, `chore/*` → `develop`: **Squash and merge**
-- `release/*`, `hotfix/*` → `main`: **Create a merge commit**
-- `main`의 릴리스·핫픽스 커밋을 `develop`에 되병합할 때도 **Create a merge commit**
+- `develop`, `hotfix/*` → `main`: **Create a merge commit**
+- `main`의 핫픽스를 `develop`에 동기화할 때도 **Create a merge commit**
 - Rebase merge는 사용하지 않는다. 로컬 작업 브랜치를 정리할 때만 `rebase`를 쓰고, 공유 브랜치에는 force-push하지 않는다.
 
 현재는 1인 개발·에이전트 운영이므로 필수 승인 수는 0이지만, PR과 CI는 필수다. 협업자가 늘면 `main`과 `develop`의 필수 승인을 1명 이상으로 올린다.
@@ -97,30 +89,38 @@ Conventional Commits를 사용한다.
 
 ### 일반 릴리스
 
-1. `develop`에서 `release/x.y.z`를 만든다.
-2. 릴리스에 필요한 수정만 이 브랜치에 넣고 `main`으로 PR을 연다.
-3. CI 통과 후 merge commit으로 `main`에 병합한다.
-4. 168의 깨끗한 worktree에서 `scripts/package-release.sh vX.Y.Z <출력>`을 실행한다.
-5. 체크섬·빌드 출처를 확인하고 GitHub Release를 만든다.
-6. `deploy/README.md`의 절차로 101에 재빌드 없이 설치하고 검증한다.
-7. `main`을 `develop`에 되병합한다.
+작업 PR은 `develop`에 쌓아 둔다. 사용자가 **"릴리즈 해"** 라고 말하면, 그 한 번의 지시가 아래 1–5단계(운영 배포 포함)를 승인한다. 그 지시 없이는 `main` 병합·릴리스·배포를 하지 않는다.
+
+1. `develop` → `main` PR을 열고 CI `test` 통과 후 **merge commit**으로 병합한다.
+2. 그 merge commit의 `main` CI가 성공할 때까지 기다린다.
+3. `Release` 워크플로를 실행한다. CI가 그 커밋에서 패키지를 빌드하고 태그·GitHub Release·해시를 게시한다. 로컬에서 만든 패키지는 게시하지 않는다.
+
+   ```sh
+   git fetch origin
+   gh workflow run release.yml --ref main \
+     -f version=vX.Y.Z -f commit="$(git rev-parse origin/main)" -f notes="$(cat notes.md)"
+   ```
+
+4. 101에서 `deploy.py`를 실행한다(`deploy/README.md`). 새 마이그레이션이 있으면 전환 전에 멈추며 사람이 결정한다.
+5. 배포 결과(버전, 확인 결과, 남은 문제)를 보고한다.
+
+`Release` 워크플로는 `main`의 현재 커밋이 아니거나, 그 커밋의 `main` CI가 성공하지 않았거나, 태그가 이미 있으면 게시하지 않는다.
 
 ### 운영 긴급 수정
 
 1. `main`에서 `hotfix/x.y.z`를 만든다.
 2. 최소 수정과 회귀 시험을 넣고 `main`으로 PR을 연다.
-3. CI 통과 후 merge commit으로 병합하고 패치 태그·릴리스를 만든다.
-4. 101에 검증된 산출물을 적용한다.
-5. 같은 수정을 `develop`에 되병합한다.
+3. CI 통과 후 merge commit으로 병합하고, 위 2–5단계로 패치 릴리스와 배포를 한다.
+4. `main`을 `develop`에 PR로 동기화한다.
 
-운영 배포는 사용자의 명시적 승인 없이 수행하지 않는다. DB 자동 복원은 하지 않으며, 코드 롤백 경로와 최신 검증 백업을 먼저 확인한다.
+운영 배포는 사용자의 명시적 승인 없이 수행하지 않는다("릴리즈 해"가 그 승인이다). DB 자동 복원은 하지 않으며, 코드 롤백 경로와 최신 검증 백업을 먼저 확인한다.
 
 ## 7. GitHub 보호 설정
 
 `main`과 `develop`에 다음을 적용한다.
 
-- PR 필수, CI `test` 필수
-- `main`: 기준 브랜치 최신화 필수
+- PR 필수, CI `test` 필수 (`test`는 모든 CI 작업이 성공해야 통과하는 집계 작업)
+- `main`: 기준 브랜치 최신화 요구는 끈다. 되병합이 없으므로 `develop`은 이전 릴리스의 merge commit을 갖지 않으며, 병합 후의 `main`은 CI가 다시 검증한다
 - force-push·브랜치 삭제 금지
 - stale review 해제, 대화 해결 필수
 - 관리자에게도 같은 규칙 적용

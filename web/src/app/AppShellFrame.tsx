@@ -1,6 +1,5 @@
 import type React from 'react';
 import {
-  Fragment,
   lazy,
   Suspense,
   useCallback,
@@ -82,6 +81,7 @@ const NAV_ICONS: Record<string, typeof Home> = {
   운영: Shield,
 };
 
+const WORKSPACE_OPEN_KEY = "syna:sidebar:workspace-open";
 const MOBILE_TABS = ["홈", "문서", "서버", "소통", "알림함"];
 const SOCIAL_LINKS = ["대화", "친구"];
 
@@ -206,6 +206,13 @@ export function AppShellFrame({
   useEffect(() => {
     if (page === "소통") setSocialOpen(true);
   }, [page]);
+  const [workspaceOpen, setWorkspaceOpen] = useState(() => {
+    try { return localStorage.getItem(WORKSPACE_OPEN_KEY) !== "0"; } catch { return true; }
+  });
+  const toggleWorkspace = () => {
+    setWorkspaceOpen(!workspaceOpen);
+    try { localStorage.setItem(WORKSPACE_OPEN_KEY, workspaceOpen ? "0" : "1"); } catch {}
+  };
   const [servers, setServers] = useState<ServerItem[]>([]);
   const [recentNotes, setRecentNotes] = useState<RecentNote[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
@@ -612,46 +619,81 @@ export function AppShellFrame({
             {NAV_GROUPS.map((group) => {
               const visible = group.items.filter((k) => pageKeys.includes(k));
               if (visible.length === 0) return null;
-              return (
-                <div key={group.label} className="nav-group">
-                  <div className="nav-group-label">{group.label}</div>
-                  {visible.map((k) => {
+              const collapsible = group === NAV_GROUPS[0];
+              const open = !collapsible || workspaceOpen;
+              const links = visible.map((k) => {
                     const Icon = NAV_ICONS[k] ?? FileText;
-                    const link = (
-                      <a
-                        key={k}
-                        className="nav-link"
-                        aria-current={k === page && k !== "소통" ? "page" : undefined}
-                        href={k === "소통" ? "#소통/대화" : "#" + k}
-                      >
-                        <span className="nav-link-main">
-                          <Icon size={16} strokeWidth={1.75} aria-hidden="true" />
-                          <span>{k}</span>
-                        </span>
-                      </a>
-                    );
-                    if (k !== "소통") return link;
+                    if (k !== "소통") {
+                      return (
+                        <a
+                          key={k}
+                          className="nav-link"
+                          aria-current={k === page ? "page" : undefined}
+                          href={"#" + k}
+                        >
+                          <span className="nav-link-main">
+                            <Icon size={16} strokeWidth={1.75} aria-hidden="true" />
+                            <span>{k}</span>
+                          </span>
+                        </a>
+                      );
+                    }
                     return (
-                      <Fragment key={k}>
-                        <div className="nav-parent">
-                          {link}
-                          <button
-                            type="button"
-                            className="ghost icon-btn"
-                            aria-label="소통 하위 메뉴"
-                            aria-expanded={socialOpen}
-                            aria-controls="social-subnav"
-                            onClick={() => setSocialOpen((v) => !v)}
-                          >
-                            <ChevronDown size={14} aria-hidden="true" />
-                          </button>
-                        </div>
+                      <div key={k} className="nav-social">
+                        <button
+                          type="button"
+                          className="ghost nav-link nav-social-toggle"
+                          aria-expanded={socialOpen}
+                          aria-controls="social-subnav"
+                          // 펼쳐진 동안에는 하위 항목이 현재 위치를 표시한다.
+                          aria-current={page === "소통" && !socialOpen ? "page" : undefined}
+                          onClick={() => {
+                            // 다른 화면에서는 늘 열어 보여 주고, 소통 화면에서만 접고 펼친다.
+                            if (page === "소통") return setSocialOpen((v) => !v);
+                            setSocialOpen(true);
+                            location.hash = "#소통/대화";
+                          }}
+                        >
+                          <span className="nav-link-main">
+                            <Icon size={16} strokeWidth={1.75} aria-hidden="true" />
+                            <span>{k}</span>
+                          </span>
+                          <ChevronDown size={12} aria-hidden="true" />
+                        </button>
                         <div className="nav-sub" id="social-subnav" hidden={!socialOpen}>
                           {renderSocialLinks()}
                         </div>
-                      </Fragment>
+                      </div>
                     );
-                  })}
+              });
+              return (
+                <div key={group.label} className="nav-group">
+                  {collapsible ? (
+                    <>
+                      <button
+                        type="button"
+                        className="ghost nav-group-label nav-group-toggle"
+                        aria-expanded={open}
+                        aria-controls="workspace-nav-items"
+                        onClick={toggleWorkspace}
+                      >
+                        <span>{group.label}</span>
+                        {/* 접힌 동안에도 지금 위치는 제목에서 알 수 있게 한다. */}
+                        {!open && visible.includes(page) && (
+                          <span className="nav-group-current">{page}</span>
+                        )}
+                        <ChevronDown size={14} aria-hidden="true" />
+                      </button>
+                      <div className="nav-group-items" id="workspace-nav-items" hidden={!open}>
+                        {links}
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div className="nav-group-label">{group.label}</div>
+                      {links}
+                    </>
+                  )}
                 </div>
               );
             })}

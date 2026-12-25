@@ -84,4 +84,29 @@ pub(crate) fn root_routes() -> Router<App> {
         .route("/oauth/authorize", get(oauth::oauth_authorize_redirect))
         .route("/oauth/token", post(oauth::oauth_token))
         .route("/mcp", post(mcp::handle_mcp))
+        // Served from the binary so the files always match the release. No secrets.
+        .route(
+            "/agent/synalogue-mcp.mjs",
+            get(|| async {
+                (
+                    [
+                        ("content-type", "text/javascript; charset=utf-8"),
+                        ("cache-control", "no-cache"),
+                    ],
+                    include_str!("../../../tools/synalogue-mcp/index.mjs"),
+                )
+            }),
+        )
+        .route(
+            "/agent/synalogue-skill.md",
+            get(|| async {
+                (
+                    [
+                        ("content-type", "text/markdown; charset=utf-8"),
+                        ("cache-control", "no-cache"),
+                    ],
+                    include_str!("../../../tools/synalogue-mcp/skills/synalogue/SKILL.md"),
+                )
+            }),
+        )
 }

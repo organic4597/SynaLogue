@@ -39,7 +39,8 @@ test("가입 후 한글 문서 작성과 화면 전환", async ({ page }) => {
   for (const width of [1280, 768, 390]) {
     await page.setViewportSize({width,height:850});
     for (const name of ["문서", "서버", "소통", "홈"]) {
-      await page.getByRole("link", { name, exact: true }).click();
+      // 사이드바의 소통은 하위 메뉴를 여는 버튼, 하단 내비에서는 링크다.
+      await page.getByRole("link", { name, exact: true }).or(page.getByRole("button", { name, exact: true })).click();
       await expect(page.getByRole("heading",{name,level:1})).toBeVisible();
       await expect(page.getByText("화면을 여는 중…")).toHaveCount(0);
       if(width===390){
