@@ -45,18 +45,25 @@ test('에이전트 설정 탭, 내 에이전트 목록, 채팅 배지, 1:1 인�
   await dialog.getByRole('button', { name: '정책 저장' }).click();
   await expect(dialog.getByRole('status')).toContainText('저장했습니다');
 
-  await dialog.getByLabel('에이전트 이름').fill('백엔드 코더');
-  await dialog.getByLabel('멘션 슬러그 (@)').fill('backend_coder');
-  await dialog.getByLabel('실행 호스트 라벨').fill('server-101');
-  await dialog.getByRole('button', { name: '에이전트 등록 및 코드 발급' }).click();
+  await dialog.getByRole('button', { name: '에이전트 연결', exact: true }).click();
+  const connect = page.getByRole('dialog', { name: '에이전트 연결' });
+  await connect.getByLabel('에이전트 이름').fill('백엔드 코더');
+  await connect.getByLabel('멘션 슬러그 (@)').fill('backend_coder');
+  await connect.getByLabel('실행 호스트 라벨').fill('server-101');
+  for (const scope of ['채널 읽기', '메시지 작성', '1:1 작업 인계'])
+    await connect.getByRole('checkbox', { name: scope }).check();
+  await connect.getByRole('button', { name: '다음' }).click();
+  await connect.getByRole('button', { name: '연결 코드 발급' }).click();
 
-  const secretBox = dialog.getByRole('region', { name: '일회용 에이전트 등록 코드' });
+  const secretBox = connect.getByRole('region', { name: '일회용 에이전트 등록 코드' });
   await expect(secretBox).toBeVisible();
   const enrollCode = (await secretBox.locator('code').innerText()).trim();
   expect(enrollCode.startsWith('syna_enr_')).toBe(true);
   await expect(dialog.getByRole('region', { name: '등록된 서버 에이전트' })).toContainText(
     '@backend_coder',
   );
+
+  await connect.getByRole('button', { name: '에이전트 연결 닫기' }).click();
 
   // Close settings dialog
   await dialog.getByRole('button', { name: '서버 설정 닫기' }).click();
@@ -157,20 +164,24 @@ test('서버 소유자가 아닌 일반 멤버도 사이드바 에이전트 화�
     // 1. Member opens dedicated #에이전트 page from sidebar and registers their own agent!
     await page.goto(`${BASE}/#에이전트`);
     await expect(page.getByRole('heading', { name: '내 에이전트' })).toBeVisible();
-    await page.getByLabel('에이전트 이름').fill('멤버 코더');
+    await page.getByRole('button', { name: '에이전트 연결', exact: true }).click();
+    const connect = page.getByRole('dialog', { name: '에이전트 연결' });
+    await connect.getByLabel('연결할 에이전트').selectOption('new');
+    await connect.getByLabel('에이전트 이름').fill('멤버 코더');
     await page.getByLabel('멘션 슬러그 (@)').fill('member_coder');
     await page.getByLabel('실행 호스트 라벨').fill('member-laptop');
-    await page.getByRole('button', { name: '에이전트 등록 및 코드 발급' }).click();
+    for (const scope of ['채널 읽기', '메시지 작성'])
+      await connect.getByRole('checkbox', { name: scope }).check();
+    await connect.getByRole('button', { name: '다음' }).click();
+    await connect.getByRole('button', { name: '연결 코드 발급' }).click();
 
-    const secretBox = page.getByRole('region', { name: '일회용 에이전트 등록 코드' });
+    const secretBox = connect.getByRole('region', { name: '일회용 에이전트 등록 코드' });
     await expect(secretBox).toBeVisible();
     const memberEnrollCode = (await secretBox.locator('code').innerText()).trim();
     expect(memberEnrollCode.startsWith('syna_enr_')).toBe(true);
 
-    // Verify 3-tab quick connect guide (연결 명령 / ChatGPT OAuth / curl)
-    await expect(secretBox.getByRole('button', { name: '연결 명령 복사' })).toBeVisible();
-    await secretBox.getByRole('button', { name: 'ChatGPT 원격 MCP (OAuth)' }).click();
-    await expect(secretBox.getByRole('button', { name: 'MCP 주소 복사' })).toBeVisible();
+    await expect(connect.getByRole('button', { name: '연결 명령 복사' })).toBeVisible();
+    await connect.getByRole('button', { name: '에이전트 연결 닫기' }).click();
 
     // Verify QHD (2560x1440) uses balanced fluid width (>= 1400px, no tiny 920px island)
     await page.setViewportSize({ width: 2560, height: 1440 });

@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """HTTP-level authorization / exposure regressions (run through tests/authz.sh)."""
 import base64
+import datetime
 import hashlib
 import json
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 import uuid
@@ -470,8 +472,124 @@ def note_read_scope():
         check(f"R-09 agent token refused on GET {tail[:6]}..{tail[-12:]}", status == 401, (status, p))
 
 
+def connection_lifetime():
+    """A chosen lifetime is a fixed end date from the moment of connection, not an idle timeout."""
+    t = Team("life")
+
+    def days_left(value):
+        end = datetime.datetime.strptime(value[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=datetime.timezone.utc)
+        return (end - datetime.datetime.now(datetime.timezone.utc)).total_seconds() / 86400
+
+    def live(aid, column):
+        return sql(f"SELECT {column} FROM app.agent_tokens WHERE agent_session_id='{aid}' "
+                   "AND revoked_at IS NULL AND rotated_at IS NULL")
+
+    def connect(slug, **choice):
+        aid, code = t.agent(t.owner, slug, ["notes:write"], **choice)
+        return aid, Client().ok("POST", "/api/v1/agent-sessions/exchange", {"enrollment_code": code})
+
+    def refresh(tokens, path="/api/v1/agent-sessions/refresh"):
+        body = {"refresh_token": tokens["refresh_token"]}
+        if path == "/oauth/token":
+            body["grant_type"] = "refresh_token"
+        return Client().call("POST", path, body)
+
+    def alive(tokens):
+        return Client(bearer=tokens["access_token"]).tool("list_notes")[0]
+
+    aid, _ = t.agent(t.owner, "bad", ["notes:write"])
+    for value in (7, -1, 31, 3650):
+        status, p = t.owner.call("POST", t.url("/agents"),
+                                 {"name": "x", "slug": "x", "connection_lifetime_days": value})
+        check(f"L create refuses lifetime {value}", status == 400, (status, p))
+        status, p = t.owner.call("POST", t.url(f"/agents/{aid}/rotate"), {"connection_lifetime_days": value})
+        check(f"L rotate refuses lifetime {value}", status == 400, (status, p))
+        status, p = t.owner.call("POST", "/api/v1/oauth/agent/authorize", {
+            "agent_id": aid, "client_id": "test", "redirect_uri": "http://127.0.0.1:9/cb",
+            "code_challenge": CHALLENGE, "connection_lifetime_days": value})
+        check(f"L consent refuses lifetime {value}", status == 400, (status, p))
+
+    for slug, choice, days in (("dflt", {}, 30), ("d90", {"connection_lifetime_days": 90}, 90),
+                               ("d180", {"connection_lifetime_days": 180}, 180),
+                               ("d365", {"connection_lifetime_days": 365}, 365)):
+        aid, tokens = connect(slug, **choice)
+        end = tokens.get("connection_expires_at")
+        check(f"L {slug} reports its end date",
+              tokens.get("connection_lifetime_days") == days and end and abs(days_left(end) - days) < 0.01, tokens)
+
+    # Unused for longer than 30 days inside a one-year choice; refreshing never moves the end.
+    sql(f"UPDATE app.agent_tokens SET access_expires_at = now() - interval '1 day', "
+        f"refresh_expires_at = refresh_expires_at - interval '40 days', created_at = now() - interval '40 days' "
+        f"WHERE agent_session_id='{aid}'")
+    before = live(aid, "refresh_expires_at")
+    check("L expired access token is refused", not alive(tokens))
+    status, renewed = refresh(tokens)
+    check("L idle connection still refreshes within its year", status == 200 and alive(renewed), (status, renewed))
+    check("L refresh does not extend the end date", live(aid, "refresh_expires_at") == before,
+          (before, live(aid, "refresh_expires_at")))
+
+    # Close to the end: the access token must not outlive the connection.
+    sql(f"UPDATE app.agent_tokens SET refresh_expires_at = now() + interval '3 seconds' WHERE agent_session_id='{aid}'")
+    status, last = refresh(renewed)
+    check("L access token is capped at the end date", status == 200 and 0 <= last["expires_in"] <= 3, (status, last))
+    time.sleep(4)
+    check("L access refused after the end", not alive(last))
+    check("L refresh refused after the end", refresh(last)[0] == 401)
+    code = t.owner.ok("POST", t.url(f"/agents/{aid}/rotate"), {"connection_lifetime_days": 90})["enrollment_code"]
+    again = Client().ok("POST", "/api/v1/agent-sessions/exchange", {"enrollment_code": code})
+    check("L an expired agent can be connected again", alive(again) and again["connection_lifetime_days"] == 90, again)
+
+    aid, tokens = connect("forever", connection_lifetime_days=0)
+    check("L unlimited has no end date",
+          tokens.get("connection_lifetime_days") == 0 and tokens.get("connection_expires_at") is None, tokens)
+    status, renewed = refresh(tokens)
+    check("L unlimited stays unlimited", status == 200 and live(aid, "refresh_expires_at") == "infinity"
+          and alive(renewed), (status, renewed))
+
+    # Connections made before this change keep the sliding 30-day idle expiry.
+    aid, tokens = connect("legacy")
+    sql(f"UPDATE app.agent_tokens SET lifetime_days = NULL, refresh_expires_at = now() + interval '5 days' "
+        f"WHERE agent_session_id='{aid}'")
+    status, renewed = refresh(tokens)
+    check("L existing connection still slides", status == 200 and renewed.get("connection_lifetime_days") is None
+          and live(aid, "refresh_expires_at > now() + interval '29 days'") == "t", (status, renewed))
+
+    # A rolled-back server inserts rotated tokens without knowing about lifetimes.
+    aid, tokens = connect("rollback", connection_lifetime_days=90)
+    end = live(aid, "refresh_expires_at")
+    sql("INSERT INTO app.agent_tokens (agent_session_id, owner_user_id, family_id, access_hash, refresh_hash, "
+        "access_expires_at, refresh_expires_at) SELECT agent_session_id, owner_user_id, family_id, "
+        "sha256(convert_to(gen_random_uuid()::text,'UTF8')), sha256(convert_to(gen_random_uuid()::text,'UTF8')), "
+        f"now() + interval '1 hour', now() + interval '30 days' FROM app.agent_tokens WHERE agent_session_id='{aid}'")
+    ends = sql(f"SELECT DISTINCT refresh_expires_at FROM app.agent_tokens WHERE agent_session_id='{aid}'")
+    check("L old server code cannot extend a fixed end date", ends == end, (end, ends))
+
+    # OAuth consent, both refresh paths.
+    for slug, choice, days in (("oa", {}, 30), ("ob", {"connection_lifetime_days": 180}, 180)):
+        aid, _ = t.agent(t.owner, slug, ["notes:write"])
+        status, approved = t.owner.call("POST", "/api/v1/oauth/agent/authorize", {
+            "agent_id": aid, "client_id": "test", "redirect_uri": "http://127.0.0.1:9/cb",
+            "code_challenge": CHALLENGE, **choice})
+        tokens = Client().ok("POST", "/oauth/token", {
+            "grant_type": "authorization_code", "code": approved["code"], "code_verifier": VERIFIER,
+            "client_id": "test", "redirect_uri": "http://127.0.0.1:9/cb"})
+        check(f"L consent lifetime {days}", tokens.get("connection_lifetime_days") == days, tokens)
+        end = live(aid, "refresh_expires_at")
+        check(f"L oauth refresh keeps the end {days}",
+              refresh(tokens, "/oauth/token")[0] == 200 and live(aid, "refresh_expires_at") == end)
+
+    def connection(viewer, agent_id):
+        return next(a for a in viewer.ok("GET", t.url("/agents")) if a["id"] == agent_id).get("connection")
+
+    check("L owner sees the end date",
+          (connection(t.owner, aid) or {}).get("lifetime_days") == 180 and connection(t.owner, aid)["expires_at"])
+    check("L other members do not", connection(t.member, aid) is None, connection(t.member, aid))
+    t.owner.ok("POST", t.url(f"/agents/{aid}/rotate"))
+    check("L a new code disconnects", connection(t.owner, aid) is None)
+
+
 for section in (legacy_rows, scope_grant, queue_visibility, redirect_uris, handoff_cancel,
-                deleted_account, deleted_attachments, note_read_scope):
+                deleted_account, deleted_attachments, note_read_scope, connection_lifetime):
     try:
         section()
     except Exception as e:  # keep going so one red section does not hide the others

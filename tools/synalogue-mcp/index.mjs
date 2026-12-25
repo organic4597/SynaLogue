@@ -338,7 +338,11 @@ async function runAdapter() {
     }
     if (!res.ok) {
       const text = await res.text();
-      return fail(-32000, `SynaLogue /mcp HTTP ${res.status}: ${text.slice(0, 300)}`);
+      const hint =
+        res.status === 401
+          ? " 연결이 만료되었거나 끊겼습니다. 웹의 '에이전트 연결'에서 다시 연결하세요."
+          : '';
+      return fail(-32000, `SynaLogue /mcp HTTP ${res.status}: ${text.slice(0, 300)}${hint}`);
     }
     return res.json();
   }
@@ -609,7 +613,12 @@ async function connect(argv) {
         `등록 코드 교환 실패 (${res.status}). 만료(10분)·사용된 코드면 웹에서 재발급하세요.`,
       );
     }
-    saveTokens(tokenFile, url, await res.json());
+    const data = await res.json();
+    saveTokens(tokenFile, url, data);
+    if (data.connection_lifetime_days === 0) console.log('사용 기한: 직접 끊기 전까지');
+    else if (data.connection_expires_at) {
+      console.log(`사용 기한: ${data.connection_expires_at.slice(0, 10)}까지`);
+    }
   });
   console.log(`토큰 저장(0600): ${tokenFile}`);
 

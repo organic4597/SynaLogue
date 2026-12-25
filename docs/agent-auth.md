@@ -2,7 +2,7 @@
 
 초안 (2026-12-25). 문단마다 상태를 구분한다.
 
-- **현재**: 코드에서 확인한 동작. 연결 명령 도구와 "에이전트 연결 방법" 화면은 v0.13.1 다음 릴리스부터이고, 나머지 서버 API는 v0.13.1에도 있다.
+- **현재**: 코드에서 확인한 동작. 연결 명령 도구, "에이전트 연결" 팝업, 고정 사용 기한은 v0.13.1 다음 릴리스부터이고(마이그레이션 0036), 나머지 서버 API는 v0.13.1에도 있다.
 - **제안/예정**: 아직 확정하거나 구현하지 않았다.
 - **미정**: 결정이 필요하다.
 
@@ -19,6 +19,17 @@
 - 메타데이터: `/.well-known/oauth-protected-resource`, `/.well-known/oauth-authorization-server`.
 - 스코프: `chat:read`, `chat:write`, `handoff`, `notes:write`. 문서 읽기 전용 스코프는 없다(문서를 읽으려면 `notes:write`). 등록 시 지정하지 않으면 네 개 모두 부여된다.
 - 서버는 호출과 갱신마다 소유자 계정 상태와 서버 참여를 다시 확인한다.
+- 웹에서 새 에이전트를 등록할 때 기본 선택 권한은 `notes:write` 하나다. API에서 `scopes`를 생략하면 네 개 모두 부여되므로(기존 동작), 클라이언트는 명시해서 보낸다.
+
+### 2.0 사용 기한 (방식 A·B 공통)
+
+- 값 `connection_lifetime_days`: `30`(기본, 생략 시) · `90` · `180` · `365` · `0`(무제한). 그 밖의 값은 400.
+- **연결한 시점부터의 고정 만료**다. 기간 안에는 사용하지 않아도 유지되고, 갱신해도 만료일은 늘지 않는다. 만료되면 접근·갱신 토큰이 모두 401이며 다시 연결해야 한다(에이전트는 남아 있고 코드를 재발급할 수 있다). `0`은 직접 끊을 때까지다.
+- 접근 토큰 1시간(만료일을 넘지 않게 잘림), 연결 코드 10분·1회는 그대로다.
+- 방식 B는 코드 발급(등록·재발급) 요청에, 방식 A는 승인 요청(`POST /api/v1/oauth/agent/authorize`, 승인 화면의 선택)에 넣는다. 토큰 응답은 `connection_lifetime_days`, `connection_expires_at`(무제한이면 `null`), 실제 `expires_in`을 준다.
+- `GET /api/v1/servers/{sid}/agents`는 **본인 에이전트에만** `connection`(`lifetime_days`, `expires_at`, `expired`)을 준다. 만료된 토큰이 보존 작업으로 삭제되면 `null`(연결 없음)이 된다.
+- **0036 이전에 맺은 연결**(`lifetime_days`가 없음)은 바꾸지 않는다: 30일 동안 갱신하지 않으면 만료되고, 갱신할 때마다 30일이 다시 시작된다. 다시 연결하면 새 방식이 된다.
+- 만료일은 DB 트리거가 토큰 교체 때 이어받게 하므로, 서버를 v0.13.1로 되돌려도 고정 만료가 늘어나지 않는다.
 
 ### 2.1 방식 A: OAuth 2.1 + PKCE (S256)
 
@@ -31,7 +42,7 @@
 | 단계 | API | 인증 |
 | --- | --- | --- |
 | 에이전트 등록 + 코드 | `POST /api/v1/servers/{sid}/agents` | 로그인 세션 + `X-SynaLogue: 1` |
-| 코드 재발급 (기존 토큰 폐기) | `POST /api/v1/servers/{sid}/agents/{aid}/rotate` | 소유자 세션 |
+| 코드 재발급 (기존 토큰 폐기, 기한 다시 선택) | `POST /api/v1/servers/{sid}/agents/{aid}/rotate` | 소유자 세션 |
 | 코드 교환 | `POST /api/v1/agent-sessions/exchange` | 코드 자체 |
 | 갱신 | `POST /api/v1/agent-sessions/refresh` | 갱신 토큰 자체 |
 | 연결 해제(회수) | `DELETE /api/v1/servers/{sid}/agents/{aid}` | 소유자 또는 서버 소유자 세션 |
@@ -43,19 +54,19 @@
 { "enrollment_code": "syna_enr_...", "origin_label": "선택, 80자 이하" }
 // 응답
 { "token_type": "Bearer", "access_token": "syna_agt_...", "refresh_token": "syna_rft_...",
-  "expires_in": 3600, "agent_id": "...", "server_id": "...", "server_instance_id": "...",
+  "expires_in": 3600, "connection_lifetime_days": 30, "connection_expires_at": "...", "agent_id": "...", "server_id": "...", "server_instance_id": "...",
   "name": "...", "slug": "...", "role": "...", "scopes": ["..."] }
 ```
 
 갱신 요청은 `{ "refresh_token": "syna_rft_..." }`이고 새 토큰 쌍을 돌려준다. `/oauth/token`의 `refresh_token` grant도 같은 처리다.
 
-- 접근 토큰 1시간, 갱신 토큰 30일. 갱신 토큰은 쓸 때마다 교체되며 새 토큰부터 다시 30일이다. 갱신하면 이전 접근 토큰도 즉시 무효가 된다.
+- 접근 토큰 1시간. 갱신 토큰은 쓸 때마다 교체되며 유효 기간은 2.0의 사용 기한을 따른다. 갱신하면 이전 접근 토큰도 즉시 무효가 된다.
 - **이미 교체된 갱신 토큰을 다시 쓰면 그 에이전트 세션 전체가 회수된다.** 회수된 에이전트는 목록에서 사라지고 코드를 재발급할 수 없으므로 새로 등록해야 한다. 같은 슬러그를 다시 쓸 수 있다. (유지 기간이 지나 삭제된 옛 토큰은 회수 없이 401이다.)
 - 서버 Kill Switch가 켜지면 `/mcp`는 503, 갱신은 403이다. **교환은 Kill Switch를 확인하지 않는다**(토큰은 발급되지만 호출은 차단된다).
 
 ### 2.3 연결 명령 도구 (`tools/synalogue-mcp/index.mjs`)
 
-- 웹에서 에이전트 등록 → "연결 명령 복사" → 에이전트가 있는 컴퓨터에서 실행 → 코드 붙여넣기.
+- 웹의 "에이전트 연결" 팝업: 에이전트 선택·등록 → 연결 방법과 사용 기한 선택 → "연결 명령 복사" → 에이전트가 있는 컴퓨터에서 실행하고 코드 붙여넣기 → 팝업에서 연결 확인.
 - 토큰은 `~/.config/synalogue-mcp/<이름>.json`(0600)에만 저장한다. 클라이언트 설정에는 토큰을 적지 않는다.
 - OpenCode V2와 Antigravity 설정은 직접 수정하고, 그 밖은 설정 조각을 출력한다. 자세한 사용법은 [README](../tools/synalogue-mcp/README.md).
 - 같은 컴퓨터의 여러 프로세스는 토큰 파일 하나를 잠금으로 공유한다.
@@ -92,5 +103,4 @@
 ## 6. 미정
 
 - 기본 방식 확정.
-- 갱신 토큰의 30일 미사용 만료 유지 여부.
-- 에이전트 기본 스코프(현재 동작은 네 개 모두).
+- API에서 `scopes`를 생략했을 때의 기본값(현재 네 개 모두). 웹 화면의 기본 선택은 `notes:write`로 결정됨.

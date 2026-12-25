@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { Bot, Check, Copy, KeyRound, Pencil, Plus, ShieldAlert, Trash2, X } from 'lucide-react';
+import { Bot, KeyRound, Pencil, Plug, ShieldAlert, Trash2, X } from 'lucide-react';
 import { Badge } from '@astryxdesign/core/Badge';
 import { StatusDot } from '@astryxdesign/core/StatusDot';
 import { api } from '../../lib/api';
-import { AgentConnectGuide, ConnectCommand } from './AgentConnect';
+import { AgentConnectDialog } from './AgentConnect';
+import { connectionLabel, type AgentConnection } from './connection';
 import './agents.css';
 
 export interface AgentSettings {
@@ -33,6 +34,8 @@ export interface ServerAgent {
   last_seen_at: string | null;
   pending_queue: number;
   created_at: string;
+  /** Only for your own agents. */
+  connection?: AgentConnection | null;
 }
 
 interface ProjectOpt {
@@ -45,48 +48,6 @@ const ALL_SCOPES: Array<{ id: string; label: string }> = [
   { id: 'chat:write', label: '메시지 작성' },
   { id: 'handoff', label: '1:1 작업 인계' },
   { id: 'notes:write', label: '지정 문서 편집·제안' },
-];
-
-const ROLE_PRESETS: Array<{
-  label: string;
-  name: string;
-  slug: string;
-  role: string;
-  wake: ServerAgent['wake_policy'];
-  scopes: string[];
-}> = [
-  {
-    label: '개발자',
-    name: '개발 코더',
-    slug: 'dev_coder',
-    role: 'developer',
-    wake: 'handoff_only',
-    scopes: ['chat:read', 'chat:write', 'handoff', 'notes:write'],
-  },
-  {
-    label: '코드 리뷰어',
-    name: '코드 리뷰어',
-    slug: 'code_reviewer',
-    role: 'reviewer',
-    wake: 'trusted_agents',
-    scopes: ['chat:read', 'chat:write', 'handoff'],
-  },
-  {
-    label: '문서 작성자',
-    name: '문서 도우미',
-    slug: 'doc_writer',
-    role: 'writer',
-    wake: 'handoff_only',
-    scopes: ['chat:read', 'chat:write', 'notes:write'],
-  },
-  {
-    label: 'QA · 검증',
-    name: 'QA 테스터',
-    slug: 'qa_tester',
-    role: 'qa',
-    wake: 'trusted_agents',
-    scopes: ['chat:read', 'chat:write', 'handoff'],
-  },
 ];
 
 const WAKE_LABELS: Record<ServerAgent['wake_policy'], string> = {
@@ -132,16 +93,6 @@ export function ServerAgentsPanel({
   const [maxDepth, setMaxDepth] = useState('5');
   const [killSwitch, setKillSwitch] = useState(false);
 
-  // Create form
-  const [name, setName] = useState('');
-  const [slug, setSlug] = useState('');
-  const [role, setRole] = useState('developer');
-  const [originLabel, setOriginLabel] = useState('');
-  const [wakePolicy, setWakePolicy] = useState<ServerAgent['wake_policy']>('handoff_only');
-  const [scopes, setScopes] = useState<string[]>(['chat:read', 'chat:write', 'handoff']);
-  const [selectedProjects, setSelectedProjects] = useState<string[]>([]);
-  const [limitProjects, setLimitProjects] = useState(false);
-
   // Filter & inline edit
   const [listFilter, setListFilter] = useState<'all' | 'mine'>('all');
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -151,15 +102,8 @@ export function ServerAgentsPanel({
   const [editWake, setEditWake] = useState<ServerAgent['wake_policy']>('handoff_only');
   const [editScopes, setEditScopes] = useState<string[]>([]);
 
-  // Issued one-time enrollment secret + quick connect tabs
-  const [issuedSecret, setIssuedSecret] = useState<{
-    agentName: string;
-    slug: string;
-    code: string;
-    expiresIn: number;
-  } | null>(null);
-  const [connectTab, setConnectTab] = useState<'stdio' | 'oauth' | 'curl'>('stdio');
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  // null: closed. An id preselects that agent in the dialog.
+  const [connecting, setConnecting] = useState<{ agentId?: string } | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -186,20 +130,6 @@ export function ServerAgentsPanel({
   useEffect(() => {
     void load();
   }, [load]);
-
-  function applyPreset(p: (typeof ROLE_PRESETS)[number]) {
-    setName(p.name);
-    const taken = new Set(agents.map((a) => a.slug));
-    let candidate = p.slug;
-    let idx = 2;
-    while (taken.has(candidate)) {
-      candidate = `${p.slug}_${idx++}`;
-    }
-    setSlug(candidate);
-    setRole(p.role);
-    setWakePolicy(p.wake);
-    setScopes(p.scopes);
-  }
 
   async function savePolicy(e: FormEvent) {
     e.preventDefault();
@@ -268,47 +198,6 @@ export function ServerAgentsPanel({
     }
   }
 
-  async function createAgent(e: FormEvent) {
-    e.preventDefault();
-    if (busyId || !name.trim() || !slug.trim()) return;
-    setBusyId('create');
-    setError('');
-    setNotice('');
-    try {
-      const res = await api<{
-        agent: ServerAgent;
-        enrollment_code: string;
-        expires_in_seconds: number;
-      }>(`/servers/${serverId}/agents`, 'POST', {
-        name: name.trim(),
-        slug: slug.trim().toLowerCase(),
-        role: role.trim() || 'assistant',
-        origin_label: originLabel.trim() || 'local',
-        wake_policy: wakePolicy,
-        scopes,
-        allowed_project_ids: limitProjects ? selectedProjects : null,
-      });
-      setIssuedSecret({
-        agentName: res.agent.name,
-        slug: res.agent.slug,
-        code: res.enrollment_code,
-        expiresIn: res.expires_in_seconds,
-      });
-      setName('');
-      setSlug('');
-      setOriginLabel('');
-      setNotice(
-        `에이전트 @${res.agent.slug}을 등록했습니다. 아래 연결 명령을 복사해 바로 연결하세요.`,
-      );
-      await load();
-      window.dispatchEvent(new Event('sync'));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '에이전트 등록에 실패했습니다.');
-    } finally {
-      setBusyId(null);
-    }
-  }
-
   function startEdit(ag: ServerAgent) {
     setEditingId(ag.id);
     setEditName(ag.name);
@@ -344,32 +233,6 @@ export function ServerAgentsPanel({
     }
   }
 
-  async function rotateCode(ag: ServerAgent) {
-    if (busyId) return;
-    setBusyId(`rotate-${ag.id}`);
-    setError('');
-    setNotice('');
-    try {
-      const res = await api<{ enrollment_code: string; expires_in_seconds: number }>(
-        `/servers/${serverId}/agents/${ag.id}/rotate`,
-        'POST',
-        {},
-      );
-      setIssuedSecret({
-        agentName: ag.name,
-        slug: ag.slug,
-        code: res.enrollment_code,
-        expiresIn: res.expires_in_seconds,
-      });
-      setNotice(`@${ag.slug}의 기존 토큰을 폐기하고 새 등록 코드를 발급했습니다.`);
-      await load();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '코드 재발급에 실패했습니다.');
-    } finally {
-      setBusyId(null);
-    }
-  }
-
   async function revokeAgent(ag: ServerAgent) {
     if (busyId) return;
     setBusyId(`revoke-${ag.id}`);
@@ -387,183 +250,14 @@ export function ServerAgentsPanel({
     }
   }
 
-  function toggleScope(id: string) {
-    setScopes((prev) => (prev.includes(id) ? prev.filter((s) => s !== id) : [...prev, id]));
-  }
-
-  function copyText(key: string, text: string) {
-    navigator.clipboard
-      ?.writeText(text)
-      .then(() => {
-        setCopiedKey(key);
-        window.setTimeout(() => setCopiedKey(null), 2000);
-      })
-      .catch(() => {});
-  }
-
-  const origin = typeof window !== 'undefined' ? window.location.origin : '';
   const myAgents = agents.filter((a) => a.owner_user_id === uid);
   const myActiveCount = myAgents.length;
   const quotaMax = settings?.max_agents_per_user ?? 3;
   const visibleAgents = listFilter === 'mine' ? myAgents : agents;
 
-  if (loading) {
+  if (loading && !settings) {
     return <p className="muted">에이전트 정보를 불러오는 중…</p>;
   }
-
-  const curlSnippet = issuedSecret
-    ? `export SYNALOGUE_URL="${origin}"
-curl -sS -X POST "$SYNALOGUE_URL/api/v1/agent-sessions/exchange" \\
-  -H "Content-Type: application/json" \\
-  -d '{"enrollment_code":"${issuedSecret.code}","origin_label":"my-host"}'
-# MCP Endpoint: $SYNALOGUE_URL/mcp`
-    : '';
-
-  const registerFormSection = (
-    <section className="panel stack agent-form-card">
-      <div className="row" style={{ justifyContent: 'space-between' }}>
-        <strong>새 에이전트 등록</strong>
-        <small className="muted">
-          내 등록 현황 {myActiveCount} / {quotaMax}
-        </small>
-      </div>
-
-      <div className="row agent-preset-bar" aria-label="역할 빠른 프리셋">
-        <small className="muted">빠른 프리셋:</small>
-        {ROLE_PRESETS.map((p) => (
-          <button
-            key={p.slug}
-            type="button"
-            className="agent-preset-chip"
-            onClick={() => applyPreset(p)}
-          >
-            {p.label}
-          </button>
-        ))}
-      </div>
-
-      <form className="stack" onSubmit={(e) => void createAgent(e)}>
-        <div className="agent-policy-grid">
-          <label>
-            에이전트 이름
-            <input
-              required
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="예: 백엔드 코더"
-            />
-          </label>
-          <label>
-            멘션 슬러그 (@)
-            <input
-              required
-              value={slug}
-              onChange={(e) =>
-                setSlug(e.target.value.toLowerCase().replace(/[^a-z0-9_-]/g, ''))
-              }
-              placeholder="예: backend_coder"
-            />
-          </label>
-          <label>
-            역할
-            <input
-              value={role}
-              onChange={(e) => setRole(e.target.value)}
-              placeholder="developer / reviewer / qa"
-            />
-          </label>
-          <label>
-            실행 호스트 라벨
-            <input
-              value={originLabel}
-              onChange={(e) => setOriginLabel(e.target.value)}
-              placeholder="server-101 / external-vps"
-            />
-          </label>
-        </div>
-
-        <label>
-          큐 수신 정책
-          <select
-            value={wakePolicy}
-            onChange={(e) => setWakePolicy(e.target.value as ServerAgent['wake_policy'])}
-          >
-            <option value="handoff_only">1:1 인계 및 직접 멘션만</option>
-            <option value="trusted_agents">신뢰 에이전트 호출 포함</option>
-            <option value="manual">수동 폴링 전용</option>
-          </select>
-        </label>
-
-        <fieldset className="agent-scope-set">
-          <legend>허용 권한 스코프</legend>
-          <div className="row">
-            {ALL_SCOPES.map((sc) => (
-              <label key={sc.id} className="row agent-check-label">
-                <input
-                  type="checkbox"
-                  checked={scopes.includes(sc.id)}
-                  onChange={() => toggleScope(sc.id)}
-                />
-                <span>{sc.label}</span>
-              </label>
-            ))}
-          </div>
-        </fieldset>
-
-        {projects.length > 0 && (
-          <div className="stack" style={{ gap: 6 }}>
-            <label className="row agent-check-label">
-              <input
-                type="checkbox"
-                checked={limitProjects}
-                onChange={(e) => setLimitProjects(e.target.checked)}
-              />
-              <span>특정 프로젝트로만 접근 제한</span>
-            </label>
-            {limitProjects && (
-              <div className="row">
-                {projects.map((p) => (
-                  <label key={p.id} className="row agent-check-label">
-                    <input
-                      type="checkbox"
-                      checked={selectedProjects.includes(p.id)}
-                      onChange={() =>
-                        setSelectedProjects((prev) =>
-                          prev.includes(p.id) ? prev.filter((x) => x !== p.id) : [...prev, p.id],
-                        )
-                      }
-                    />
-                    <span>{p.name}</span>
-                  </label>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
-
-        <div className="row">
-          <button
-            type="submit"
-            className="primary"
-            disabled={
-              busyId === 'create' ||
-              !name.trim() ||
-              !slug.trim() ||
-              scopes.length === 0 ||
-              myActiveCount >= quotaMax
-            }
-          >
-            <Plus size={14} aria-hidden="true" />
-            {busyId === 'create'
-              ? '등록 중…'
-              : myActiveCount >= quotaMax
-                ? `한도 도달 (${myActiveCount}/${quotaMax})`
-                : '에이전트 등록 및 코드 발급'}
-          </button>
-        </div>
-      </form>
-    </section>
-  );
 
   const agentsListSection = (
     <section className="stack agent-list-col" aria-label="등록된 서버 에이전트">
@@ -619,13 +313,11 @@ curl -sS -X POST "$SYNALOGUE_URL/api/v1/agent-sessions/exchange" \\
                         <Pencil size={13} aria-hidden="true" /> 편집
                       </button>
                     )}
-                    <button
-                      type="button"
-                      onClick={() => void rotateCode(ag)}
-                      disabled={busyId === `rotate-${ag.id}`}
-                    >
-                      <KeyRound size={13} aria-hidden="true" /> 재발급
-                    </button>
+                    {isMine && (
+                      <button type="button" onClick={() => setConnecting({ agentId: ag.id })}>
+                        <KeyRound size={13} aria-hidden="true" /> 다시 연결
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="danger"
@@ -706,6 +398,7 @@ curl -sS -X POST "$SYNALOGUE_URL/api/v1/agent-sessions/exchange" \\
                 <small className="muted">
                   소유자: {ag.owner_display_name ?? '멤버'} · 호스트: {ag.origin_label || '미지정'}{' '}
                   · {WAKE_LABELS[ag.wake_policy]} · 스코프: {ag.scopes.join(', ')}
+                  {isMine && ` · 연결: ${connectionLabel(ag.connection)}`}
                 </small>
               )}
             </article>
@@ -731,81 +424,26 @@ curl -sS -X POST "$SYNALOGUE_URL/api/v1/agent-sessions/exchange" \\
         </div>
       )}
 
-      {issuedSecret && (
-        <section className="panel stack agent-secret-box" aria-label="일회용 에이전트 등록 코드">
-          <div className="row" style={{ justifyContent: 'space-between' }}>
-            <strong>
-              <KeyRound size={14} aria-hidden="true" /> @{issuedSecret.slug} 일회용 등록 코드
-            </strong>
-            <small className="muted">
-              유효 시간 {Math.round(issuedSecret.expiresIn / 60)}분 · 1회 사용
-            </small>
-          </div>
-          <div className="agent-code-row">
-            <code>{issuedSecret.code}</code>
-            <button type="button" onClick={() => copyText('code', issuedSecret.code)}>
-              {copiedKey === 'code' ? <Check size={14} /> : <Copy size={14} />}
-              {copiedKey === 'code' ? '복사됨' : '코드 복사'}
-            </button>
-          </div>
-
-          <div className="row" style={{ gap: 6 }}>
-            <button
-              type="button"
-              className={connectTab === 'stdio' ? 'selected' : 'ghost'}
-              onClick={() => setConnectTab('stdio')}
-            >
-              연결 명령
-            </button>
-            <button
-              type="button"
-              className={connectTab === 'oauth' ? 'selected' : 'ghost'}
-              onClick={() => setConnectTab('oauth')}
-            >
-              ChatGPT 원격 MCP (OAuth)
-            </button>
-            <button
-              type="button"
-              className={connectTab === 'curl' ? 'selected' : 'ghost'}
-              onClick={() => setConnectTab('curl')}
-            >
-              REST API (curl)
-            </button>
-          </div>
-
-          {connectTab === 'stdio' && <ConnectCommand slug={issuedSecret.slug} />}
-
-          {connectTab === 'oauth' && (
-            <div className="stack" style={{ gap: 6 }}>
-              <small className="muted">
-                원격 MCP 클라이언트에 아래 주소를 입력하면 브라우저 OAuth 2.1 동의 화면에서 @
-                {issuedSecret.slug} 에이전트를 선택해 바로 연결할 수 있습니다.
-              </small>
-              <div className="agent-code-row">
-                <code>{`${origin}/mcp`}</code>
-                <button type="button" onClick={() => copyText('mcp-url', `${origin}/mcp`)}>
-                  {copiedKey === 'mcp-url' ? <Check size={14} /> : <Copy size={14} />}
-                  {copiedKey === 'mcp-url' ? '주소 복사됨' : 'MCP 주소 복사'}
-                </button>
-              </div>
-            </div>
-          )}
-
-          {connectTab === 'curl' && (
-            <div className="stack" style={{ gap: 6 }}>
-              <pre className="agent-snippet">{curlSnippet}</pre>
-              <div className="row">
-                <button type="button" onClick={() => copyText('curl', curlSnippet)}>
-                  {copiedKey === 'curl' ? <Check size={14} /> : <Copy size={14} />}
-                  {copiedKey === 'curl' ? '명령 복사됨' : 'curl 명령 복사'}
-                </button>
-              </div>
-            </div>
-          )}
-        </section>
+      <div className="row">
+        <button type="button" className="primary" onClick={() => setConnecting({})}>
+          <Plug size={14} aria-hidden="true" /> 에이전트 연결
+        </button>
+      </div>
+      {connecting && (
+        <AgentConnectDialog
+          serverId={serverId}
+          agents={myAgents}
+          takenSlugs={agents.map((a) => a.slug)}
+          projects={projects}
+          quotaMax={quotaMax}
+          initialAgentId={connecting.agentId}
+          onChanged={() => void load()}
+          onClose={() => {
+            setConnecting(null);
+            void load(); // the connection may have been made while the dialog was open
+          }}
+        />
       )}
-
-      <AgentConnectGuide agents={myAgents} />
 
       {/* Owner Policy Controls (full form in Server Settings; compact summary in member views) */}
       {mode === 'settings' ? (
@@ -908,17 +546,7 @@ curl -sS -X POST "$SYNALOGUE_URL/api/v1/agent-sessions/exchange" \\
         </div>
       )}
 
-      {mode === 'member' ? (
-        <div className="agent-member-split">
-          {registerFormSection}
-          {agentsListSection}
-        </div>
-      ) : (
-        <>
-          {registerFormSection}
-          {agentsListSection}
-        </>
-      )}
+      {agentsListSection}
     </div>
   );
 }

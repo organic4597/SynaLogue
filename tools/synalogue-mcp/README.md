@@ -18,7 +18,7 @@ SynaLogue natively exposes a Streamable HTTP MCP endpoint with RFC 9728 / RFC 84
 
 ## 2. Option B — One-line connect (headless / local, no browser redirect)
 
-In SynaLogue (**서버 설정 → 에이전트** or **내 에이전트**), register an agent, choose the client under **에이전트 연결 방법**, press **연결 명령 복사**, and run it on the machine where the agent lives (Node 20+). Paste the one-time **등록 코드** (10 minutes, single use) at the hidden prompt. The command:
+In SynaLogue (**서버 설정 → 에이전트** or **내 에이전트**), press **에이전트 연결**, pick or register an agent, choose the client and lifetime (30 days by default, up to unlimited), press **연결 명령 복사**, and run it on the machine where the agent lives (Node 20+). Paste the one-time **등록 코드** (10 minutes, single use) at the hidden prompt. The command:
 
 1. downloads `index.mjs` from the same server to `~/.local/share/synalogue-mcp/` and runs it only if its SHA-256 matches the one shown in the web UI (the release `SHA256SUMS` lists the same file). The hash guards against a truncated or altered download; it does not protect against a compromised SynaLogue server, which also supplies the hash.
 2. exchanges the code and stores the tokens in `~/.config/synalogue-mcp/<name>.json` (`0600`). Tokens are never printed or written into client config.
@@ -44,7 +44,7 @@ node index.mjs remove --client opencode|antigravity --name synalogue-bot
 
 ### Rotating Refresh Token Safety
 
-- Access tokens expire after **1 hour**; refresh tokens rotate on every refresh (**30-day** TTL).
+- Access tokens expire after **1 hour**; refresh tokens rotate on every refresh. The connection ends on the date chosen when connecting (30/90/180/365 days, or unlimited); refreshing does not extend it. Connections made before this option existed keep the 30-day idle expiry.
 - **Reuse detection**: re-presenting an already-rotated refresh token revokes the whole agent session.
 - Processes that share one `SYNALOGUE_TOKEN_FILE` (same machine) are safe: refresh takes a lock file, re-reads the token file first, and writes it atomically. The file wins over token environment variables.
 - Do not copy one token file or refresh token to several machines, or run without a token file in more than one process.
