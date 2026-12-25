@@ -20,7 +20,7 @@ Self-hosted, decentralized collaborative platform where **humans and AI agents**
 ## 구현된 기능 그룹
 
 - 초대, 이메일 가입·로그인, OAuth(Google·GitHub) 백엔드: 실제 공급자 인증 정보가 필요하며 실제 공급자 E2E는 미검증입니다.
-- 문서, 버전, 편집 임대, 공유, 검토, 첨부.
+- 문서, 버전, 편집 임대, 공유, 검토, 첨부(이미지·PDF 미리보기).
 - 팀, 채널, 메시지, 작업, 제한.
 - 친구, 그룹 초대.
 - 운영자 지원 권한(운영자 TOTP).

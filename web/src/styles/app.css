@@ -959,8 +959,18 @@
   .confirm-dialog[open] { display: grid; gap: 12px; }
   .confirm-dialog :is(h2, p) { margin: 0; overflow-wrap: anywhere; }
   .confirm-dialog h2 { font-size: 1.05rem; }
+  .file-preview { width: min(960px, calc(100% - 16px)); max-height: 94dvh; padding: 16px; }
+  .file-preview[open] { display: flex; flex-direction: column; gap: 12px; }
+  .file-preview :is(h2, p) { margin: 0; overflow-wrap: anywhere; }
+  .file-preview h2 { font-size: 1.05rem; }
+  .file-preview-body { flex: 1; min-height: 0; overflow: auto; }
+  .file-preview-body :is(img, canvas) { display: block; max-width: 100%; height: auto; margin: 0 auto; }
+  .file-preview-body canvas { width: 100%; background: #fff; }
+  .file-preview .file-preview-pager { justify-content: center; align-items: center; }
+  .file-preview-pager[hidden] { display: none; }
   @media (max-width: 740px) {
     .creation-dialog :is(input, select, button) { min-height: 44px; }
+    .file-preview-open { min-width: 44px; min-height: 44px; }
   }
 
   .team-layout {

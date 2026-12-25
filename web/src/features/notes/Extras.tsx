@@ -15,6 +15,7 @@ import {
   ChevronRight,
   Clock,
   Download,
+  Eye,
   FileText,
   GitPullRequest,
   HardDrive,
@@ -30,6 +31,7 @@ import {
 import { api, type Me } from '../../lib/api';
 import { SkeletonList } from '../../app/Skeleton';
 import { confirmDialog } from '../../lib/confirmDialog';
+import { canPreview, previewFile } from '../../lib/filePreview';
 
 type NoteContext = {
   id: string;
@@ -1046,6 +1048,25 @@ export default function Extras({ me, note, refresh, proposalRevision }: ExtrasPr
                           </div>
 
                           <div className="row" style={{ alignItems: 'center', gap: '0.35rem' }}>
+                            {canPreview(att.content_type) && (
+                              <button
+                                type="button"
+                                className="file-preview-open"
+                                onClick={() =>
+                                  previewFile({
+                                    url: `/api/v1/notes/${encodeURIComponent(note.id)}/attachments/${encodeURIComponent(att.id)}`,
+                                    filename: att.filename,
+                                    contentType: att.content_type,
+                                    size: att.size_bytes,
+                                    onDownload: () => void handleDownload(att),
+                                  })
+                                }
+                                aria-label={`${att.filename} 미리보기`}
+                                title="미리보기"
+                              >
+                                <Eye size={14} aria-hidden="true" />
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={() => void handleDownload(att)}
