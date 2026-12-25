@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import { api, type Me } from '../../lib/api';
+import { enterSends, isTouchInput } from '../../lib/composerKeys';
 import { markRoomRead } from '../../lib/roomRead';
 import { safeDecode } from '../../lib/safeDecode';
 import { mayKeepLocalText } from '../../lib/localText';
@@ -1619,27 +1620,18 @@ export default function Social({ me }: { me: Me }) {
                       placeholder="메시지를 입력하세요..."
                       onChange={(e) => updateDraftBody(e.target.value)}
                       onKeyDown={(e) => {
-                        if (
-                          e.key === 'Enter' &&
-                          (e.ctrlKey || e.metaKey) &&
-                          !e.nativeEvent.isComposing
-                        ) {
-                          e.preventDefault();
-                          if (
-                            !busyAction &&
-                            !messagesLoading &&
-                            !directUnavailable &&
-                            draftBody.trim()
-                          ) {
-                            e.currentTarget.form?.requestSubmit();
-                          }
-                        }
+                        // 보낼 수 없는 상태는 handleSubmitMessage가 거르고, 초안은 그대로 남는다.
+                        if (enterSends(e) && !busyAction) e.currentTarget.form?.requestSubmit();
                       }}
                     />
                   </label>
                   <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
                     <span className="row muted" style={{ fontSize: '0.8em', gap: '0.6rem' }}>
-                      <span>3초마다 새 메시지 확인 · Ctrl+Enter 전송</span>
+                      <span role="status">
+                        {messagesLoading && draftBody.trim()
+                          ? '불러오는 중이라 아직 보낼 수 없습니다. 내용은 남아 있습니다.'
+                          : `3초마다 새 메시지 확인 · ${isTouchInput() ? '전송 버튼으로 보내기' : 'Enter 전송 · Ctrl/Shift+Enter 줄바꿈'}`}
+                      </span>
                       <span aria-live="polite">{draftBody.length}/4000</span>
                     </span>
                     <button
