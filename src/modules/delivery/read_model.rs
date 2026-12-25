@@ -8,8 +8,11 @@ macro_rules! unified_sql {
         concat!(
             r#"
 WITH me AS (
-    SELECT up.user_id, up.username
+    SELECT up.user_id, up.username,
+        coalesce(p.notify_mentions, true) AS notify_mentions,
+        coalesce(p.notify_replies, true) AS notify_replies
     FROM app.user_profiles up
+    LEFT JOIN app.user_preferences p ON p.user_id = up.user_id
     WHERE up.user_id = app.current_user_id()
 ),
 mention_items AS (
@@ -24,13 +27,15 @@ mention_items AS (
         left(m.body, 200) AS body,
         NULL::text AS status,
         m.created_at::timestamptz AS occurred_at,
-        ('#서버/' || m.server_id::text) AS link
+        ('#서버/' || m.server_id::text || '/' || m.channel_id::text) AS link,
+        NULL::uuid AS conversation_id
     FROM app.team_messages m
     JOIN me ON true
     JOIN app.team_channels c
       ON c.id = m.channel_id
      AND c.server_id = m.server_id
     WHERE m.author_id <> me.user_id
+      AND me.notify_mentions
       AND me.username <> ''
       AND m.body ~* (
           '(^|[^A-Za-z0-9_-])@'
@@ -50,13 +55,15 @@ reply_items AS (
         left(m.body, 200) AS body,
         NULL::text AS status,
         m.created_at::timestamptz AS occurred_at,
-        ('#서버/' || m.server_id::text) AS link
+        ('#서버/' || m.server_id::text || '/' || m.channel_id::text) AS link,
+        NULL::uuid AS conversation_id
     FROM app.team_messages m
     JOIN app.team_messages parent
       ON parent.id = m.reply_to
     JOIN app.team_channels c
       ON c.id = m.channel_id
      AND c.server_id = m.server_id
+    JOIN me ON me.notify_replies
     WHERE parent.author_id = app.current_user_id()
       AND m.author_id <> app.current_user_id()
 ),
@@ -77,9 +84,11 @@ task_items AS (
             to_timestamp(0)
         ) AS occurred_at,
         CASE
-            WHEN t.server_id IS NOT NULL THEN '#서버/' || t.server_id::text
+            WHEN t.server_id IS NOT NULL
+                THEN '#서버/' || t.server_id::text || coalesce('/' || t.channel_id::text, '')
             ELSE '#대화'
-        END AS link
+        END AS link,
+        NULL::uuid AS conversation_id
     FROM app.team_tasks t
     LEFT JOIN app.team_channels c
       ON c.id = t.channel_id
@@ -100,7 +109,8 @@ friend_items AS (
         NULL::text AS body,
         fr.status AS status,
         coalesce(uuid_extract_timestamp(fr.id), to_timestamp(0)) AS occurred_at,
-        '#대화?tab=friends'::text AS link
+        '#대화?tab=friends'::text AS link,
+        NULL::uuid AS conversation_id
     FROM app.social_friend_requests fr
     WHERE fr.recipient_id = app.current_user_id()
       AND lower(fr.status) = 'pending'
@@ -120,7 +130,8 @@ social_message_items AS (
         left(m.body, 200) AS body,
         NULL::text AS status,
         m.created_at::timestamptz AS occurred_at,
-        ('#대화/' || m.conversation_id::text) AS link
+        ('#대화/' || m.conversation_id::text) AS link,
+        m.conversation_id AS conversation_id
     FROM app.social_messages m
     JOIN app.social_conversations c
       ON c.id = m.conversation_id
@@ -142,7 +153,8 @@ group_invite_items AS (
         NULL::text AS body,
         m.status AS status,
         m.updated_at::timestamptz AS occurred_at,
-        ('#대화/' || c.id::text) AS link
+        ('#대화/' || c.id::text) AS link,
+        c.id AS conversation_id
     FROM app.social_conversation_members m
     JOIN app.social_conversations c
       ON c.id = m.conversation_id
@@ -161,7 +173,8 @@ friend_accept_items AS (
         NULL::text AS body,
         fr.status AS status,
         coalesce(fr.responded_at, fr.created_at)::timestamptz AS occurred_at,
-        ('#대화?peer=' || fr.recipient_id::text) AS link
+        ('#대화?peer=' || fr.recipient_id::text) AS link,
+        NULL::uuid AS conversation_id
     FROM app.social_friend_requests fr
     WHERE fr.sender_id = app.current_user_id()
       AND fr.status = 'accepted'
@@ -196,6 +209,7 @@ enriched AS (
         u.status,
         u.occurred_at,
         u.link,
+        u.conversation_id,
         CASE
             WHEN u.kind = 'group_invite'
              AND st.is_read

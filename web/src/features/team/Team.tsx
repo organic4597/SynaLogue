@@ -62,6 +62,7 @@ import {
 } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import { api, type Me } from '../../lib/api';
+import { markRoomRead } from '../../lib/roomRead';
 import { useWorkspaceShell } from '../../app/InspectorContext';
 import { safeDecode } from '../../lib/safeDecode';
 
@@ -662,6 +663,16 @@ export default function Team({ me }: { me: Me }) {
       seq: maxSeq,
     }).catch(() => {});
   }, [selectedServerId, activeChannelId, maxSeq, appliedQuery]);
+
+  useEffect(() => {
+    if (!activeChannelId || activeTab !== 'chat' || appliedQuery) return;
+    const read = () => {
+      if (!document.hidden) void markRoomRead({ channel_id: activeChannelId });
+    };
+    read();
+    document.addEventListener('visibilitychange', read);
+    return () => document.removeEventListener('visibilitychange', read);
+  }, [activeChannelId, activeTab, maxSeq, appliedQuery]);
 
   const refreshActive = useCallback(
     async (silent = true) => {
@@ -2062,6 +2073,7 @@ export default function Team({ me }: { me: Me }) {
               <div className="scroll syna-enter">
                 <TimelineDashboard
                   displayName={me.display_name || me.username}
+                  defaultWeeks={me.preferences?.timeline_default_weeks}
                   members={detail.members}
                   projects={detail.projects}
                   tasks={detail.tasks}

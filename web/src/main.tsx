@@ -21,6 +21,7 @@ import { ErrorBoundary } from "./app/ErrorBoundary";
 import { safeDecode } from "./lib/safeDecode";
 import { claimLocalText, dropLocalText } from "./lib/localText";
 import { secureBeforeLogout } from "./features/notes/logout";
+import { confirmDialog } from "./lib/confirmDialog";
 import { LoginView } from "./app/LoginView";
 import { HomeView } from "./app/HomeView";
 import { AdminView } from "./app/AdminView";
@@ -40,7 +41,9 @@ const MyAgentsPage = lazy(() => import("./features/agents/MyAgentsPage"));
 const UserSettings = lazy(() => import("./features/settings/UserSettings"));
 
 function route() {
-  return safeDecode(location.hash.slice(1).split(/[/?]/)[0]) || "홈";
+  const key = safeDecode(location.hash.slice(1).split(/[/?]/)[0]) || "홈";
+  // 예전 주소(#대화, #대화/{id})와 저장된 시작 화면 값은 소통의 별칭이다.
+  return key === "대화" ? "소통" : key;
 }
 
 function App() {
@@ -80,9 +83,10 @@ function App() {
       }
       const startPage = u.preferences.start_page ?? "홈";
       if (!location.hash && startPage !== "홈") {
-        location.hash = `#${startPage}`;
-        nav(startPage);
-        setRouteKey(`#${startPage}`);
+        const target = startPage === "대화" ? "소통/대화" : startPage;
+        location.hash = `#${target}`;
+        nav(route());
+        setRouteKey(`#${target}`);
       }
     }
     set(u);
@@ -179,9 +183,12 @@ function App() {
       const unsaved = await secureBeforeLogout(userId);
       if (
         unsaved &&
-        !window.confirm(
-          `문서 ${unsaved}개의 입력을 서버에 보관하지 못했습니다. 로그아웃하면 이 내용은 삭제됩니다. 로그아웃할까요?`,
-        )
+        !(await confirmDialog({
+          title: "저장하지 못한 문서가 있습니다",
+          message: `문서 ${unsaved}개의 입력을 서버에 보관하지 못했습니다. 로그아웃하면 이 내용은 삭제됩니다. 로그아웃할까요?`,
+          confirmLabel: "로그아웃",
+          danger: true,
+        }))
       )
         return;
       try {
@@ -223,7 +230,7 @@ function App() {
     문서: Editor,
     서버: Team,
     에이전트: MyAgentsPage,
-    대화: Social,
+    소통: Social,
     ...(me.operator
       ? {
           운영: () => (

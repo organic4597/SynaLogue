@@ -850,6 +850,14 @@
     border-bottom: 1px solid var(--syna-border);
   }
 
+  .writing-title-error {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    font-size: 0.85rem;
+  }
+
   .writing-page input.writing-title {
     font-size: 1.85rem;
     font-weight: 700;

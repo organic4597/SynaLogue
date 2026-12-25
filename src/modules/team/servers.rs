@@ -5,7 +5,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::platform::{App, Error, auth, bad, conflict, forbidden, missing};
+use crate::platform::{App, Error, Tx, auth, bad, conflict, forbidden, missing};
 
 use super::context::{audit, parse_uuid, require_owner};
 
@@ -121,6 +121,7 @@ pub(super) async fn create_server(
         .execute(&mut *tx)
         .await?;
 
+    apply_default_daily_hours(&mut tx, sid, uid, "리드").await?;
     audit(&mut tx, uid, "team.server.create", sid).await?;
     tx.commit().await?;
     Ok(Json(server))
@@ -153,6 +154,28 @@ pub(super) async fn create_invite(
     audit(&mut tx, uid, "team.invite.create", iid).await?;
     tx.commit().await?;
     Ok(Json(json!({ "code": code })))
+}
+
+/// 개인 설정의 일일 근무시간을 새 서버 프로필의 시작값으로 쓴다. 기존 프로필은 건드리지 않는다.
+async fn apply_default_daily_hours(
+    tx: &mut Tx,
+    sid: Uuid,
+    uid: Uuid,
+    role_title: &str,
+) -> Result<(), Error> {
+    sqlx::query(
+        "INSERT INTO app.team_member_profiles (server_id, user_id, role_title, daily_capacity_hours)
+         SELECT $1, user_id, $3, default_daily_hours
+         FROM app.user_preferences
+         WHERE user_id = $2 AND default_daily_hours <> 8.0
+         ON CONFLICT (server_id, user_id) DO NOTHING",
+    )
+    .bind(sid)
+    .bind(uid)
+    .bind(role_title)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
 }
 
 pub(super) async fn join_server(
@@ -194,6 +217,7 @@ pub(super) async fn join_server(
     .await?
     .ok_or_else(missing)?;
 
+    apply_default_daily_hours(&mut tx, sid, uid, "멤버").await?;
     audit(&mut tx, uid, "team.server.join", sid).await?;
     tx.commit().await?;
     Ok(Json(server))

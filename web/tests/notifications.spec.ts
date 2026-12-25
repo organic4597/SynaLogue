@@ -159,7 +159,7 @@ test.describe('통합 알림함 API 및 RLS 격리', () => {
       expect(mentionItem?.server_id).toBe(serverId);
       expect(mentionItem?.channel_id).toBe(channelId);
       expect(mentionItem?.actor_username).toBe(alice.username);
-      expect(mentionItem?.link).toBe(`#서버/${serverId}`);
+      expect(mentionItem?.link).toBe(`#서버/${serverId}/${channelId}`);
       expect(mentionItem?.is_read).toBe(false);
       expect(mentionItem?.muted).toBe(false);
       expect(bobList.unread_count).toBeGreaterThanOrEqual(1);
@@ -234,7 +234,7 @@ test.describe('통합 알림함 API 및 RLS 격리', () => {
             (i) => i.kind === 'reply' && i.source_id === replyId,
           );
           expect(replyItem).toBeTruthy();
-          expect(replyItem?.link).toBe(`#서버/${serverId}`);
+          expect(replyItem?.link).toBe(`#서버/${serverId}/${channelId}`);
         }
       }
 

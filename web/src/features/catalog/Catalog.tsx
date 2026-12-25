@@ -34,6 +34,7 @@ import {
 } from 'lucide-react';
 import { api, type Me } from '../../lib/api';
 import { SkeletonList } from '../../app/Skeleton';
+import { confirmDialog } from '../../lib/confirmDialog';
 import './catalog.css';
 
 type CatalogStatus = 'none' | 'todo' | 'in_progress' | 'done' | 'archived';
@@ -261,11 +262,12 @@ export default function Catalog({ me }: { me: Me }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [trashUndo, setTrashUndo] = useState<{ item: CatalogItem; message: string } | null>(null);
   useEffect(() => {
     if (!notice) return;
-    const timer = window.setTimeout(() => setNotice(null), 5000);
+    const timer = window.setTimeout(() => setNotice(null), trashUndo?.message === notice ? 8000 : 5000);
     return () => window.clearTimeout(timer);
-  }, [notice]);
+  }, [notice, trashUndo]);
   const [clearedAttributes, setClearedAttributes] = useState<{
     status: CatalogStatus;
     tags: string[];
@@ -650,11 +652,11 @@ export default function Catalog({ me }: { me: Me }) {
     setError(null);
     try {
       await api(`/notes/${item.id}/trash`, 'POST', { trashed: !item.trashed });
-      setNotice(
-        item.trashed
-          ? `"${item.title}"을(를) 복원했습니다.`
-          : `"${item.title}"을(를) 휴지통으로 이동했습니다.`,
-      );
+      const message = item.trashed
+        ? `"${item.title}"을(를) 복원했습니다.`
+        : `"${item.title}"을(를) 휴지통으로 이동했습니다.`;
+      setTrashUndo(item.trashed ? null : { item: { ...item, trashed: true }, message });
+      setNotice(message);
       await loadAll(filters);
     } catch (err) {
       setError(err instanceof Error ? err.message : '휴지통 상태를 변경하지 못했습니다.');
@@ -737,9 +739,12 @@ export default function Catalog({ me }: { me: Me }) {
   const handleClearAttributes = async () => {
     if (!selectedItem) return;
     if (
-      !window.confirm(
-        `"${selectedItem.title}"의 상태·태그·마감일을 모두 비웁니다. 계속할까요?`,
-      )
+      !(await confirmDialog({
+        title: '속성 비우기',
+        message: `"${selectedItem.title}"의 상태·태그·마감일을 모두 비웁니다. 계속할까요?`,
+        confirmLabel: '비우기',
+        danger: true,
+      }))
     ) {
       return;
     }
@@ -811,7 +816,13 @@ export default function Catalog({ me }: { me: Me }) {
   };
 
   const handleDeleteView = async (view: SavedView) => {
-    if (!window.confirm(`보기 "${view.name}"을(를) 삭제할까요?`)) return;
+    const ok = await confirmDialog({
+      title: '저장된 보기 삭제',
+      message: `보기 "${view.name}"을(를) 삭제할까요?`,
+      confirmLabel: '삭제',
+      danger: true,
+    });
+    if (!ok) return;
     setSaving(true);
     setError(null);
     try {
@@ -957,7 +968,7 @@ export default function Catalog({ me }: { me: Me }) {
 
   const autoExpandSearch = Boolean(filters.q.trim() || filters.status || filters.tag || filters.due !== 'all');
 
-  const handleDeleteFolder = (folder: string) => {
+  const handleDeleteFolder = async (folder: string) => {
     const hasNotes = items.some(
       (item) =>
         !item.trashed &&
@@ -967,7 +978,13 @@ export default function Catalog({ me }: { me: Me }) {
       setError('문서가 남아 있는 폴더는 삭제할 수 없습니다. 문서를 먼저 이동하거나 삭제하세요.');
       return;
     }
-    if (!window.confirm(`빈 폴더 "${folder}"를 삭제할까요?`)) return;
+    const ok = await confirmDialog({
+      title: '빈 폴더 삭제',
+      message: `빈 폴더 "${folder}"를 삭제할까요?`,
+      confirmLabel: '삭제',
+      danger: true,
+    });
+    if (!ok) return;
     setExtraFolders((prev) =>
       prev.filter((p) => p !== folder && !p.startsWith(`${folder}/`)),
     );
@@ -1301,6 +1318,11 @@ export default function Catalog({ me }: { me: Me }) {
       {notice && (
         <div className="banner" role="status">
           {notice}
+          {trashUndo?.message === notice && (
+            <button type="button" disabled={saving} onClick={() => void toggleTrashNote(trashUndo.item)}>
+              실행 취소
+            </button>
+          )}
         </div>
       )}
 

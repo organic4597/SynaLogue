@@ -91,6 +91,7 @@ import { api, type Me } from '../../lib/api';
 import { useWorkspaceShell } from '../../app/InspectorContext';
 import Extras from './Extras';
 import { mayKeepLocalText } from '../../lib/localText';
+import { confirmDialog } from '../../lib/confirmDialog';
 
 export interface Note {
   id: string;
@@ -181,6 +182,7 @@ type LeaseStatus = 'none' | 'acquiring' | 'active' | 'idle_released' | 'error' |
 type SaveStatus = 'saved' | 'dirty' | 'saving' | 'error' | 'proposal_pending';
 type ViewMode = 'edit' | 'split' | 'preview';
 type SidebarTab = 'active' | 'shared' | 'trash';
+const TRASHED_NOTICE = '문서를 휴지통으로 이동했습니다.';
 
 const HEARTBEAT_MS = 18_000;
 const IDLE_RELEASE_MS = 10 * 60 * 1000;
@@ -1326,13 +1328,17 @@ export default function Editor({ me }: { me: Me }) {
   const loadedBodiesRef = useRef<Map<string, { version: number; body: string }>>(new Map());
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  // 방금 휴지통으로 옮긴 문서. 그 알림이 떠 있는 동안만 되돌릴 수 있다.
+  const [trashUndo, setTrashUndo] = useState<Note | null>(null);
   useEffect(() => {
     if (!notice) return;
-    const timer = window.setTimeout(() => setNotice(null), 5000);
+    const timer = window.setTimeout(() => setNotice(null), notice === TRASHED_NOTICE ? 8000 : 5000);
     return () => window.clearTimeout(timer);
-  }, [notice]);
+  }, [notice, trashUndo]);
 
-  const [viewMode, setViewMode] = useState<ViewMode>('edit');
+  const [viewMode, setViewMode] = useState<ViewMode>(
+    me.preferences?.editor_mode === 'split' ? 'split' : 'edit',
+  );
   const [lease, setLease] = useState<EditLease | null>(null);
   const [leaseStatus, setLeaseStatus] = useState<LeaseStatus>('none');
   const [saveStatus, setSaveStatus] = useState<SaveStatus>('saved');
@@ -1396,26 +1402,30 @@ export default function Editor({ me }: { me: Me }) {
   const readOnlyCompRef = useRef<Compartment>(new Compartment());
   const editableCompRef = useRef<Compartment>(new Compartment());
   const liveBlocksCompRef = useRef<Compartment>(new Compartment());
-  const DEFAULT_DOC_WIDTH = 760;
   const MIN_DOC_WIDTH = 520;
   const MAX_DOC_WIDTH = 1600;
-  const [docWidth, setDocWidth] = useState<number>(() => {
+  const DEFAULT_DOC_WIDTH = { narrow: 680, normal: 760, wide: MAX_DOC_WIDTH }[
+    me.preferences?.editor_line_width ?? 'normal'
+  ];
+  // 직접 끌어 맞춘 너비. 없으면 설정값을 그대로 따른다.
+  const [manualWidth, setDocWidth] = useState<number | null>(() => {
     try {
       const raw = Number(localStorage.getItem('syna:editor:width'));
       if (Number.isFinite(raw) && raw >= MIN_DOC_WIDTH && raw <= MAX_DOC_WIDTH) {
         return Math.round(raw);
       }
     } catch {}
-    return DEFAULT_DOC_WIDTH;
+    return null;
   });
+  const docWidth = manualWidth ?? DEFAULT_DOC_WIDTH;
   const [resizingWidth, setResizingWidth] = useState(false);
   const writingPageRef = useRef<HTMLDivElement | null>(null);
   const docWidthRef = useRef(docWidth);
   docWidthRef.current = docWidth;
 
   const resetDocWidth = useCallback(() => {
-    setDocWidth(DEFAULT_DOC_WIDTH);
-    try { localStorage.setItem('syna:editor:width', String(DEFAULT_DOC_WIDTH)); } catch {}
+    setDocWidth(null);
+    try { localStorage.removeItem('syna:editor:width'); } catch {}
   }, []);
 
   const startWidthResize = useCallback(
@@ -1464,6 +1474,7 @@ export default function Editor({ me }: { me: Me }) {
     [],
   );
   const [livePreviewEnabled, setLivePreviewEnabled] = useState<boolean>(() => {
+    if (me.preferences?.editor_mode === 'source') return false;
     try { return localStorage.getItem('syna:editor:live') !== '0'; } catch { return true; }
   });
   const [outlineOpen, setOutlineOpen] = useState(false);
@@ -1561,6 +1572,7 @@ export default function Editor({ me }: { me: Me }) {
   const searchDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const saveActionRef = useRef<() => void>(() => {});
+  const armAutosaveRef = useRef<(save: () => void) => void>(() => {});
   const onUserActivityRef = useRef<() => void>(() => {});
   const onUserEditRef = useRef<() => void>(() => {});
   const acquireLeaseInFlightRef = useRef<{
@@ -1570,6 +1582,7 @@ export default function Editor({ me }: { me: Me }) {
   const onDocChangeRef = useRef<(nextText: string, view: EditorView) => void>(() => {});
   const onSlashKeyRef = useRef<(key: string) => boolean>(() => false);
   const findShortcutRef = useRef<() => void>(() => {});
+  const tabSizeRef = useRef<number>(2);
 
   const selectedNote = useMemo(
     () =>
@@ -1648,11 +1661,7 @@ export default function Editor({ me }: { me: Me }) {
         setBody(updated);
         if (sessionRef.current) sessionRef.current.touched = true;
         onUserEditRef.current();
-        if (autosaveTimerRef.current) clearTimeout(autosaveTimerRef.current);
-        autosaveTimerRef.current = setTimeout(() => {
-          autosaveTimerRef.current = null;
-          saveActionRef.current();
-        }, AUTOSAVE_DEBOUNCE_MS);
+        armAutosaveRef.current(() => saveActionRef.current());
       }
     },
     [editorEditable],
@@ -2427,6 +2436,25 @@ export default function Editor({ me }: { me: Me }) {
     [differsFromBase, keepUnsaved, performSave],
   );
 
+  // 5는 DB 기본값이자 "기본"이다: 입력을 멈춘 뒤 저장한다. 다른 값은 고른 간격이며,
+  // 계속 입력해도 첫 미저장 입력부터 그 시간 안에 저장한다.
+  const autosaveSec = me.preferences?.editor_auto_save_sec ?? 5;
+  const autosaveSecRef = useRef<number>(autosaveSec);
+  autosaveSecRef.current = autosaveSec;
+  const armAutosave = useCallback((save: () => void) => {
+    const interval = autosaveSecRef.current !== 5;
+    if (autosaveTimerRef.current) {
+      if (interval) return;
+      clearTimeout(autosaveTimerRef.current);
+    }
+    autosaveTimerRef.current = setTimeout(() => {
+      autosaveTimerRef.current = null;
+      save();
+    }, interval ? autosaveSecRef.current * 1000 : AUTOSAVE_DEBOUNCE_MS);
+  }, []);
+
+  armAutosaveRef.current = armAutosave;
+
   const scheduleAutosave = useCallback(() => {
     const note = selectedNoteRef.current;
     if (!note || !note.can_edit || note.trashed) return;
@@ -2436,12 +2464,8 @@ export default function Editor({ me }: { me: Me }) {
       return;
     }
     setSaveStatus('dirty');
-    if (autosaveTimerRef.current) clearTimeout(autosaveTimerRef.current);
-    autosaveTimerRef.current = setTimeout(() => {
-      autosaveTimerRef.current = null;
-      void performSave();
-    }, AUTOSAVE_DEBOUNCE_MS);
-  }, [performSave]);
+    armAutosave(() => void performSave());
+  }, [armAutosave, performSave]);
 
   const rememberNote = useCallback((note: Note) => {
     loadedBodiesRef.current.set(note.id, { version: note.version, body: note.body });
@@ -2800,6 +2824,8 @@ export default function Editor({ me }: { me: Me }) {
     setSlashMenu((prev) => ({ ...prev, open: false }));
   }, []);
 
+  tabSizeRef.current = me.preferences?.editor_tab_size ?? 2;
+
   onSlashKeyRef.current = (key: string) => {
     if (!editorEditable || viewRef.current?.composing) return false;
     if (key === 'Escape' && selectionPos !== null) {
@@ -2942,11 +2968,11 @@ export default function Editor({ me }: { me: Me }) {
       },
       {
         key: 'Tab',
-        run: (view) => onSlashKeyRef.current('Tab') || indentListLines(view, 1),
+        run: (view) => onSlashKeyRef.current('Tab') || indentListLines(view, 1, tabSizeRef.current),
       },
       {
         key: 'Shift-Tab',
-        run: (view) => indentListLines(view, -1),
+        run: (view) => indentListLines(view, -1, tabSizeRef.current),
       },
       {
         key: 'Escape',
@@ -2968,6 +2994,7 @@ export default function Editor({ me }: { me: Me }) {
         wikiTargetExistsFacet.of((target) => Boolean(resolveWikiTarget(wikiLookupRef.current, target))),
         liveBlocksCompRef.current.of(livePreviewEnabled ? liveBlocks : []),
         writingStyle,
+        EditorState.tabSize.of(tabSizeRef.current),
         selectionWrapExtension,
         EditorView.contentAttributes.of({"aria-label":"마크다운 본문"}),
         markdown({ base: markdownLanguage }),
@@ -3022,6 +3049,8 @@ export default function Editor({ me }: { me: Me }) {
       newNoteId.current = null;
     }
   }, [selectedNote, title, editorEditable]);
+
+  const titleMissing = editorEditable && !title.trim();
 
   const handleTitleChange = (nextTitle: string) => {
     titleRef.current = nextTitle;
@@ -3123,7 +3152,8 @@ export default function Editor({ me }: { me: Me }) {
         await releaseLeaseApi(note.id, held);
       }
       await api(`/notes/${encodeURIComponent(note.id)}/trash`, 'POST', { trashed });
-      setNotice(trashed ? '문서를 휴지통으로 이동했습니다.' : '문서를 휴지통에서 복원했습니다.');
+      setTrashUndo(trashed ? { ...note } : null);
+      setNotice(trashed ? TRASHED_NOTICE : '문서를 휴지통에서 복원했습니다.');
       await load();
       if (!trashed) {
         setSidebarTab('active');
@@ -3140,9 +3170,12 @@ export default function Editor({ me }: { me: Me }) {
       mode === 'replace' &&
       selectedNote &&
       canModifyCurrent &&
-      !window.confirm(
-        `현재 문서 "${selectedNote.title}"의 제목과 본문을 "${file.name}" 내용으로 바꿉니다. 계속할까요?`,
-      )
+      !(await confirmDialog({
+        title: '문서 내용 바꾸기',
+        message: `현재 문서 "${selectedNote.title}"의 제목과 본문을 "${file.name}" 내용으로 바꿉니다. 계속할까요?`,
+        confirmLabel: '바꾸기',
+        danger: true,
+      }))
     ) {
       return;
     }
@@ -3307,7 +3340,11 @@ export default function Editor({ me }: { me: Me }) {
         setNotice(`"${target}"은(는) 옵시디언 전용 파일이거나 볼트에 없는 임베드입니다.`);
         return;
       }
-      const ok = window.confirm(`"${target}" 문서를 볼트에서 찾을 수 없습니다. 새 문서로 만들까요?`);
+      const ok = await confirmDialog({
+        title: '새 문서 만들기',
+        message: `"${target}" 문서를 볼트에서 찾을 수 없습니다. 새 문서로 만들까요?`,
+        confirmLabel: '만들기',
+      });
       if (!ok) return;
       const targetParts = target.split('/').filter(Boolean);
       const cleanName =
@@ -3391,11 +3428,20 @@ export default function Editor({ me }: { me: Me }) {
       return;
     }
 
+    // 기본 confirm과 달리 확인 창은 타이머를 멈추지 않는다. 열려 있는 동안 자동 저장이 버전을
+    // 올리면 방금 안내한 버전에 덮어쓸 수 없으므로 미룬다.
+    const heldAutosave = autosaveTimerRef.current !== null;
+    if (autosaveTimerRef.current) clearTimeout(autosaveTimerRef.current);
+    autosaveTimerRef.current = null;
     if (
-      !window.confirm(
-        `현재 서버 v${fresh.version}에 복구 초안(기준 v${currentConflict.baseVersion})을 덮어씁니다. 최신 서버 변경이 사라질 수 있습니다. 계속할까요?`,
-      )
+      !(await confirmDialog({
+        title: '서버 문서 덮어쓰기',
+        message: `현재 서버 v${fresh.version}에 복구 초안(기준 v${currentConflict.baseVersion})을 덮어씁니다. 최신 서버 변경이 사라질 수 있습니다. 계속할까요?`,
+        confirmLabel: '덮어쓰기',
+        danger: true,
+      }))
     ) {
+      if (heldAutosave) scheduleAutosave();
       return;
     }
     const mine = currentRecovery(noteId);
@@ -3837,6 +3883,11 @@ export default function Editor({ me }: { me: Me }) {
             {notice && (
               <div role="status" aria-live="polite" className="workspace-toast">
                 <span>{notice}</span>
+                {notice === TRASHED_NOTICE && trashUndo && (
+                  <button type="button" onClick={() => void handleToggleTrash(trashUndo, false)}>
+                    실행 취소
+                  </button>
+                )}
                 <button type="button" onClick={() => setNotice(null)} aria-label="알림 닫기">
                   <X size={14} aria-hidden="true" />
                 </button>
@@ -4699,6 +4750,7 @@ export default function Editor({ me }: { me: Me }) {
             <div
               ref={writingPageRef}
               className={`writing-page writing-${viewMode}${resizingWidth ? ' is-resizing' : ''}`}
+              data-editor-font={me.preferences?.editor_font ?? 'sans'}
               style={
                 {
                   '--doc-width': `${docWidth}px`,
@@ -4754,7 +4806,19 @@ export default function Editor({ me }: { me: Me }) {
                     readOnly={!editorEditable}
                     aria-label="문서 제목"
                     placeholder="제목 없음"
+                    aria-invalid={titleMissing || undefined}
+                    aria-describedby={titleMissing ? 'writing-title-error' : undefined}
                   />
+                  {titleMissing && selectedNote && (
+                    <div className="writing-title-error">
+                      <span id="writing-title-error" className="danger">
+                        제목이 비어 있습니다. 본문은 이전 제목 “{selectedNote.title}”(으)로 저장합니다.
+                      </span>
+                      <button type="button" onClick={() => handleTitleChange(selectedNote.title)}>
+                        이전 제목 되돌리기
+                      </button>
+                    </div>
+                  )}
                   <div
                     ref={editorHostRef}
                     aria-label="마크다운 편집기"

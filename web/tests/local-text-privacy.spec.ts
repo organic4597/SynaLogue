@@ -125,23 +125,20 @@ test('화면을 떠난 문서의 실패한 저장도 로그아웃 때 서버 초
 
 test('서버에 남길 수 없으면 버리기 전에 확인한다', async ({ page }) => {
   const { user, note } = await blocked(page, ['**/api/v1/notes/*', '**/api/v1/drafts']);
-  const messages: string[] = [];
-  let accept = false;
-  page.on('dialog', (d) => { messages.push(d.message()); void (accept ? d.accept() : d.dismiss()); });
+  const dialog = page.getByRole('alertdialog');
 
   await logoutButton(page).click();
-  await expect.poll(() => messages.length).toBe(1);
-  expect(messages[0]).toContain('삭제');
+  await expect(dialog).toContainText('삭제');
+  await dialog.getByRole('button', { name: '취소' }).click();
   await expect(editor(page)).toContainText('원본 SECRET');
   await expect(logoutButton(page)).toBeEnabled();
   expect(await localText(page)).toContain('SECRET');
   expect((await (await page.request.get(`${API}/me`)).json()).id).toBe(user.id);
 
-  accept = true;
   await logoutButton(page).click();
+  await dialog.getByRole('button', { name: '로그아웃' }).click();
   await expect(loginEmail(page)).toBeVisible();
   await page.waitForTimeout(2000);
-  expect(messages).toHaveLength(2);
   expect(await localText(page)).toBe('');
   expect((await serverState(user, note.id)).body).toBe('원본');
 });

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { KeyRound, RefreshCw, ShieldAlert, Trash2, Users } from "lucide-react";
 import { Badge } from "@astryxdesign/core/Badge";
 import { api, type Me } from "../lib/api";
+import { confirmDialog } from '../lib/confirmDialog';
 
 interface AdminUser {
   id: string;
@@ -202,12 +203,17 @@ export function AdminView({ me }: { me: Me }) {
                       type="button"
                       disabled={busy}
                       className={u.state === "active" ? "danger" : undefined}
-                      onClick={() => {
+                      onClick={async () => {
                         const next =
                           u.state === "active" ? "suspended" : "active";
                         if (
                           next === "active" ||
-                          confirm(`${u.username} 계정을 정지할까요?`)
+                          (await confirmDialog({
+                            title: "계정 정지",
+                            message: `${u.username} 계정을 정지할까요?`,
+                            confirmLabel: "정지",
+                            danger: true,
+                          }))
                         ) {
                           void manageUser(u.id, { state: next });
                         }

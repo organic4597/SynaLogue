@@ -1,6 +1,6 @@
 import { ContextTray, useWorkspaceShell } from '../../app/InspectorContext';
 import { SkeletonList } from '../../app/Skeleton';
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -18,10 +18,15 @@ import {
   X,
 } from 'lucide-react';
 import { api, type Me } from '../../lib/api';
+import { markRoomRead } from '../../lib/roomRead';
 import { safeDecode } from '../../lib/safeDecode';
 import { mayKeepLocalText } from '../../lib/localText';
+import { confirmDialog } from '../../lib/confirmDialog';
 
-type Tab = 'conversations' | 'friends' | 'blocks';
+type Tab = 'conversations' | 'friends';
+
+const tabFromHash = (): Tab =>
+  safeDecode(location.hash.slice(1)).startsWith('소통/친구') ? 'friends' : 'conversations';
 
 interface UserSummary {
   user_id: string;
@@ -217,8 +222,17 @@ function writeStoredDrafts(userId: string, drafts: Record<string, string>) {
   }
 }
 
+// 읽던 위치. 화면을 옮겼다 돌아와도 남도록 컴포넌트 밖에 두며 새로고침하면 사라진다.
+const readingPositions = new Map<string, { seq: number; offset: number; lastSeq: number }>();
+
 export default function Social({ me }: { me: Me }) {
-  const [tab, setTab] = useState<Tab>('conversations');
+  const [tab, setTab] = useState<Tab>(tabFromHash);
+  // 탭을 바꾸면 주소도 함께 바꿔 새로고침과 뒤로 가기가 같은 화면을 연다.
+  const goTab = useCallback((next: Tab) => {
+    setTab(next);
+    const hash = next === 'friends' ? '소통/친구' : '소통/대화';
+    if (safeDecode(location.hash.slice(1)) !== hash) location.hash = hash;
+  }, []);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   useEffect(() => {
@@ -293,6 +307,13 @@ export default function Social({ me }: { me: Me }) {
   } | null>(null);
   const stickToBottomRef = useRef(true);
   const forceBottomRef = useRef(false);
+  // 대화를 바꾸거나 목록이 다시 그려지면 읽던 위치를 한 번 되돌린다.
+  const restorePendingRef = useRef(true);
+  const restoreConvRef = useRef<string | null>(null);
+  const attachMessageList = useCallback((node: HTMLDivElement | null) => {
+    messageListRef.current = node;
+    if (node) restorePendingRef.current = true;
+  }, []);
 
   useEffect(() => {
     selectedConvRef.current = selectedConvId;
@@ -343,13 +364,51 @@ export default function Social({ me }: { me: Me }) {
     const atBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 80;
     stickToBottomRef.current = atBottom;
     if (atBottom) setNewMessages(0);
+    // 다른 대화의 메시지가 아직 화면에 있을 때는 기록하지 않는다.
+    if (restorePendingRef.current || !selectedConvId || messages[0]?.conversation_id !== selectedConvId) return;
+    const key = `${me.id}:${selectedConvId}`;
+    if (atBottom) {
+      readingPositions.delete(key);
+      return;
+    }
+    const top = list.getBoundingClientRect().top;
+    const first = Array.from(list.querySelectorAll<HTMLElement>('[data-seq]')).find(
+      (node) => node.getBoundingClientRect().bottom > top,
+    );
+    if (!first) return;
+    readingPositions.set(key, {
+      seq: Number(first.dataset.seq),
+      offset: first.getBoundingClientRect().top - top,
+      // 마지막으로 끝까지 본 곳. 위를 읽는 동안 온 메시지는 계속 새 메시지로 센다.
+      lastSeq: readingPositions.get(key)?.lastSeq ?? messages[messages.length - 1].seq,
+    });
   };
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    if (restoreConvRef.current !== selectedConvId) {
+      restoreConvRef.current = selectedConvId;
+      restorePendingRef.current = true;
+    }
+    const list = messageListRef.current;
+    if (restorePendingRef.current) {
+      if (!list || !selectedConvId || messages[0]?.conversation_id !== selectedConvId) return;
+      restorePendingRef.current = false;
+      const saved = readingPositions.get(`${me.id}:${selectedConvId}`);
+      const anchor = saved
+        && Array.from(list.querySelectorAll<HTMLElement>('[data-seq]')).find((node) => Number(node.dataset.seq) >= saved.seq);
+      if (saved && anchor) {
+        forceBottomRef.current = false;
+        stickToBottomRef.current = false;
+        list.scrollTop += anchor.getBoundingClientRect().top - list.getBoundingClientRect().top - saved.offset;
+        setNewMessages(messages.filter((m) => m.seq > saved.lastSeq && m.sender_id !== me.id).length);
+        return;
+      }
+      forceBottomRef.current = true;
+    }
     if (forceBottomRef.current || stickToBottomRef.current) {
       scrollMessagesToBottom();
     }
-  }, [messages, selectedConvId, scrollMessagesToBottom]);
+  }, [messages, selectedConvId, tab, showNewGroup, me.id, scrollMessagesToBottom]);
 
   const selectedConv = useMemo(
     () => conversations.find((c) => c.id === selectedConvId) ?? null,
@@ -411,9 +470,18 @@ export default function Social({ me }: { me: Me }) {
     const raw = safeDecode(location.hash.slice(1));
     if (lastAppliedHashRef.current === raw) return;
     const [pathPart, queryPart = ''] = raw.split('?');
-    if (!pathPart.startsWith('대화')) return;
+    const [root, ...rest] = pathPart.split('/');
+    if (root !== '대화' && root !== '소통') return;
     lastAppliedHashRef.current = raw;
-    const convId = pathPart.split('/')[1];
+    if (root === '소통') {
+      if (rest[0] === '친구') {
+        setTab('friends');
+        return;
+      }
+      if (rest[0] === '대화') rest.shift();
+      if (!rest[0] && !queryPart) setTab('conversations');
+    }
+    const convId = rest[0];
     const params = new URLSearchParams(queryPart);
     if (convId) {
       setShowNewGroup(false);
@@ -427,7 +495,7 @@ export default function Social({ me }: { me: Me }) {
         (c) => c.kind === 'direct' && c.direct_peer?.user_id === peerId,
       );
       if (match) {
-        window.history.replaceState(null, '', `#대화/${match.id}`);
+        window.history.replaceState(null, '', `#소통/대화/${match.id}`);
         setTab('conversations');
         setSelectedConvId(match.id);
       } else {
@@ -577,6 +645,18 @@ export default function Social({ me }: { me: Me }) {
   useEffect(() => {
     void loadSocialLists(false);
   }, [loadSocialLists]);
+
+  // 대화를 보고 있으면 그 방의 알림을 읽음으로 바꾼다. 보는 중에 온 메시지도 마찬가지다.
+  const latestSeq = messages.length > 0 ? messages[messages.length - 1].seq : 0;
+  useEffect(() => {
+    if (tab !== 'conversations' || showNewGroup || !selectedConvId) return;
+    const read = () => {
+      if (!document.hidden) void markRoomRead({ conversation_id: selectedConvId });
+    };
+    read();
+    document.addEventListener('visibilitychange', read);
+    return () => document.removeEventListener('visibilitychange', read);
+  }, [tab, showNewGroup, selectedConvId, latestSeq]);
 
   useEffect(() => {
     setNewMessages(0);
@@ -786,7 +866,7 @@ export default function Social({ me }: { me: Me }) {
       });
       await loadSocialLists(true);
       setShowNewGroup(false);
-      setTab('conversations');
+      goTab('conversations');
       setSelectedConvId(res.conversation.id);
     } catch (e) {
       setError(e instanceof Error ? e.message : '1:1 대화를 열지 못했습니다.');
@@ -808,7 +888,7 @@ export default function Social({ me }: { me: Me }) {
       setGroupFriendIds([]);
       setShowNewGroup(false);
       await loadSocialLists(true);
-      setTab('conversations');
+      goTab('conversations');
       setSelectedConvId(res.conversation.id);
     } catch (err) {
       setError(err instanceof Error ? err.message : '그룹 대화 생성에 실패했습니다.');
@@ -846,17 +926,26 @@ export default function Social({ me }: { me: Me }) {
 
   const handleLeaveConversation = async () => {
     if (!selectedConv) return;
-    const action =
-      selectedConv.my_status === 'invited'
-        ? '그룹 초대를 거절'
-        : selectedConv.kind === 'direct'
-          ? '대화에서 나가기'
-          : '그룹 대화에서 나가기';
-    const detail =
-      selectedConv.kind === 'direct' && selectedConv.my_status !== 'invited'
+    const invited = selectedConv.my_status === 'invited';
+    const action = invited
+      ? '그룹 초대를 거절'
+      : selectedConv.kind === 'direct'
+        ? '대화에서 나가기'
+        : '그룹 대화에서 나가기';
+    const detail = invited
+      ? ''
+      : selectedConv.kind === 'direct'
         ? ' 다시 참여하면 현재 시점 이후의 새 메시지만 볼 수 있습니다.'
-        : '';
-    if (!window.confirm(`${action}하시겠어요?${detail}`)) return;
+        : ' 다시 참여하려면 새 초대가 필요합니다.';
+    const ok = await confirmDialog({
+      title: invited ? '그룹 초대 거절' : action,
+      message: `“${conversationName(selectedConv)}” ${
+        invited ? '그룹 초대를 거절하시겠어요?' : selectedConv.kind === 'direct' ? '대화에서 나가시겠어요?' : '그룹 대화에서 나가시겠어요?'
+      }${detail}`,
+      confirmLabel: invited ? '거절' : '나가기',
+      danger: true,
+    });
+    if (!ok) return;
     setError(null);
     setBusyAction('leave');
     try {
@@ -1053,7 +1142,7 @@ export default function Social({ me }: { me: Me }) {
             role="tab"
             aria-selected={tab === 'conversations'}
             className={tab === 'conversations' ? 'primary' : ''}
-            onClick={() => setTab('conversations')}
+            onClick={() => goTab('conversations')}
           >
             <MessageSquare size={15} /> 대화 ({conversations.length})
           </button>
@@ -1062,19 +1151,10 @@ export default function Social({ me }: { me: Me }) {
             role="tab"
             aria-selected={tab === 'friends'}
             className={tab === 'friends' ? 'primary' : ''}
-            onClick={() => setTab('friends')}
+            onClick={() => goTab('friends')}
           >
             <Users size={15} /> 친구 ({friends.length}
             {incomingReqs.length > 0 ? `+${incomingReqs.length}` : ''})
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'blocks'}
-            className={tab === 'blocks' ? 'primary' : ''}
-            onClick={() => setTab('blocks')}
-          >
-            <ShieldBan size={15} /> 차단 ({blocks.length})
           </button>
         </div>
 
@@ -1168,14 +1248,6 @@ export default function Social({ me }: { me: Me }) {
           </div>
         )}
 
-        {tab === 'blocks' && (
-          <div className="scroll stack syna-enter" aria-label="차단 요약">
-            <p className="muted">차단한 사용자 {blocks.length}명</p>
-            <p className="muted" style={{ fontSize: '0.85em' }}>
-              차단하면 친구 관계와 대기 중인 친구 요청이 정리되며 1:1 대화 및 요청이 제한됩니다.
-            </p>
-          </div>
-        )}
       </aside>
       </ContextTray>
 
@@ -1268,7 +1340,7 @@ export default function Social({ me }: { me: Me }) {
             ))}
             {!conversations.length && <p className="muted">친구를 찾거나 그룹을 만들어 첫 메시지를 보내세요.</p>}
             <div className="row">
-              <button type="button" className="primary" onClick={() => setTab('friends')}>친구 찾기</button>
+              <button type="button" className="primary" onClick={() => goTab('friends')}>친구 찾기</button>
               <button type="button" onClick={() => setShowNewGroup(true)}>새 그룹 대화</button>
             </div>
           </div>
@@ -1450,7 +1522,7 @@ export default function Social({ me }: { me: Me }) {
                 )}
 
                 <div
-                  ref={messageListRef}
+                  ref={attachMessageList}
                   className="panel scroll stack social-message-list"
                   aria-live="polite"
                   aria-label="메시지 목록"
@@ -1466,6 +1538,7 @@ export default function Social({ me }: { me: Me }) {
                       return (
                         <article
                           key={m.id}
+                          data-seq={m.seq}
                           className={`panel stack message-bubble ${mine ? 'selected mine' : 'other'}`}
                           aria-label={`${m.sender_display_name}님의 메시지`}
                         >
@@ -1590,9 +1663,9 @@ export default function Social({ me }: { me: Me }) {
 
         {tab === 'friends' && (
           <div className="stack syna-enter">
-            <section className="panel stack presence-settings" aria-label="내 접속 상태 설정">
+            <section className="panel stack presence-settings" aria-label="친구 설정">
               <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
-                <h3 style={{ margin: 0 }}>내 접속 상태</h3>
+                <h3 style={{ margin: 0 }}>친구 설정</h3>
                 <span className="muted" aria-live="polite">
                   내 상태: {PRESENCE_LABELS[myPresence.status]}
                 </span>
@@ -1616,6 +1689,87 @@ export default function Social({ me }: { me: Me }) {
                 끊기면 오프라인으로 바뀌고, 오프라인으로 표시를 선택하면 친구에게 항상
                 오프라인으로 보입니다.
               </p>
+              <details className="friend-blocks">
+                <summary><ShieldBan size={15} /> 차단 관리 ({blocks.length})</summary>
+                <div className="stack">
+            <form
+              className="stack"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (blockExact && !blockReason) {
+                  void handleBlockUser({ user_id: blockExact.user_id });
+                }
+              }}
+            >
+              <h4>사용자 차단</h4>
+              <p className="muted social-policy-copy" style={{ margin: 0 }}>
+                차단하면 친구 관계와 대기 중인 친구 요청이 정리되며 1:1 대화 및 요청이 제한됩니다.
+                해제 후 다시 대화하려면 친구 요청을 다시 보내야 합니다.
+              </p>
+              <div className="row">
+                <input
+                  type="text"
+                  value={blockUsername}
+                  placeholder="차단할 사용자 아이디 입력"
+                  aria-label="차단할 사용자 아이디"
+                  onChange={(e) => void handleBlockSearch(e.target.value)}
+                />
+                <button
+                  type="submit"
+                  className="danger"
+                  disabled={busyAction === 'block' || !blockExact || Boolean(blockReason)}
+                >
+                  <ShieldBan size={14} /> 차단하기
+                </button>
+              </div>
+              {blockUsername.trim() && blockReason && (
+                <p className="muted" role="status">
+                  {blockReason}
+                </p>
+              )}
+              {blockSearchResults.length > 0 && (
+                <div className="stack" aria-label="차단 사용자 검색 결과">
+                  {blockSearchResults.map((u) => (
+                    <button
+                      key={u.user_id}
+                      type="button"
+                      onClick={() => setBlockUsername(u.username)}
+                    >
+                      {u.display_name} (@{u.username})
+                    </button>
+                  ))}
+                </div>
+              )}
+            </form>
+
+            <div className="stack">
+              <h4>차단 목록</h4>
+              {blocks.length === 0 ? (
+                <div className="stack" style={{ alignItems: 'flex-start', gap: 8 }}>
+                  <p className="muted" style={{ margin: 0 }}>차단한 사용자가 없습니다.</p>
+                </div>
+              ) : (
+                blocks.map((b) => (
+                  <div key={b.user_id} className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+                    <div>
+                      <strong>{b.display_name}</strong> <span className="muted">@{b.username}</span>
+                      <span className="muted" style={{ marginLeft: 8, fontSize: '0.85em' }}>
+                        차단 시각: {formatTime(b.created_at)}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={busyAction === `unblock-${b.user_id}`}
+                      onClick={() => void handleUnblockUser(b.user_id)}
+                    >
+                      차단 해제
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+                </div>
+              </details>
             </section>
 
             <form
@@ -1809,89 +1963,6 @@ export default function Social({ me }: { me: Me }) {
           </div>
         )}
 
-        {tab === 'blocks' && (
-          <div className="stack syna-enter">
-            <form
-              className="panel stack"
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (blockExact && !blockReason) {
-                  void handleBlockUser({ user_id: blockExact.user_id });
-                }
-              }}
-            >
-              <h3>사용자 차단</h3>
-              <p className="muted social-policy-copy" style={{ margin: 0 }}>
-                차단하면 친구 관계와 대기 중인 친구 요청이 정리되며 1:1 대화 및 요청이 제한됩니다.
-                해제 후 다시 대화하려면 친구 요청을 다시 보내야 합니다.
-              </p>
-              <div className="row">
-                <input
-                  type="text"
-                  value={blockUsername}
-                  placeholder="차단할 사용자 아이디 입력"
-                  aria-label="차단할 사용자 아이디"
-                  onChange={(e) => void handleBlockSearch(e.target.value)}
-                />
-                <button
-                  type="submit"
-                  className="danger"
-                  disabled={busyAction === 'block' || !blockExact || Boolean(blockReason)}
-                >
-                  <ShieldBan size={14} /> 차단하기
-                </button>
-              </div>
-              {blockUsername.trim() && blockReason && (
-                <p className="muted" role="status">
-                  {blockReason}
-                </p>
-              )}
-              {blockSearchResults.length > 0 && (
-                <div className="stack" aria-label="차단 사용자 검색 결과">
-                  {blockSearchResults.map((u) => (
-                    <button
-                      key={u.user_id}
-                      type="button"
-                      onClick={() => setBlockUsername(u.username)}
-                    >
-                      {u.display_name} (@{u.username})
-                    </button>
-                  ))}
-                </div>
-              )}
-            </form>
-
-            <div className="panel stack">
-              <h3>차단 목록 ({blocks.length})</h3>
-              {blocks.length === 0 ? (
-                <div className="stack" style={{ alignItems: 'flex-start', gap: 8 }}>
-                  <p className="muted" style={{ margin: 0 }}>차단한 사용자가 없습니다.</p>
-                  <button type="button" onClick={() => setTab('friends')}>
-                    친구 목록 보기
-                  </button>
-                </div>
-              ) : (
-                blocks.map((b) => (
-                  <div key={b.user_id} className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
-                    <div>
-                      <strong>{b.display_name}</strong> <span className="muted">@{b.username}</span>
-                      <span className="muted" style={{ marginLeft: 8, fontSize: '0.85em' }}>
-                        차단 시각: {formatTime(b.created_at)}
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      disabled={busyAction === `unblock-${b.user_id}`}
-                      onClick={() => void handleUnblockUser(b.user_id)}
-                    >
-                      차단 해제
-                    </button>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-        )}
       </section>
     </div>
   );
