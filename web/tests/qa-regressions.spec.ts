@@ -772,6 +772,15 @@ test('알림함 모두 읽음 후 상단 배지가 새로고침 없이 사라진
   await bob.ctx.dispose();
 });
 
+// 느린 기기에서처럼 다음 프레임 콜백이 React 재렌더보다 먼저 도는 순서를 만든다.
+const runFramesEarly = (page: Page) =>
+  page.addInitScript(() => {
+    window.requestAnimationFrame = (cb) => {
+      queueMicrotask(() => cb(performance.now()));
+      return 0;
+    };
+  });
+
 test.describe('2차 검증', () => {
   test('A11Y-003/004 컨텍스트 메뉴와 모달은 Escape 후 트리거로 포커스를 복원한다', async ({
     page,
@@ -862,6 +871,7 @@ test.describe('2차 검증', () => {
     );
     expect(messageRes.ok(), await messageRes.text()).toBeTruthy();
 
+    await runFramesEarly(page);
     await loginPage(page, alice.username);
     await page.goto(`${BASE}/#검색`);
     await page.getByRole('searchbox', { name: '검색어 입력' }).fill(term);
