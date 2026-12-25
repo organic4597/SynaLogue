@@ -1,6 +1,7 @@
 import { ContextTray } from '../../app/InspectorContext';
 import { SkeletonList } from '../../app/Skeleton';
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { flushSync } from 'react-dom';
 import {
   Bookmark,
   BookmarkCheck,
@@ -328,10 +329,9 @@ export default function Search({ me }: { me: Me }) {
     } catch (err) {
       setError(err instanceof Error ? err.message : '북마크를 변경하지 못했습니다.');
     } finally {
-      setBusyKey(null);
-      if (focusTarget?.isConnected) {
-        requestAnimationFrame(() => focusTarget.focus());
-      }
+      // disabled 버튼은 포커스를 받지 못하므로 재렌더를 끝낸 뒤 되돌린다.
+      flushSync(() => setBusyKey(null));
+      if (focusTarget?.isConnected) focusTarget.focus();
     }
   };
 

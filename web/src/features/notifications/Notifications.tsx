@@ -1,6 +1,7 @@
 import { ContextTray } from '../../app/InspectorContext';
 import { SkeletonList } from '../../app/Skeleton';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import {
   AlertCircle,
   AtSign,
@@ -508,18 +509,13 @@ export default function Notifications({ me }: { me: Me }) {
           ),
         );
       } finally {
-        setBusyKey(null);
-        window.requestAnimationFrame(() => {
-          const same = document.querySelector<HTMLElement>(
-            `[data-notification-toggle="${CSS.escape(item.id)}"]`,
-          );
-          if (same && !(same as HTMLButtonElement).disabled) {
-            same.focus();
-            return;
-          }
-          const feed = document.querySelector<HTMLElement>('[role="feed"]');
-          feed?.focus();
-        });
+        // disabled 버튼은 포커스를 받지 못하므로 재렌더를 끝낸 뒤 되돌린다.
+        flushSync(() => setBusyKey(null));
+        const same = document.querySelector<HTMLButtonElement>(
+          `[data-notification-toggle="${CSS.escape(item.id)}"]`,
+        );
+        if (same && !same.disabled) same.focus();
+        else document.querySelector<HTMLElement>('[role="feed"]')?.focus();
       }
     },
     [unreadOnly, broadcastSync],
