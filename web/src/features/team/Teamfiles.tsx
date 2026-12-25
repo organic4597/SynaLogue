@@ -4,6 +4,7 @@ import {
   ChevronDown,
   ChevronRight,
   Download,
+  Eye,
   File as FileIcon,
   FolderOpen,
   Loader2,
@@ -13,6 +14,7 @@ import {
 } from 'lucide-react';
 import { api, type Me } from '../../lib/api';
 import { SkeletonList } from '../../app/Skeleton';
+import { canPreview, previewFile } from '../../lib/filePreview';
 
 export interface TeamfilesProps {
   sid: string;
@@ -182,11 +184,14 @@ export default function Teamfiles({ sid, cid, mid }: TeamfilesProps) {
     }
   };
 
+  const fileUrl = (file: TeamFileItem) =>
+    `/api/v1/servers/${encodeURIComponent(sid)}/channels/${encodeURIComponent(cid)}/files/${encodeURIComponent(file.id)}`;
+
   const handleDownload = async (file: TeamFileItem) => {
     setDownloadingId(file.id);
     setError(null);
     try {
-      const url = `/api/v1/servers/${encodeURIComponent(sid)}/channels/${encodeURIComponent(cid)}/files/${encodeURIComponent(file.id)}`;
+      const url = fileUrl(file);
       const res = await fetch(url, {
         method: 'GET',
         credentials: 'same-origin',
@@ -277,6 +282,25 @@ export default function Teamfiles({ sid, cid, mid }: TeamfilesProps) {
         </div>
 
         <div className="row" style={{ gap: '6px', alignItems: 'center', flexShrink: 0 }}>
+          {canPreview(file.content_type) && (
+            <button
+              type="button"
+              className="file-preview-open"
+              onClick={() =>
+                previewFile({
+                  url: fileUrl(file),
+                  filename: file.filename,
+                  contentType: file.content_type,
+                  size: file.size_bytes,
+                  onDownload: () => void handleDownload(file),
+                })
+              }
+              aria-label={`${file.filename} 미리보기`}
+              title="미리보기"
+            >
+              <Eye size={14} aria-hidden="true" />
+            </button>
+          )}
           <button
             type="button"
             onClick={() => void handleDownload(file)}
