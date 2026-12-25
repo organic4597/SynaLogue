@@ -588,8 +588,139 @@ def connection_lifetime():
     check("L a new code disconnects", connection(t.owner, aid) is None)
 
 
+def agent_document_search():
+    """Folder grants and search -> outline -> read_section, without ever dumping a document."""
+    t = Team("ds")
+
+    def note(user, title, body, folder=None):
+        nid = user.ok("POST", "/api/v1/notes", {"title": title, "body": body})["id"]
+        if folder:
+            user.ok("POST", f"/api/v1/catalog/notes/{nid}/move", {"vault_path": f"{folder}/{title}"})
+        return nid
+
+    long_body = ("머리말입니다.\n\n# 운영\n## 서버를 점검한다\n" + "점검 항목을 하나씩 확인한다. " * 400
+                 + "\n## 키 교체\n인증서 갱신 때 키를 교체한다.\n```\n# 코드 안의 샵은 제목이 아니다\n```\n")
+    inside = note(t.owner, "점검", long_body, "프로젝트/보고")
+    nested = note(t.owner, "하위", "# 하위\n인증서 메모", "프로젝트/보고/2026")
+    sibling = note(t.owner, "옆폴더", "# 옆\n인증서 비밀", "프로젝트/보고서")
+    rootless = note(t.owner, "루트", "인증서 루트 문서")
+    locked = note(t.owner, "잠금", "# 규칙\n#policy\n인증서 규칙", "프로젝트/보고")
+    review = t.owner.ok("POST", "/api/v1/notes", {"title": "검토", "body": "인증서 검토", "approval_required": True})["id"]
+    t.owner.ok("POST", f"/api/v1/catalog/notes/{review}/move", {"vault_path": "프로젝트/보고/검토"})
+    note(t.member, "남의것", "인증서 남의 문서", "프로젝트/보고")
+
+    aid, enrollment = t.agent(t.owner, "searcher", ["notes:write"])
+    agent = Client(bearer=Client().ok(
+        "POST", "/api/v1/agent-sessions/exchange", {"enrollment_code": enrollment})["access_token"])
+    everything = (inside, nested, sibling, rootless, locked, review)
+
+    def data(result):
+        return result.get("structuredContent", {})
+
+    ok, res = agent.tool("search", query="인증서")
+    check("DS no grant: search finds nothing", ok and data(res)["results"] == [], res)
+    for tool, args in (("outline", {"note_id": inside}), ("read_section", {"note_id": inside, "section": "0"}),
+                       ("create_note", {"title": "x", "body": "y", "folder": "프로젝트/보고"})):
+        ok, res = agent.tool(tool, **args)
+        check(f"DS no grant: {tool} denied", not ok, res)
+
+    status, p = t.member.call("PATCH", t.url(f"/agents/{aid}"), {"allowed_folders": ["프로젝트"]})
+    check("DS another member cannot grant folders", status in (403, 404), (status, p))
+    for bad_folder in ("", "/", "a/../b"):
+        status, p = t.owner.call("PATCH", t.url(f"/agents/{aid}"), {"allowed_folders": [bad_folder]})
+        check(f"DS refuses folder {bad_folder!r}", status == 400, (status, p))
+    t.owner.ok("PATCH", t.url(f"/agents/{aid}"), {"allowed_folders": ["프로젝트/보고/"]})
+    theirs_id, _ = t.agent(t.member, "membersown", ["notes:write"])
+    status, p = t.owner.call("PATCH", t.url(f"/agents/{theirs_id}"), {"allowed_folders": ["프로젝트"]})
+    check("DS a server owner cannot open a member's folders", status == 403, (status, p))
+    mine = next(a for a in t.owner.ok("GET", t.url("/agents")) if a["id"] == aid)
+    check("DS owner sees the grant", mine.get("allowed_folders") == ["프로젝트/보고"], mine)
+    theirs = next(a for a in t.member.ok("GET", t.url("/agents")) if a["id"] == aid)
+    check("DS members do not see folder names", "프로젝트" not in json.dumps(theirs, ensure_ascii=False), theirs)
+
+    ok, res = agent.tool("search", query="인증서를", limit=10)
+    found = {r["note_id"] for r in data(res).get("results", [])}
+    check("DS search stays inside the folder", ok and found == {inside, nested, locked, review}, res)
+    check("DS search returns no bodies", len(json.dumps(res, ensure_ascii=False)) < 6000, len(json.dumps(res)))
+    hit = next(r for r in data(res)["results"] if r["note_id"] == inside)
+    check("DS hit names the section and folder",
+          hit["heading"] == "운영 > 키 교체" and hit["folder"] == "프로젝트/보고" and "인증서" in hit["snippet"], hit)
+    ok, res = agent.tool("search", query="키", folder="프로젝트/보고/2026")
+    check("DS folder filter", ok and data(res)["results"] == [], res)
+
+    ok, res = agent.tool("read_note", note_id=inside)
+    check("DS read_note does not dump a long note",
+          ok and data(res)["truncated"] and data(res)["body"] is None and "점검 항목을" not in json.dumps(res, ensure_ascii=False), res)
+    ok, res = agent.tool("outline", note_id=inside)
+    sections = {s["heading"]: s for s in data(res).get("sections", [])}
+    check("DS outline lists headings outside code fences",
+          ok and list(sections) == ["", "운영", "서버를 점검한다", "키 교체"] and sections["서버를 점검한다"]["tokens"] > 1000, res)
+    ok, res = agent.tool("read_section", note_id=inside, section=sections["서버를 점검한다"]["id"], max_tokens=200)
+    first = data(res)
+    check("DS read_section honours max_tokens",
+          ok and first["content"].startswith("## 서버를") and first["tokens"] <= 200 and first["next_offset"], res)
+    ok, res = agent.tool("read_section", note_id=inside, section=sections["서버를 점검한다"]["id"],
+                         max_tokens=200, offset=first["next_offset"])
+    check("DS read_section pages", ok and data(res)["content"] and not data(res)["content"].startswith("## "), res)
+    ok, res = agent.tool("read_section", note_id=sibling, section="0")
+    check("DS sibling folder with a common prefix stays closed", not ok, res)
+
+    ok, res = agent.tool("list_notes", limit=2)
+    check("DS list_notes pages",
+          ok and len(data(res)["notes"]) == 2 and data(res)["total"] == 4 and data(res)["next_offset"] == 2
+          and data(res)["allowed_folders"] == ["프로젝트/보고"], res)
+
+    key = sections["키 교체"]["id"]
+    ok, res = agent.tool("edit_note", note_id=inside, expected_version=1, section=key,
+                         body="## 키 교체\n분기마다 교체한다.")
+    check("DS direct edit of one section in an allowed folder", ok, res)
+    body = t.owner.ok("GET", f"/api/v1/notes/{inside}")["body"]
+    check("DS the rest of the note is kept",
+          "분기마다 교체한다." in body and "점검 항목을" in body and "인증서 갱신" not in body, body[-200:])
+    for nid in (locked, review):
+        ok, res = agent.tool("edit_note", note_id=nid, expected_version=1, title="t", body="b")
+        check("DS protected note refuses direct edit", not ok, res)
+        ok, res = agent.tool("propose_note_edit", note_id=nid, base_version=1, title="t", body="b")
+        check("DS protected note accepts a proposal", ok, res)
+    ok, res = agent.tool("edit_note", note_id=sibling, expected_version=1, title="t", body="b")
+    check("DS edit outside the folder denied", not ok, res)
+    ok, res = agent.tool("edit_note", note_id=inside, expected_version=2, title="t")
+    check("DS edit without a body does not blank the note", not ok, res)
+
+    ok, res = agent.tool("create_note", title="주간 보고", body="정리", folder="프로젝트/보고/주간")
+    made = data(res).get("id")
+    check("DS create_note into a sub folder", ok and data(res).get("folder") == "프로젝트/보고/주간", res)
+    listed = {n["id"]: n for n in t.owner.ok("GET", "/api/v1/notes?summary=1")}
+    check("DS owner sees it in that folder",
+          made in listed and listed[made]["vault_path"] == "프로젝트/보고/주간/주간 보고.md", listed.get(made))
+    ok, res = agent.tool("create_note", title="주간 보고", body="정리2", folder="프로젝트/보고/주간")
+    check("DS same title does not collide", ok and data(res).get("id") != made, res)
+    ok, res = agent.tool("create_note", title="x", body="y", folder="프로젝트/보고서")
+    check("DS create outside the folder denied", not ok, res)
+
+    later = note(t.owner, "나중", "새로 생긴 열쇠말", "프로젝트/보고")
+    ok, res = agent.tool("search", query="열쇠말")
+    check("DS new notes are included automatically", ok and [r["note_id"] for r in data(res)["results"]] == [later], res)
+
+    def misses():
+        return sql(f"SELECT query FROM app.agent_search_log WHERE agent_session_id='{aid}' ORDER BY created_at")
+
+    agent.tool("search", query="없는낱말")
+    check("DS unread and empty searches are recorded", "없는낱말" in misses() and "열쇠말" in misses(), misses())
+    agent.tool("read_section", note_id=later, section="0")
+    check("DS a followed search is forgotten", "열쇠말" not in misses() and "없는낱말" in misses(), misses())
+
+    t.owner.ok("PATCH", t.url(f"/agents/{aid}"), {"allowed_folders": []})
+    ok, res = agent.tool("search", query="인증서")
+    after = {r["note_id"] for r in data(res).get("results", [])}
+    check("DS revoking the folder closes it, edited notes included", ok and not after & set(everything), res)
+    ok, res = agent.tool("read_section", note_id=made, section="0")
+    check("DS notes the agent created stay readable", ok, res)
+
+
 for section in (legacy_rows, scope_grant, queue_visibility, redirect_uris, handoff_cancel,
-                deleted_account, deleted_attachments, note_read_scope, connection_lifetime):
+                deleted_account, deleted_attachments, note_read_scope, connection_lifetime,
+                agent_document_search):
     try:
         section()
     except Exception as e:  # keep going so one red section does not hide the others

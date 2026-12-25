@@ -10,6 +10,7 @@ use crate::platform::{
     Actor, App, Error, Tx, auth_agent, bad, conflict, forbidden, missing, resolve_public_origin,
 };
 
+use super::documents;
 use super::handoffs::{
     accept_handoff_inner, complete_handoff_inner, create_handoff_inner, heartbeat_handoff_inner,
     list_handoffs_inner, patch_handoff_inner,
@@ -59,7 +60,7 @@ fn rpc_err(id: Value, code: i32, message: &str) -> Response {
 }
 
 fn tool_ok(data: Value) -> Value {
-    let text = serde_json::to_string_pretty(&data).unwrap_or_else(|_| "{}".to_string());
+    let text = serde_json::to_string(&data).unwrap_or_else(|_| "{}".to_string());
     json!({
         "content": [{ "type": "text", "text": text }],
         "structuredContent": data,
@@ -231,13 +232,56 @@ fn tool_definitions() -> Value {
             }
         },
         {
+            "name": "search",
+            "description": "Keyword search (Korean works) over the notes this agent may use. Returns note ids, the best matching section and a short snippet, never full bodies. Next: outline or read_section.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "query": { "type": "string", "description": "A few distinctive words" },
+                    "folder": { "type": "string" },
+                    "limit": { "type": "integer", "minimum": 1, "maximum": 10 }
+                },
+                "required": ["query"]
+            }
+        },
+        {
+            "name": "outline",
+            "description": "Heading tree of a note with a token estimate per section.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "note_id": { "type": "string" } },
+                "required": ["note_id"]
+            }
+        },
+        {
+            "name": "read_section",
+            "description": "Read one section (subsections included) of a note. Continue with offset=next_offset only if needed.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "note_id": { "type": "string" },
+                    "section": { "type": "string", "description": "Section id from search or outline" },
+                    "max_tokens": { "type": "integer", "minimum": 100, "maximum": 4000 },
+                    "offset": { "type": "integer", "minimum": 0 }
+                },
+                "required": ["note_id", "section"]
+            }
+        },
+        {
             "name": "list_notes",
-            "description": "List Markdown notes accessible within this agent's allowed scope.",
-            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false }
+            "description": "Page through note titles (newest first) and see the allowed folders. Prefer search.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "folder": { "type": "string" },
+                    "limit": { "type": "integer", "minimum": 1, "maximum": 50 },
+                    "offset": { "type": "integer", "minimum": 0 }
+                }
+            }
         },
         {
             "name": "read_note",
-            "description": "Read a scoped Markdown note (returns id, title, body, version, approval_required).",
+            "description": "Read a short note whole. A long note returns its outline instead (truncated=true); use read_section.",
             "inputSchema": {
                 "type": "object",
                 "properties": { "note_id": { "type": "string" } },
@@ -252,6 +296,7 @@ fn tool_definitions() -> Value {
                 "properties": {
                     "title": { "type": "string" },
                     "body": { "type": "string" },
+                    "folder": { "type": "string", "description": "Folder path inside an allowed folder, e.g. 프로젝트/보고" },
                     "approval_required": { "type": "boolean" }
                 },
                 "required": ["title", "body"]
@@ -266,9 +311,10 @@ fn tool_definitions() -> Value {
                     "note_id": { "type": "string" },
                     "expected_version": { "type": "integer" },
                     "title": { "type": "string" },
-                    "body": { "type": "string" }
+                    "body": { "type": "string" },
+                    "section": { "type": "string", "description": "Replace only this section (heading line included) with body" }
                 },
-                "required": ["note_id", "expected_version", "title", "body"]
+                "required": ["note_id", "expected_version", "body"]
             }
         },
         {
@@ -280,9 +326,10 @@ fn tool_definitions() -> Value {
                     "note_id": { "type": "string" },
                     "base_version": { "type": "integer" },
                     "title": { "type": "string" },
-                    "body": { "type": "string" }
+                    "body": { "type": "string" },
+                    "section": { "type": "string", "description": "Replace only this section (heading line included) with body" }
                 },
-                "required": ["note_id", "base_version", "title", "body"]
+                "required": ["note_id", "base_version", "body"]
             }
         }
     ])
@@ -311,6 +358,33 @@ fn req_str<'a>(args: &'a Value, key: &str) -> Result<&'a str, Error> {
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .ok_or_else(|| bad("필수 문자열 인자가 누락되었습니다."))
+}
+
+fn opt_str<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
+    args.get(key)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+}
+
+/// The whole new body: `body` itself, or the current one with one section replaced.
+/// Section ids belong to a version, so a stale one is refused before it is applied.
+fn edited_body(
+    args: &Value,
+    current: &str,
+    body: &str,
+    current_version: i32,
+    seen_version: i32,
+) -> Result<String, Error> {
+    let Some(section) = opt_str(args, "section") else {
+        return Ok(body.to_string());
+    };
+    if current_version != seen_version {
+        return Err(conflict(
+            "버전 충돌: 최신 목차를 다시 확인한 뒤 수정하세요.",
+        ));
+    }
+    documents::replace_section(current, section, body)
 }
 
 async fn dispatch_tool(
@@ -648,67 +722,101 @@ async fn dispatch_tool(
             json!({ "id": tid, "channel_id": cid, "message_id": mid, "title": title, "decision": decision })
         }
 
+        "search" => {
+            require_note_scope(agent)?;
+            let query = req_str(args, "query")?;
+            let folder = opt_str(args, "folder");
+            let limit = args.get("limit").and_then(Value::as_i64).unwrap_or(5);
+            documents::search(tx, actor, agent, query, folder, limit).await?
+        }
+
+        "outline" => {
+            require_note_scope(agent)?;
+            let note = documents::load(tx, req_uuid(args, "note_id")?).await?;
+            documents::outline(&note)
+        }
+
+        "read_section" => {
+            require_note_scope(agent)?;
+            let nid = req_uuid(args, "note_id")?;
+            let note = documents::load(tx, nid).await?;
+            let section = req_str(args, "section")?;
+            let max = args
+                .get("max_tokens")
+                .and_then(Value::as_i64)
+                .unwrap_or(1500);
+            let offset = args.get("offset").and_then(Value::as_i64).unwrap_or(0);
+            let out = documents::read_section(&note, section, max, offset)?;
+            documents::followed(tx, agent, nid).await?;
+            out
+        }
+
         "list_notes" => {
             require_note_scope(agent)?;
-            let notes = sqlx::query_scalar::<_, Value>(
-                "SELECT COALESCE(
-                   jsonb_agg(
-                     jsonb_build_object(
-                       'id', n.id,
-                       'title', n.title,
-                       'version', n.version,
-                       'approval_required', n.approval_required,
-                       'owner', (n.owner_id = $1)
-                     )
-                     ORDER BY n.updated_at DESC
-                   ),
-                   '[]'::jsonb
+            let folder = opt_str(args, "folder")
+                .map(documents::clean_folder)
+                .transpose()?;
+            let limit = args
+                .get("limit")
+                .and_then(Value::as_i64)
+                .unwrap_or(20)
+                .clamp(1, 50);
+            let offset = args
+                .get("offset")
+                .and_then(Value::as_i64)
+                .unwrap_or(0)
+                .max(0);
+            let (total, notes): (i64, Value) = sqlx::query_as(
+                "WITH visible AS (
+                   SELECT n.id, n.title, n.version, n.approval_required, n.updated_at,
+                          n.owner_id = $1 AS owner,
+                          COALESCE(substring(l.path FROM '^(.*)/'), '') AS folder
+                     FROM app.notes n
+                     LEFT JOIN app.couch_note_links l
+                       ON l.note_id = n.id AND l.owner_id = n.owner_id
+                    WHERE n.trashed_at IS NULL
+                      AND ($2::text IS NULL OR starts_with(normalize(l.path), normalize($2) || '/'))
+                      AND app.agent_can_see_note(n.id)
                  )
-                 FROM app.notes n
-                 WHERE n.trashed_at IS NULL
-                   AND (
-                     n.id = ANY($2::uuid[])
-                     OR n.owner_id <> $1
-                     OR EXISTS (
-                       SELECT 1 FROM app.note_versions v
-                       WHERE v.note_id = n.id AND v.agent_session_id = $3
-                     )
-                   )",
+                 SELECT (SELECT count(*) FROM visible),
+                        COALESCE(jsonb_agg(jsonb_build_object(
+                          'id', p.id, 'title', p.title, 'version', p.version,
+                          'approval_required', p.approval_required, 'owner', p.owner,
+                          'folder', p.folder
+                        ) ORDER BY p.updated_at DESC, p.id DESC), '[]'::jsonb)
+                   FROM (SELECT * FROM visible ORDER BY updated_at DESC, id DESC
+                          LIMIT $3 OFFSET $4) p",
             )
             .bind(actor.user_id)
-            .bind(&agent.allowed_note_ids)
-            .bind(agent.session_id)
+            .bind(&folder)
+            .bind(limit)
+            .bind(offset)
             .fetch_one(&mut **tx)
             .await?;
-            json!({ "notes": notes })
+            let folders: Vec<String> = sqlx::query_scalar(
+                "SELECT unnest(allowed_folders) FROM app.agent_sessions WHERE id = $1",
+            )
+            .bind(agent.session_id)
+            .fetch_all(&mut **tx)
+            .await?;
+            let next = offset + limit;
+            json!({
+                "notes": notes,
+                "total": total,
+                "next_offset": (next < total).then_some(next),
+                "allowed_folders": folders,
+            })
         }
 
         "read_note" => {
             let nid = req_uuid(args, "note_id")?;
-            enforce_agent_note_scope(tx, actor, nid, false).await?;
-            let note = sqlx::query_scalar::<_, Value>(
-                "SELECT jsonb_build_object(
-                   'id', id,
-                   'title', title,
-                   'body', body,
-                   'version', version,
-                   'approval_required', approval_required,
-                   'protected', false
-                 )
-                 FROM app.notes
-                 WHERE id = $1 AND trashed_at IS NULL",
-            )
-            .bind(nid)
-            .fetch_optional(&mut **tx)
-            .await?
-            .ok_or_else(missing)?;
-            let is_prot =
-                is_protected_note_body(note.get("body").and_then(Value::as_str).unwrap_or(""));
-            let mut obj = note;
-            if let Some(m) = obj.as_object_mut() {
-                m.insert("protected".into(), Value::Bool(is_prot));
+            require_note_scope(agent)?;
+            let note = documents::load(tx, nid).await?;
+            let out = documents::read_note(&note);
+            if out["truncated"] == false {
+                documents::followed(tx, agent, nid).await?;
             }
-            obj
+            out
         }
 
         "create_note" => {
@@ -718,6 +826,9 @@ async fn dispatch_tool(
             enforce_agent_rate_limit(tx, actor).await?;
             let title = req_str(args, "title")?;
             let body = args.get("body").and_then(Value::as_str).unwrap_or("");
+            let folder = opt_str(args, "folder")
+                .map(documents::clean_folder)
+                .transpose()?;
             let approval_required = args
                 .get("approval_required")
                 .and_then(Value::as_bool)
@@ -765,6 +876,11 @@ async fn dispatch_tool(
             .execute(&mut **tx)
             .await?;
 
+            if let Some(folder) = &folder {
+                documents::place_in_folder(tx, agent, actor.user_id, vault_id, nid, title, folder)
+                    .await?;
+            }
+
             crate::modules::couchdb::projection::publish_native_note_if_synced(
                 tx,
                 actor.user_id,
@@ -772,7 +888,7 @@ async fn dispatch_tool(
             )
             .await?;
 
-            json!({ "id": nid, "title": title, "version": 1, "link": format!("#문서/{nid}") })
+            json!({ "id": nid, "title": title, "version": 1, "folder": folder, "link": format!("#문서/{nid}") })
         }
 
         "edit_note" => {
@@ -781,13 +897,15 @@ async fn dispatch_tool(
                 args.get("expected_version")
                     .and_then(Value::as_i64)
                     .ok_or_else(|| bad("expected_version이 필요합니다."))? as i32;
-            let title = req_str(args, "title")?;
-            let body = args.get("body").and_then(Value::as_str).unwrap_or("");
+            let body = args
+                .get("body")
+                .and_then(Value::as_str)
+                .ok_or_else(|| bad("body가 필요합니다."))?;
             enforce_agent_note_scope(tx, actor, nid, true).await?;
             enforce_agent_rate_limit(tx, actor).await?;
 
-            let row: Option<(Uuid, String, i32, bool, bool)> = sqlx::query_as(
-                "SELECT owner_id, body, version, (trashed_at IS NOT NULL), approval_required
+            let row: Option<(Uuid, String, i32, bool, bool, String)> = sqlx::query_as(
+                "SELECT owner_id, body, version, (trashed_at IS NOT NULL), approval_required, title
                  FROM app.notes
                  WHERE id = $1
                  FOR UPDATE",
@@ -795,9 +913,13 @@ async fn dispatch_tool(
             .bind(nid)
             .fetch_optional(&mut **tx)
             .await?;
-            let Some((owner_id, cur_body, cur_version, trashed, approval_required)) = row else {
+            let Some((owner_id, cur_body, cur_version, trashed, approval_required, cur_title)) =
+                row
+            else {
                 return Err(missing());
             };
+            let title = opt_str(args, "title").unwrap_or(&cur_title);
+            let body = &edited_body(args, &cur_body, body, cur_version, expected_version)?;
             if trashed {
                 return Err(conflict("휴지통에 있는 문서는 편집할 수 없습니다."));
             }
@@ -893,19 +1015,21 @@ async fn dispatch_tool(
                 args.get("base_version")
                     .and_then(Value::as_i64)
                     .ok_or_else(|| bad("base_version이 필요합니다."))? as i32;
-            let title = req_str(args, "title")?;
-            let body = args.get("body").and_then(Value::as_str).unwrap_or("");
+            let body = args
+                .get("body")
+                .and_then(Value::as_str)
+                .ok_or_else(|| bad("body가 필요합니다."))?;
             enforce_agent_note_scope(tx, actor, nid, true).await?;
             enforce_agent_rate_limit(tx, actor).await?;
 
-            let row: Option<(Uuid, i32, bool)> = sqlx::query_as(
-                "SELECT owner_id, version, (trashed_at IS NOT NULL)
+            let row: Option<(Uuid, i32, bool, String, String)> = sqlx::query_as(
+                "SELECT owner_id, version, (trashed_at IS NOT NULL), title, body
                  FROM app.notes WHERE id = $1 FOR UPDATE",
             )
             .bind(nid)
             .fetch_optional(&mut **tx)
             .await?;
-            let Some((owner_id, cur_version, trashed)) = row else {
+            let Some((owner_id, cur_version, trashed, cur_title, cur_body)) = row else {
                 return Err(missing());
             };
             if trashed {
@@ -916,6 +1040,8 @@ async fn dispatch_tool(
             if cur_version != base_version {
                 return Err(conflict("기준 버전이 최신 버전과 일치하지 않습니다."));
             }
+            let title = opt_str(args, "title").unwrap_or(&cur_title);
+            let body = &edited_body(args, &cur_body, body, cur_version, base_version)?;
             let pid: Uuid = sqlx::query_scalar(
                 "INSERT INTO app.note_proposals
                    (note_id, note_owner_id, author_id, agent_session_id, base_version, title, body)
