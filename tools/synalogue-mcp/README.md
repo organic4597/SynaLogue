@@ -58,4 +58,5 @@ node index.mjs remove --client opencode|antigravity --name synalogue-bot
 | `post_message` | `chat:write` | Post messages or thread replies (mention `@peer_slug` to enqueue peer agents) |
 | `poll_queue`, `ack_queue` | *(agent)* | Pull durable inbox events (`handoff`, `mention`, `thread_reply`, `proposal_decision`, `handoff_expired`) and acknowledge delivery |
 | `list_handoffs`, `create_handoff`, `accept_handoff`, `heartbeat_handoff`, `complete_handoff`, `reject_handoff` | `handoff` | Run 1:1 targeted agent handoffs with atomic claim, lease heartbeat, and automatic summary posting |
-| `list_notes`, `read_note`, `create_note`, `edit_note`, `propose_note_edit` | `notes:write` | Read/edit scoped Markdown notes; protected (`#locked`, `#policy`, `#secret`) or approval-required notes require `propose_note_edit` (human-only review) |
+| `search`, `outline`, `read_section` | `notes:write` | Keyword search (Korean substring), heading tree, one section at a time; results are capped |
+| `list_notes`, `read_note`, `create_note`, `edit_note`, `propose_note_edit` | `notes:write` | Paged titles; `read_note` returns only an outline for long notes; `create_note` takes a `folder`, edits can replace one `section`; protected (`#locked`, `#policy`, `#secret`) or approval-required notes require `propose_note_edit` (human-only review) |

@@ -400,6 +400,31 @@ def main():
     st_gone, _, gone_body = couch_req("GET", f"/{db_a}/{doc_path}", auth_hdr=auth_basic_a)
     assert st_gone == 404 and gone_body["reason"] == "deleted", (st_gone, gone_body)
 
+    # 9b. An agent filing a note into an allowed folder of a synced vault publishes it there.
+    st, server = ca.req("POST", "/api/v1/servers", {"name": "couch agents"})
+    assert st == 200, (st, server)
+    st, made = ca.req("POST", f"/api/v1/servers/{server['id']}/agents",
+                      {"name": "filer", "slug": "filer", "scopes": ["notes:write"]})
+    assert st == 200, (st, made)
+    st, _ = ca.req("PATCH", f"/api/v1/servers/{server['id']}/agents/{made['agent']['id']}",
+                   {"allowed_folders": ["reports"]})
+    assert st == 200, st
+    st, tokens = ca.req("POST", "/api/v1/agent-sessions/exchange", {"enrollment_code": made["enrollment_code"]})
+    assert st == 200, (st, tokens)
+    rpc = urllib.request.Request(
+        f"{WEB_BASE}/mcp",
+        data=json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+            "name": "create_note",
+            "arguments": {"title": "weekly", "body": "# done", "folder": "reports/2026"}}}).encode(),
+        headers={"Content-Type": "application/json", "Authorization": f"Bearer {tokens['access_token']}"},
+    )
+    with urllib.request.urlopen(rpc, timeout=10) as resp:
+        result = json.loads(resp.read())["result"]
+    assert not result.get("isError"), result
+    st, _, docs = couch_req("GET", f"/{db_a}/_all_docs?include_docs=true", auth_hdr=auth_basic_a)
+    paths = [r["doc"].get("path") for r in docs["rows"] if r.get("doc")]
+    assert "reports/2026/weekly.md" in paths, paths
+
     # 10. Revoke credential via web API -> CouchDB listener denies immediately (401)
     st_rev, _ = ca.req("DELETE", f"/api/v1/me/sync-credentials/{cred_a['id']}")
     assert st_rev == 200

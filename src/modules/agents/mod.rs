@@ -7,6 +7,7 @@ use axum::routing::{get, patch, post};
 
 use crate::platform::App;
 
+mod documents;
 pub(crate) mod handoffs;
 pub(crate) mod mcp;
 pub(crate) mod oauth;

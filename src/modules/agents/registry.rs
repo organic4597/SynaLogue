@@ -66,6 +66,8 @@ pub(super) struct UpdateAgentIn {
     #[serde(default)]
     allowed_note_ids: Option<Vec<Uuid>>,
     #[serde(default)]
+    allowed_folders: Option<Vec<String>>,
+    #[serde(default)]
     status: Option<String>,
 }
 
@@ -344,6 +346,7 @@ pub(super) async fn list_server_agents(
                'scopes', s.scopes,
                'allowed_project_ids', s.allowed_project_ids,
                'allowed_note_ids', s.allowed_note_ids,
+               'allowed_folders', CASE WHEN s.owner_user_id = $2 THEN s.allowed_folders END,
                'status', s.status,
                'last_seen_at', s.last_seen_at,
                'created_at', s.created_at,
@@ -630,6 +633,26 @@ pub(super) async fn update_agent(
     };
     let next_projects = x.allowed_project_ids.unwrap_or(cur_projects);
     let next_notes = x.allowed_note_ids.unwrap_or(cur_notes);
+    let folders = match x.allowed_folders {
+        Some(list) => {
+            // Folders are the owner's documents: a server admin cannot open them up.
+            if owner_user_id != uid {
+                return Err(forbidden());
+            }
+            if list.len() > 50 {
+                return Err(bad("허용 폴더는 50개까지 지정할 수 있습니다."));
+            }
+            let mut out: Vec<String> = Vec::new();
+            for raw in &list {
+                let folder = super::documents::clean_folder(raw)?;
+                if !out.contains(&folder) {
+                    out.push(folder);
+                }
+            }
+            Some(out)
+        }
+        None => None,
+    };
     let next_status = match x.status {
         Some(st) => match st.trim() {
             "online" | "busy" | "offline" => st.trim().to_string(),
@@ -641,7 +664,8 @@ pub(super) async fn update_agent(
     sqlx::query(
         "UPDATE app.agent_sessions
          SET name = $3, role = $4, origin_label = $5, wake_policy = $6,
-             scopes = $7, allowed_project_ids = $8, allowed_note_ids = $9, status = $10
+             scopes = $7, allowed_project_ids = $8, allowed_note_ids = $9, status = $10,
+             allowed_folders = COALESCE($11, allowed_folders)
          WHERE id = $1 AND server_id = $2",
     )
     .bind(aid)
@@ -654,6 +678,7 @@ pub(super) async fn update_agent(
     .bind(&next_projects)
     .bind(&next_notes)
     .bind(&next_status)
+    .bind(&folders)
     .execute(&mut *tx)
     .await?;
 
@@ -881,6 +906,7 @@ pub(super) async fn list_my_agents(
                'scopes', s.scopes,
                'allowed_project_ids', s.allowed_project_ids,
                'allowed_note_ids', s.allowed_note_ids,
+               'allowed_folders', s.allowed_folders,
                'status', s.status,
                'last_seen_at', s.last_seen_at,
                'created_at', s.created_at,
@@ -1036,29 +1062,10 @@ pub(crate) async fn enforce_agent_note_scope(
         return Ok(());
     };
     require_note_scope(agent)?;
-    if agent.allowed_note_ids.contains(&note_id) {
-        return Ok(());
-    }
-    // Allow notes created by this agent (recorded in note_versions.agent_session_id)
-    // or explicitly shared to owner (owner_id <> actor.user_id)
-    let allowed: bool = sqlx::query_scalar(
-        "SELECT EXISTS (
-           SELECT 1 FROM app.notes n
-           WHERE n.id = $1
-             AND (
-               n.owner_id <> $2
-               OR EXISTS (
-                 SELECT 1 FROM app.note_versions v
-                 WHERE v.note_id = n.id AND v.agent_session_id = $3
-               )
-             )
-         )",
-    )
-    .bind(note_id)
-    .bind(actor.user_id)
-    .bind(agent.session_id)
-    .fetch_one(&mut **tx)
-    .await?;
+    let allowed: bool = sqlx::query_scalar("SELECT app.agent_can_see_note($1)")
+        .bind(note_id)
+        .fetch_one(&mut **tx)
+        .await?;
     if !allowed {
         return Err(forbidden());
     }

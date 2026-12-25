@@ -30,6 +30,8 @@ export interface ServerAgent {
   scopes: string[];
   allowed_project_ids: string[] | null;
   allowed_note_ids: string[];
+  /** Only for your own agents. */
+  allowed_folders?: string[] | null;
   status: 'online' | 'busy' | 'offline';
   last_seen_at: string | null;
   pending_queue: number;
@@ -49,6 +51,17 @@ const ALL_SCOPES: Array<{ id: string; label: string }> = [
   { id: 'handoff', label: '1:1 작업 인계' },
   { id: 'notes:write', label: '지정 문서 편집·제안' },
 ];
+
+/** Every folder that holds one of my own notes, from their vault paths. */
+function folderPaths(notes: Array<{ owner: boolean; vault_path?: string | null }>): string[] {
+  const out = new Set<string>();
+  for (const note of notes) {
+    if (!note.owner || !note.vault_path) continue;
+    const parts = note.vault_path.split('/').slice(0, -1);
+    for (let i = 1; i <= parts.length; i++) out.add(parts.slice(0, i).join('/'));
+  }
+  return [...out].sort((a, b) => a.localeCompare(b, 'ko'));
+}
 
 const WAKE_LABELS: Record<ServerAgent['wake_policy'], string> = {
   manual: '수동 폴링',
@@ -101,6 +114,8 @@ export function ServerAgentsPanel({
   const [editOrigin, setEditOrigin] = useState('');
   const [editWake, setEditWake] = useState<ServerAgent['wake_policy']>('handoff_only');
   const [editScopes, setEditScopes] = useState<string[]>([]);
+  const [editFolders, setEditFolders] = useState<string[]>([]);
+  const [folders, setFolders] = useState<string[]>([]);
 
   // null: closed. An id preselects that agent in the dialog.
   const [connecting, setConnecting] = useState<{ agentId?: string } | null>(null);
@@ -205,7 +220,11 @@ export function ServerAgentsPanel({
     setEditOrigin(ag.origin_label);
     setEditWake(ag.wake_policy);
     setEditScopes(ag.scopes);
+    setEditFolders(ag.allowed_folders ?? []);
     setError('');
+    api<Array<{ owner: boolean; vault_path?: string | null }>>('/notes?summary=1')
+      .then((notes) => setFolders(folderPaths(notes)))
+      .catch(() => setError('문서 폴더 목록을 불러오지 못했습니다.'));
   }
 
   async function saveEdit(e: FormEvent, ag: ServerAgent) {
@@ -221,6 +240,7 @@ export function ServerAgentsPanel({
         origin_label: editOrigin.trim() || 'local',
         wake_policy: editWake,
         scopes: editScopes,
+        allowed_folders: editFolders,
       });
       setEditingId(null);
       setNotice(`@${ag.slug} 설정을 저장했습니다.`);
@@ -381,6 +401,33 @@ export function ServerAgentsPanel({
                       </label>
                     ))}
                   </div>
+                  <fieldset className="agent-folders">
+                    <legend>허용 문서 폴더</legend>
+                    <small className="muted">
+                      새 문서도 자동으로 포함됩니다. 일반 문서는 바로 만들고 고치며, 승인
+                      필요·#locked·#policy·#secret 문서는 제안만 할 수 있습니다. 폴더 이름을 바꾸면
+                      다시 지정해야 합니다.
+                    </small>
+                    {[...new Set([...folders, ...editFolders])].map((folder) => (
+                      <label key={folder} className="row agent-check-label">
+                        <input
+                          type="checkbox"
+                          checked={editFolders.includes(folder)}
+                          onChange={() =>
+                            setEditFolders((prev) =>
+                              prev.includes(folder)
+                                ? prev.filter((x) => x !== folder)
+                                : [...prev, folder],
+                            )
+                          }
+                        />
+                        <span>{folder}</span>
+                      </label>
+                    ))}
+                    {folders.length === 0 && editFolders.length === 0 && (
+                      <small className="muted">문서함에 폴더가 아직 없습니다.</small>
+                    )}
+                  </fieldset>
                   <div className="row" style={{ justifyContent: 'flex-end' }}>
                     <button type="button" className="ghost" onClick={() => setEditingId(null)}>
                       <X size={13} aria-hidden="true" /> 취소
