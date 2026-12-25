@@ -31,6 +31,8 @@ pub(super) struct UpdateSettingsIn {
 
 #[derive(Deserialize)]
 pub(super) struct CreateAgentIn {
+    #[serde(default)]
+    connection_lifetime_days: Option<i32>,
     name: String,
     slug: String,
     #[serde(default)]
@@ -65,6 +67,19 @@ pub(super) struct UpdateAgentIn {
     allowed_note_ids: Option<Vec<Uuid>>,
     #[serde(default)]
     status: Option<String>,
+}
+
+pub(crate) const LIFETIME_DAYS: &[i32] = &[30, 90, 180, 365, 0];
+
+/// How long a new connection lasts; 0 means until disconnected.
+pub(crate) fn connection_lifetime(days: Option<i32>) -> Result<i32, Error> {
+    let days = days.unwrap_or(30);
+    if !LIFETIME_DAYS.contains(&days) {
+        return Err(bad(
+            "연결 기한은 30·90·180·365일 또는 무제한(0)이어야 합니다.",
+        ));
+    }
+    Ok(days)
 }
 
 pub(crate) fn gen_secret(prefix: &str) -> String {
@@ -163,17 +178,19 @@ pub(crate) async fn issue_enrollment_code(
     agent_session_id: Uuid,
     user_id: Uuid,
     scopes: &[String],
+    lifetime_days: i32,
 ) -> Result<String, Error> {
     let code = gen_secret("syna_enr_");
     sqlx::query(
         "INSERT INTO app.agent_auth_codes
-           (kind, code_hash, agent_session_id, user_id, scopes, expires_at)
-         VALUES ('enrollment', $1, $2, $3, $4, now() + interval '10 minutes')",
+           (kind, code_hash, agent_session_id, user_id, scopes, expires_at, lifetime_days)
+         VALUES ('enrollment', $1, $2, $3, $4, now() + interval '10 minutes', $5)",
     )
     .bind(digest(&code))
     .bind(agent_session_id)
     .bind(user_id)
     .bind(scopes)
+    .bind(lifetime_days)
     .execute(&mut **tx)
     .await?;
     Ok(code)
@@ -332,6 +349,18 @@ pub(super) async fn list_server_agents(
                'created_at', s.created_at,
                'revoked_at', s.revoked_at,
                'mine', (s.owner_user_id = $2),
+               'connection', CASE WHEN s.owner_user_id = $2 THEN (
+                 SELECT jsonb_build_object(
+                   'id', t.family_id,
+                   'lifetime_days', t.lifetime_days,
+                   'expires_at', CASE WHEN t.lifetime_days = 0 THEN NULL ELSE t.refresh_expires_at END,
+                   'expired', t.refresh_expires_at <= now()
+                 )
+                 FROM app.agent_tokens t
+                 WHERE t.agent_session_id = s.id AND t.rotated_at IS NULL AND t.revoked_at IS NULL
+                 ORDER BY t.created_at DESC, t.id DESC
+                 LIMIT 1
+               ) END,
                'pending_queue_count', (
                  SELECT count(*) FROM app.agent_inbox_events q
                  WHERE q.agent_session_id = s.id AND q.acked_at IS NULL AND q.expires_at > now()
@@ -391,6 +420,8 @@ pub(super) async fn create_agent(
         Some(sc) => validate_scopes(&sc)?,
         None => ALLOWED_SCOPES.iter().map(|s| (*s).to_string()).collect(),
     };
+
+    let lifetime = connection_lifetime(x.connection_lifetime_days)?;
 
     // Serialize per-(server, user) agent quota checks without requiring owner-only UPDATE RLS on team_servers
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text || ':' || $2::text, 0))")
@@ -468,7 +499,7 @@ pub(super) async fn create_agent(
     .fetch_one(&mut *tx)
     .await?;
 
-    let enrollment_code = issue_enrollment_code(&mut tx, agent_id, uid, &scopes).await?;
+    let enrollment_code = issue_enrollment_code(&mut tx, agent_id, uid, &scopes, lifetime).await?;
     let instance_id: Option<Uuid> = sqlx::query_scalar("SELECT app.server_instance_id()")
         .fetch_one(&mut *tx)
         .await?;
@@ -712,11 +743,19 @@ pub(super) async fn revoke_agent(
     Ok(Json(json!({ "revoked": true, "id": aid })))
 }
 
+#[derive(Deserialize)]
+pub(super) struct RotateIn {
+    #[serde(default)]
+    connection_lifetime_days: Option<i32>,
+}
+
 pub(super) async fn rotate_agent_enrollment(
     State(a): State<App>,
     h: HeaderMap,
     Path((sid, aid)): Path<(Uuid, Uuid)>,
+    body: Option<Json<RotateIn>>,
 ) -> Result<Json<Value>, Error> {
+    let lifetime = connection_lifetime(body.and_then(|Json(x)| x.connection_lifetime_days))?;
     let (mut tx, uid) = auth(&a, &h).await?;
     let _is_server_owner = ensure_server_member(&mut tx, sid, uid).await?;
     let row: Option<(Uuid, Vec<String>, bool)> = sqlx::query_as(
@@ -751,7 +790,7 @@ pub(super) async fn rotate_agent_enrollment(
         .execute(&mut *tx)
         .await?;
 
-    let enrollment_code = issue_enrollment_code(&mut tx, aid, uid, &scopes).await?;
+    let enrollment_code = issue_enrollment_code(&mut tx, aid, uid, &scopes, lifetime).await?;
     sqlx::query("INSERT INTO app.audit_logs (actor_id, action, target_id) VALUES ($1, $2, $3)")
         .bind(uid)
         .bind("agent.rotate")
