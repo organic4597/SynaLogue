@@ -165,7 +165,7 @@ test('새 그룹 대화 폼은 닫을 때 초기화되고 차단 관리는 친�
   await expect(page.getByText('해제 후 다시 대화하려면 친구 요청을 다시 보내야 합니다.')).toBeVisible();
 });
 
-test('대화 목록 메타·미리보기 말줄임·Ctrl+Enter 전송·나간 그룹 상태가 일관된다', async ({ page }) => {
+test('대화 목록 메타·미리보기 말줄임·Enter 전송·나간 그룹 상태가 일관된다', async ({ page }) => {
   const username = tag();
   const friendName = tag();
   await signup(page.request, username, '대화 테스터');
@@ -204,9 +204,11 @@ test('대화 목록 메타·미리보기 말줄임·Ctrl+Enter 전송·나간 �
     .click();
   const textarea = page.getByRole('textbox', { name: '메시지 입력' });
   await expect(textarea).toBeVisible();
-  await expect(page.getByText(/Ctrl\+Enter 전송/)).toBeVisible();
+  await expect(page.getByText(/Enter 전송 · Ctrl\/Shift\+Enter 줄바꿈/)).toBeVisible();
   await textarea.fill('단축키 전송 테스트');
-  await textarea.press('Control+Enter');
+  // 대화를 다 불러오기 전의 Enter는 전송하지 않는다.
+  await expect(page.getByRole('button', { name: '전송', exact: true })).toBeEnabled();
+  await textarea.press('Enter');
   await expect(page.getByText('단축키 전송 테스트')).toBeVisible();
   await expect(textarea).toHaveValue('');
 
