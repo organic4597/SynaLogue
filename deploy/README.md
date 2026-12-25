@@ -1,8 +1,9 @@
 # SynaLogue production deployment
 
 This directory contains the service units and configuration examples for the
-production host (`192.168.1.101`). Build, test, and package on
-`192.168.1.168`; install the released artifact on 101 without rebuilding it.
+production host (`192.168.1.101`). Develop and test on `192.168.1.168`; GitHub
+CI builds the release package from the tested `main` commit; 101 installs that
+artifact without rebuilding it.
 
 The app binds to loopback only. Public access is provided by the existing
 Cloudflare Tunnel route:
@@ -32,19 +33,15 @@ match that browser origin so WebSocket upgrades are accepted, and
 `SYNALOGUE_COOKIE_SECURE=1` is required. OAuth is disabled by leaving all OAuth
 variables unset. `synalogue.service` also explicitly unsets them.
 
-## Release build on 168
+## Release build
 
-Run the full isolated test suite on a clean checkout of the release commit,
-then package that same commit:
-
-```sh
-scripts/package-release.sh v0.1.0 /tmp/opencode/synalogue-v0.1.0
-```
-
-The output directory contains a Linux x86-64 tarball, its SHA-256 checksum,
-and `BUILD-PROVENANCE.txt`. Publish all three as GitHub Release assets. The
-tarball includes the binary, `web/dist`, migrations, backup/retention scripts,
-these deployment files, and an internal checksum manifest.
+The `Release` workflow (`.github/workflows/release.yml`) is dispatched on
+`main` with the version and the full commit hash; see `CONTRIBUTING.md`. It
+refuses unless that commit is the head of `main`, CI passed for it on `main`,
+and the tag is unused. It runs `scripts/package-release.sh`, checks that the
+binary links on Debian 13, and publishes the tarball, `SHA256SUMS` and
+`BUILD-PROVENANCE.txt` under an annotated tag. Pull requests that change the
+packaging run the build without publishing.
 
 ## First install on 101
 
@@ -135,43 +132,54 @@ journalctl -u synalogue -b --no-pager
 
 ## Update and rollback
 
-Extract a new release into `releases/<version>` and verify its checksum and
-`BUILD-PROVENANCE.txt`. Keep the previous release directory. There is no
-automatic migration runner and no applied-migration table: compare
-`migrations/` with the previous release and apply each new file yourself.
+Run as root on 101 (`python3 -I` keeps the download directory off the import
+path):
 
-When the release adds migrations:
+```sh
+python3 -I /home1/synalogue/current/scripts/deploy.py vX.Y.Z --dry-run
+python3 -I /home1/synalogue/current/scripts/deploy.py vX.Y.Z
+```
 
-1. Take a dedicated pre-update dump. Do not rely on `scripts/backup.py` here:
-   it does nothing when a set already exists for the same UTC date, and the
-   daily timer later replaces the only retained set.
+The installed release's script deploys the next one. If the installed release
+has no `scripts/deploy.py` yet, copy the script from a checkout of `main` into
+an empty root-only directory and run it from there.
 
-   ```sh
-   findmnt --target /srv/nas/wd-1tb   # confirm the backup disk is mounted
-   dir=/srv/nas/wd-1tb/service-backups/synalogue-pre-<version>
-   install -d -m 0700 "$dir"
-   (umask 077; docker exec -u postgres synalogue-postgres \
-     pg_dump -Fc -d synalogue > "$dir/synalogue.dump")
-   docker exec -i -u postgres synalogue-postgres \
-     pg_restore --list < "$dir/synalogue.dump" > /dev/null
-   ```
+In order, the script:
 
-2. Stop `synalogue.service`.
-3. Apply each new migration in order, one transaction per file, stopping at the
-   first error:
+1. checks the host, the WD mount and free space, and takes a lock;
+2. creates a new backup set, even if today already has one;
+3. restores that dump into a temporary database, compares RLS flags, policies
+   and per-table row counts and digests with the dump's snapshot, and drops it;
+4. downloads the release and checks asset digests, `SHA256SUMS`, provenance,
+   that the tag's commit is on `main` and passed CI there, and every file in the
+   package;
+5. with `--dry-run`, stops here (the new backup set stays, nothing is removed);
+6. installs `releases/<version>` (`root:synalogue`, 0750/0640);
+7. stops with exit code 3 if there are new migrations, or if a released one was
+   changed or removed;
+8. repoints `current`, restarts, and checks the service, local and public URLs
+   and the log;
+9. on failure repoints to the previous release and restarts (code only);
+10. on success removes older `synalogue-backup-v1-*` sets. Other files in the
+    backup directory are never touched.
 
-   ```sh
-   docker exec -i -u postgres synalogue-postgres \
-     psql -X -v ON_ERROR_STOP=1 --single-transaction -d synalogue \
-     -c 'SET ROLE synalogue_owner' -f - < migrations/<file>.sql
-   ```
+Changed unit files are only reported; install them by hand. Keep previous
+release directories.
 
-4. Atomically repoint `current` and start `synalogue.service`.
+### Migrations
 
-A release without migrations only needs the repoint and a restart.
+Database changes are forward-only and there is no applied-migration table.
+When the script stops, a person reads the new files and the release notes and
+decides. Then rerun with exactly the listed files:
 
-To roll back code, repoint `current` to the previous directory and restart the
-service. Database changes are forward-only; do not restore a backup
+```sh
+... deploy.py vX.Y.Z --apply-migrations 0036_a.sql,0037_b.sql
+```
+
+The service is stopped, each file runs in one transaction as
+`synalogue_owner`, then the switch happens. If a later step fails the code is
+rolled back but the database is not; after fixing the cause, rerun with
+`--migrations-already-applied` naming the same files. Do not restore a backup
 automatically during a code rollback.
 
 ### v0.11.1

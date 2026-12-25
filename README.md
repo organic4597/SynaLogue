@@ -49,7 +49,8 @@ Docker와 Bash 4 이상이 있는 개발 환경에서 실행합니다. 모든 �
 
 ## 릴리스와 운영 배포
 
-- `scripts/package-release.sh vX.Y.Z OUTPUT_DIRECTORY`: 168에서 검증한 깨끗한 커밋으로 Linux x86-64 릴리스 tarball, 체크섬, 빌드 출처 파일을 만듭니다.
+- `.github/workflows/release.yml`: 시험을 통과한 `main` 커밋에서 `scripts/package-release.sh`로 Linux x86-64 tarball, 체크섬, 빌드 출처를 만들어 GitHub Release로 게시합니다. 수동 실행만 가능합니다.
+- `scripts/deploy.py vX.Y.Z`: 101에서 백업·복원 검증 후 게시된 릴리스를 설치·전환하고, 실패하면 코드를 되돌립니다.
 - [운영 배포 절차](deploy/README.md): 101의 전용 서비스 사용자, 루프백 포트, PostgreSQL, 비밀 파일, systemd, 백업과 롤백 방법을 설명합니다.
 
 운영 앱은 `127.0.0.1:39743`에만 바인딩하고, 기존 Cloudflare Tunnel을 통해 `https://synalogue.pyochang.online`으로 공개합니다. `SYNALOGUE_PUBLIC_ORIGIN`으로 WebSocket Origin을 검증하고 `Secure` 쿠키를 사용합니다. OAuth 환경변수는 설정하지 않습니다.

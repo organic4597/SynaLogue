@@ -10,18 +10,20 @@ on:
 permissions:
   contents: read
 
+# A run on main is what a release is built from: never cancel or replace it.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.ref }}-${{ github.ref == 'refs/heads/main' && github.sha || '' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  test:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
+  static:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       # actions/checkout@v4 initializes a SHA-1 repository, but this
       # repository uses Git's SHA-256 object format. Clone natively instead.
-      - name: Check out triggering commit
+      - &checkout
+        name: Check out triggering commit
         run: |
           git clone --no-tags "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$GITHUB_WORKSPACE"
           cd "$GITHUB_WORKSPACE"
@@ -30,20 +32,10 @@ jobs:
           git fetch --no-tags origin "$GITHUB_REF"
           git checkout --detach "$GITHUB_SHA"
           git rev-parse HEAD
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-      - uses: dtolnay/rust-toolchain@1.100.1
+      - &rust
+        uses: dtolnay/rust-toolchain@1.100.1
         with:
           components: rustfmt, clippy
-      - name: Install web dependencies
-        working-directory: web
-        run: npm ci --no-audit --no-fund
-      - name: Install Playwright Chromium
-        working-directory: web
-        run: npx playwright install --with-deps chromium
       - name: Shell syntax
         run: bash -n tests/*.sh && sh -n deploy/pg_dump deploy/pg_restore && bash -n scripts/package-release.sh
       - name: Rust format
@@ -52,6 +44,34 @@ jobs:
         run: cargo clippy --workspace --locked
       - name: Rust tests
         run: cargo test --workspace --locked
+
+  livesync:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - *checkout
+      - *rust
+      - name: Build server
+        run: cargo build --locked
+      - name: LiveSync codec, projection queue, and edit lease coordination
+        run: bash tests/livesync-coordination.sh
+
+  contracts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - *checkout
+      - &node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - *rust
+      - name: Build server and web bundle
+        run: |
+          cargo build --locked
+          cd web && npm ci --no-audit --no-fund && npm run build
       - name: Note byte-limit regression
         run: bash tests/note-limits.sh
       - name: Vault file/folder byte contract
@@ -62,8 +82,6 @@ jobs:
         run: bash tests/couch-store.sh
       - name: CouchDB protocol HTTP adapter
         run: bash tests/couchdb-http.sh
-      - name: LiveSync codec, projection queue, and edit lease coordination
-        run: bash tests/livesync-coordination.sh
       - name: Vault entry lifecycle (move, cycle, concurrent rename, trash/restore/30d retention)
         run: bash tests/entry-lifecycle.sh
       - name: LiveSync read-only preflight inventory and resumable verified importer
@@ -76,8 +94,8 @@ jobs:
         run: bash tests/postgres.sh
       - name: Deployment bootstrap and retention role tests
         run: bash tests/deploy.sh
-      - name: Web, API, browser, and isolated restore tests
-        run: bash tests/web.sh
+      - name: Release deploy script tests
+        run: python3 tests/deploy-release.py
       - name: Direct SQL hardening tests
         run: bash tests/hardening.sh
       - name: Retention tests
@@ -89,3 +107,40 @@ jobs:
       - name: Performance summary
         if: always()
         run: grep -E '===|^[0-9]+(\.[0-9]+)? ms|PASS|FAIL' /tmp/synalogue-perf.log | tail -80 || true
+
+  # Each shard has its own server and database, so it stays at one worker and
+  # ends with its own isolated restore check, which needs a team file: with 3
+  # shards one of them has none and fails.
+  web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - *checkout
+      - *node
+      - *rust
+      - name: Install web dependencies
+        working-directory: web
+        run: npm ci --no-audit --no-fund
+      - name: Install Playwright Chromium
+        working-directory: web
+        run: npx playwright install --with-deps chromium
+      - name: Web, API, browser, and isolated restore tests
+        run: bash tests/web.sh --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+
+  # The one required status check. It must not be skipped: a skipped required
+  # check counts as passing.
+  test:
+    if: always()
+    needs: [static, livesync, contracts, web]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require every job to have succeeded
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$NEEDS"
+          jq -e 'length == 4 and all(.[]; .result == "success")' <<<"$NEEDS" >/dev/null
