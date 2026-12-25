@@ -89,6 +89,7 @@ for required in \
     synalogue/docs/architecture.md \
     synalogue/tools/synalogue-mcp/index.mjs \
     synalogue/tools/synalogue-mcp/README.md \
+    synalogue/tools/synalogue-mcp/skills/synalogue/SKILL.md \
     synalogue/BUILD-PROVENANCE.txt \
     synalogue/SHA256SUMS
 do

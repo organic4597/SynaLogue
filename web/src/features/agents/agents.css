@@ -262,3 +262,38 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.agent-connect-guide,
+.agent-connect-guide > * {
+  min-width: 0;
+}
+
+.agent-connect-guide .stack {
+  gap: 6px;
+}
+
+.agent-connect-guide select {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.agent-download {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--syna-border, var(--border));
+  border-radius: var(--radius-sm, 8px);
+}
+
+.agent-hash,
+.agent-connect-guide p,
+.agent-connect-guide p code {
+  overflow-wrap: anywhere;
+}
+
+.agent-connect-guide summary {
+  min-height: 32px;
+  cursor: pointer;
+}

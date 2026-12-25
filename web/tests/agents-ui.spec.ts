@@ -167,8 +167,8 @@ test('서버 소유자가 아닌 일반 멤버도 사이드바 에이전트 화�
     const memberEnrollCode = (await secretBox.locator('code').innerText()).trim();
     expect(memberEnrollCode.startsWith('syna_enr_')).toBe(true);
 
-    // Verify 3-tab quick connect guide (MCP JSON / ChatGPT OAuth / curl)
-    await expect(secretBox.getByRole('button', { name: 'MCP 설정 JSON 복사' })).toBeVisible();
+    // Verify 3-tab quick connect guide (연결 명령 / ChatGPT OAuth / curl)
+    await expect(secretBox.getByRole('button', { name: '연결 명령 복사' })).toBeVisible();
     await secretBox.getByRole('button', { name: 'ChatGPT 원격 MCP (OAuth)' }).click();
     await expect(secretBox.getByRole('button', { name: 'MCP 주소 복사' })).toBeVisible();
 

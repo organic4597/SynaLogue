@@ -3,6 +3,7 @@ import { Bot, Check, Copy, KeyRound, Pencil, Plus, ShieldAlert, Trash2, X } from
 import { Badge } from '@astryxdesign/core/Badge';
 import { StatusDot } from '@astryxdesign/core/StatusDot';
 import { api } from '../../lib/api';
+import { AgentConnectGuide, ConnectCommand } from './AgentConnect';
 import './agents.css';
 
 export interface AgentSettings {
@@ -297,7 +298,7 @@ export function ServerAgentsPanel({
       setSlug('');
       setOriginLabel('');
       setNotice(
-        `에이전트 @${res.agent.slug}을 등록했습니다. 아래 연결 가이드를 복사해 바로 연결하세요.`,
+        `에이전트 @${res.agent.slug}을 등록했습니다. 아래 연결 명령을 복사해 바로 연결하세요.`,
       );
       await load();
       window.dispatchEvent(new Event('sync'));
@@ -409,26 +410,6 @@ export function ServerAgentsPanel({
   if (loading) {
     return <p className="muted">에이전트 정보를 불러오는 중…</p>;
   }
-
-  const stdioSnippet = issuedSecret
-    ? JSON.stringify(
-        {
-          mcpServers: {
-            [`synalogue-${issuedSecret.slug}`]: {
-              command: 'node',
-              args: ['/home1/synalogue/current/tools/synalogue-mcp/index.mjs'],
-              env: {
-                SYNALOGUE_URL: origin,
-                SYNALOGUE_ENROLLMENT_CODE: issuedSecret.code,
-                SYNALOGUE_TOKEN_FILE: `~/.config/synalogue-${issuedSecret.slug}.json`,
-              },
-            },
-          },
-        },
-        null,
-        2,
-      )
-    : '';
 
   const curlSnippet = issuedSecret
     ? `export SYNALOGUE_URL="${origin}"
@@ -774,7 +755,7 @@ curl -sS -X POST "$SYNALOGUE_URL/api/v1/agent-sessions/exchange" \\
               className={connectTab === 'stdio' ? 'selected' : 'ghost'}
               onClick={() => setConnectTab('stdio')}
             >
-              agy · Claude · Codex (MCP)
+              연결 명령
             </button>
             <button
               type="button"
@@ -792,17 +773,7 @@ curl -sS -X POST "$SYNALOGUE_URL/api/v1/agent-sessions/exchange" \\
             </button>
           </div>
 
-          {connectTab === 'stdio' && (
-            <div className="stack" style={{ gap: 6 }}>
-              <pre className="agent-snippet">{stdioSnippet}</pre>
-              <div className="row">
-                <button type="button" onClick={() => copyText('stdio', stdioSnippet)}>
-                  {copiedKey === 'stdio' ? <Check size={14} /> : <Copy size={14} />}
-                  {copiedKey === 'stdio' ? '설정 JSON 복사됨' : 'MCP 설정 JSON 복사'}
-                </button>
-              </div>
-            </div>
-          )}
+          {connectTab === 'stdio' && <ConnectCommand slug={issuedSecret.slug} />}
 
           {connectTab === 'oauth' && (
             <div className="stack" style={{ gap: 6 }}>
@@ -833,6 +804,8 @@ curl -sS -X POST "$SYNALOGUE_URL/api/v1/agent-sessions/exchange" \\
           )}
         </section>
       )}
+
+      <AgentConnectGuide agents={myAgents} />
 
       {/* Owner Policy Controls (full form in Server Settings; compact summary in member views) */}
       {mode === 'settings' ? (
@@ -923,14 +896,10 @@ curl -sS -X POST "$SYNALOGUE_URL/api/v1/agent-sessions/exchange" \\
       ) : (
         <div className="row agent-member-summary">
           <span className="muted">
-            원격 MCP 주소: <code>{`${origin}/mcp`}</code> · 계정당 최대 {quotaMax}개 · 분당 쓰기{' '}
+            계정당 최대 {quotaMax}개 · 분당 쓰기{' '}
             {settings?.rate_limit_per_min ?? 30}회
           </span>
           <div className="row" style={{ gap: 6 }}>
-            <button type="button" className="ghost" onClick={() => copyText('hdr-mcp', `${origin}/mcp`)}>
-              {copiedKey === 'hdr-mcp' ? <Check size={13} /> : <Copy size={13} />}
-              {copiedKey === 'hdr-mcp' ? '복사됨' : 'MCP 주소 복사'}
-            </button>
             <Badge
               variant={settings?.kill_switch ? 'error' : 'success'}
               label={settings?.kill_switch ? '긴급 중지됨' : `내 등록 ${myActiveCount} / ${quotaMax}`}
