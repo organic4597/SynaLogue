@@ -20,7 +20,7 @@ test('소통 메뉴를 펼쳐 친구·대화로 이동하고 새로고침해도 
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto(`${BASE}/#홈`);
   const nav = page.getByRole('navigation', { name: '작업 공간' });
-  const toggle = nav.getByRole('button', { name: '소통 하위 메뉴' });
+  const toggle = nav.getByRole('button', { name: '소통', exact: true });
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   await toggle.focus();
   await page.keyboard.press('Enter');

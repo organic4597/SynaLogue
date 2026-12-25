@@ -36,8 +36,9 @@ test("서버 레일에서 서버를 바꾸면 옆 트레이의 채널도 바뀐�
   for (const route of ['홈','알림함']) {
     await expect(page.locator(`aside a[href="#${route}"]:visible`)).toHaveCount(1);
   }
-  // 소통은 레일 아이콘과 작업 공간의 드롭다운 두 곳에 둔다.
-  await expect(page.locator('aside a[href="#소통/대화"]:visible')).toHaveCount(2);
+  // 소통은 레일 아이콘과 작업 공간의 드롭다운 행 두 곳에 둔다.
+  await expect(page.locator('aside a[href="#소통/대화"]:visible')).toHaveCount(1);
+  await expect(page.getByRole('button', { name: '소통', exact: true })).toBeVisible();
   await expect(page.locator('main a[href="#문서"]')).toHaveCount(1);
   await page.keyboard.press('Control+k');
   const quick = page.getByRole('searchbox',{name:'빠른 이동 검색'});

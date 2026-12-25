@@ -226,6 +226,10 @@ function writeStoredDrafts(userId: string, drafts: Record<string, string>) {
 // 읽던 위치. 화면을 옮겼다 돌아와도 남도록 컴포넌트 밖에 두며 새로고침하면 사라진다.
 const readingPositions = new Map<string, { seq: number; offset: number; lastSeq: number }>();
 
+function TrayOrInline({ inline, children }: { inline: boolean; children: React.ReactNode }) {
+  return inline ? <>{children}</> : <ContextTray>{children}</ContextTray>;
+}
+
 export default function Social({ me }: { me: Me }) {
   const [tab, setTab] = useState<Tab>(tabFromHash);
   // 탭을 바꾸면 주소도 함께 바꿔 새로고침과 뒤로 가기가 같은 화면을 연다.
@@ -1132,10 +1136,13 @@ export default function Social({ me }: { me: Me }) {
     setter(list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
   };
 
-  const { closeMobileDrawer } = useWorkspaceShell();
+  const { closeMobileDrawer, sidebarCollapsed, traySlot } = useWorkspaceShell();
+  // 접힌 사이드바와 좁은 화면에는 트레이가 안 보이므로, 고른 대화가 없으면 목록을 본문에 둔다.
+  const trayHidden = !traySlot || (sidebarCollapsed && !traySlot.closest('.mobile-drawer'));
+  const inlineList = trayHidden && !selectedConvId && tab === 'conversations';
   return (
     <div className="social-workspace" aria-label="소셜 및 대화">
-      <ContextTray>
+      <TrayOrInline inline={inlineList}>
       <aside className="stack" aria-label="소셜 탐색">
         <div className="row" role="tablist" aria-label="소셜 메뉴">
           <button
@@ -1250,7 +1257,7 @@ export default function Social({ me }: { me: Me }) {
         )}
 
       </aside>
-      </ContextTray>
+      </TrayOrInline>
 
       <section className="social-detail stack" aria-label="상세 영역">
         {error && (

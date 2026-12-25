@@ -29,7 +29,7 @@ test('작업 공간 제목으로 목록을 접고 펼치며 새로고침해도 �
   await page.keyboard.press('Enter');
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   await expect(search).toBeHidden();
-  await expect(nav.getByRole('button', { name: '소통 하위 메뉴' })).toBeHidden();
+  await expect(nav.getByRole('button', { name: '소통', exact: true })).toBeHidden();
   await expect(toggle).toContainText('문서');
   await expect(nav.getByRole('link', { name: '설정', exact: true })).toBeVisible();
 
