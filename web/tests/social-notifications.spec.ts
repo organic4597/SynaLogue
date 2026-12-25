@@ -209,7 +209,7 @@ test('대화 목록 메타·미리보기 말줄임·Enter 전송·나간 그룹 
   // 대화를 다 불러오기 전의 Enter는 전송하지 않는다.
   await expect(page.getByRole('button', { name: '전송', exact: true })).toBeEnabled();
   await textarea.press('Enter');
-  await expect(page.getByText('단축키 전송 테스트')).toBeVisible();
+  await expect(page.getByLabel('메시지 목록').getByText('단축키 전송 테스트')).toBeVisible();
   await expect(textarea).toHaveValue('');
 
   await page.request.post(`${API}/social/conversations/${group.conversation.id}/leave`, {
