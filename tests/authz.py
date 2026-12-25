@@ -6,6 +6,7 @@ import hashlib
 import json
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -214,11 +215,11 @@ def scope_grant():
         check(f"R-07 read-only token cannot {action} handoff", status == 403, (status, p))
     worker, _ = oauth_token(t.owner, aid, ["chat:read", "handoff"])
     worker.ok("POST", hpath + "/accept")
-    status, p = narrow.call("POST", hpath + "/heartbeat", {})
-    check("R-01 read-only token cannot heartbeat", status == 403, (status, p))
     status, p = worker.call("POST", hpath + "/heartbeat", {})
     check("R-01 handoff token can heartbeat", status == 200, (status, p))
-
+    narrow, token = oauth_token(t.owner, aid, ["chat:read"])
+    status, p = narrow.call("POST", hpath + "/heartbeat", {})
+    check("R-01 read-only token cannot heartbeat", status == 403, (status, p))
     for path, key in (("/api/v1/agent-sessions/refresh", None), ("/oauth/token", "refresh_token")):
         body = {"refresh_token": token["refresh_token"]}
         if key:
@@ -452,6 +453,7 @@ def note_read_scope():
                             {"grant_type": "refresh_token", "refresh_token": token["refresh_token"]})
     blocked("narrowed token after refresh", Client(bearer=refreshed["access_token"]))
 
+    enrollment = t.owner.ok("POST", t.url(f"/agents/{aid}/rotate"))["enrollment_code"]  # consent cancelled it
     allowed("enrolled with notes:write", exchange(enrollment))
     allowed("consent for notes:write only", oauth_token(t.owner, aid, ["notes:write"])[0])
     # An agent registered without naming scopes gets the server default.
@@ -588,7 +590,73 @@ def connection_lifetime():
     check("L a new code disconnects", connection(t.owner, aid) is None)
 
 
-for section in (legacy_rows, scope_grant, queue_visibility, redirect_uris, handoff_cancel,
+def one_connection():
+    """One agent, one connection: a new consent disconnects the previous one, like a new code."""
+    t = Team("one")
+    aid, code = t.agent(t.owner, "solo", ["notes:write"])
+    enrolled = Client().ok("POST", "/api/v1/agent-sessions/exchange", {"enrollment_code": code})
+
+    def alive(tokens):
+        return Client(bearer=tokens["access_token"]).tool("list_notes")[0]
+
+    def refused(tokens):
+        status, _ = Client().call("POST", "/api/v1/agent-sessions/refresh",
+                                  {"refresh_token": tokens["refresh_token"]})
+        return not alive(tokens) and status == 401
+
+    first, first_tokens = oauth_token(t.owner, aid)
+    check("M2 consent disconnects the code connection", refused(enrolled))
+    check("M2 the new OAuth connection works", alive(first_tokens))
+    second, second_tokens = oauth_token(t.owner, aid)
+    check("M2 consent disconnects the previous OAuth connection", refused(first_tokens))
+    pending = t.owner.ok("POST", t.url(f"/agents/{aid}/rotate"))["enrollment_code"]
+    second, second_tokens = oauth_token(t.owner, aid)
+    check("M2 consent cancels a pending code", Client().call(
+        "POST", "/api/v1/agent-sessions/exchange", {"enrollment_code": pending})[0] == 401)
+    check("M2 one live connection", alive(second_tokens) and sql(
+        f"SELECT count(DISTINCT family_id) FROM app.agent_tokens WHERE agent_session_id='{aid}' "
+        "AND revoked_at IS NULL") == "1")
+
+
+def revoke_races_refresh():
+    """A refresh in flight must not leave a live token behind a revocation."""
+    t = Team("race")
+
+    def waiters(count):
+        for _ in range(100):
+            if int(sql("SELECT count(*) FROM pg_stat_activity WHERE wait_event_type='Lock'")) >= count:
+                return True
+            time.sleep(0.1)
+        return False
+
+    for slug, path in (("all", "/agents/revoke-all"), ("rot", None)):
+        aid, code = t.agent(t.owner, slug, ["notes:write"])
+        tokens = Client().ok("POST", "/api/v1/agent-sessions/exchange", {"enrollment_code": code})
+        holder = subprocess.Popen(["docker", "exec", "-i", DB, "psql", "-XqAt", "-U", "postgres"],
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        holder.stdin.write("BEGIN; SELECT 'held' FROM app.agent_tokens WHERE agent_session_id="
+                           f"'{aid}' FOR UPDATE;\n")
+        holder.stdin.flush()
+        assert holder.stdout.readline().strip() == "held"
+        result = {}
+        refresh = threading.Thread(target=lambda: result.update(refresh=Client().call(
+            "POST", "/api/v1/agent-sessions/refresh", {"refresh_token": tokens["refresh_token"]})))
+        revoke = threading.Thread(target=lambda: result.update(revoke=t.owner.call(
+            "POST", t.url(path or f"/agents/{aid}/rotate"), {})))
+        refresh.start()
+        ordered = waiters(1)
+        revoke.start()
+        ordered = waiters(2) and ordered
+        holder.communicate("COMMIT;\n", timeout=30)
+        refresh.join(30)
+        revoke.join(30)
+        check(f"L1 {slug}: both requests succeed in order",
+              ordered and result["refresh"][0] == 200 and result["revoke"][0] == 200, result)
+        check(f"L1 {slug}: no token survives the revocation", sql(
+            f"SELECT count(*) FROM app.agent_tokens WHERE agent_session_id='{aid}' AND revoked_at IS NULL") == "0")
+
+
+for section in (one_connection, revoke_races_refresh, legacy_rows, scope_grant, queue_visibility, redirect_uris, handoff_cancel,
                 deleted_account, deleted_attachments, note_read_scope, connection_lifetime):
     try:
         section()

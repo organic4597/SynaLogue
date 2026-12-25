@@ -31,6 +31,8 @@ interface Fake {
   revoked: boolean;
   codes: Set<string>;
   issued: string[];
+  agent: string;
+  seen: string[];
   expireAccess(): void;
   close(): Promise<void>;
 }
@@ -45,6 +47,8 @@ async function fakeServer(): Promise<Fake> {
     revoked: false,
     codes: new Set<string>(),
     issued: [] as string[],
+    agent: 'agent-a',
+    seen: [] as string[],
     expireAccess: () => {
       access = `expired-${randomUUID()}`;
     },
@@ -54,12 +58,20 @@ async function fakeServer(): Promise<Fake> {
     const refresh = `syna_rft_${randomUUID()}`;
     refreshTokens.set(refresh, false);
     fake.issued.push(access, refresh);
-    return { access_token: access, refresh_token: refresh, slug: 'bot', name: 'Bot' };
+    return {
+      access_token: access,
+      refresh_token: refresh,
+      agent_id: fake.agent,
+      server_id: 'server-a',
+      slug: 'bot',
+      name: 'Bot',
+    };
   };
   const server: Server = createServer((req, res) => {
     let raw = '';
     req.on('data', (c) => (raw += c));
     req.on('end', () => {
+      fake.seen.push(`${req.headers.authorization ?? ''} ${raw}`);
       const send = (status: number, body: unknown, delay = 0) =>
         setTimeout(() => {
           res.writeHead(status, { 'content-type': 'application/json' });
@@ -385,4 +397,121 @@ test('죽은 프로세스의 잠금 파일은 회수한다', async () => {
   } finally {
     a.stop();
   }
+});
+
+test('다른 서버의 토큰 파일은 쓰지도 덮어쓰지도 않고, 그 서버로 토큰을 보내지 않는다', async () => {
+  const env = await seed();
+  const saved = readFileSync(tokenFile, 'utf8');
+  const other = await fakeServer();
+  const a = adapter({
+    ...env,
+    SYNALOGUE_URL: other.url,
+    SYNALOGUE_ENROLLMENT_CODE: 'syna_enr_unused',
+  });
+  try {
+    const reply = await a.call();
+    expect(JSON.stringify(reply.error)).toContain('다른 서버');
+    expect(other.seen.join('\n')).not.toMatch(/syna_/);
+    expect(readFileSync(tokenFile, 'utf8')).toBe(saved);
+  } finally {
+    a.stop();
+    await other.close();
+  }
+});
+
+test('실행 중 토큰 파일이 다른 서버 것으로 바뀌면 그 토큰을 가져오지 않는다', async () => {
+  const env = await seed();
+  const a = adapter(env);
+  try {
+    expect((await a.call()).error).toBeUndefined();
+    const foreign = JSON.stringify({
+      url: 'https://elsewhere.example',
+      access_token: 'syna_agt_foreign',
+      refresh_token: 'syna_rft_foreign',
+    });
+    writeFileSync(tokenFile, foreign);
+    fake.expireAccess();
+    expect((await a.call()).error).toBeDefined();
+    expect(fake.seen.join('\n')).not.toContain('foreign');
+    expect(readFileSync(tokenFile, 'utf8')).toBe(foreign);
+  } finally {
+    a.stop();
+  }
+});
+
+test('url이 없는 이전 버전 토큰 파일은 그대로 쓰고, 갱신 때 대상을 채운다', async () => {
+  const env = await seed();
+  const { access_token, refresh_token } = json(tokenFile);
+  writeFileSync(tokenFile, JSON.stringify({ access_token, refresh_token }));
+  const a = adapter(env);
+  try {
+    fake.expireAccess();
+    expect((await a.call()).error).toBeUndefined();
+    expect(json(tokenFile)).toMatchObject({
+      url: fake.url,
+      agent_id: 'agent-a',
+      server_id: 'server-a',
+    });
+  } finally {
+    a.stop();
+  }
+});
+
+test('다른 서버의 같은 이름 연결은 --replace 없이는 덮어쓰지 않고 코드도 소비하지 않는다', async () => {
+  put(opencode, '{}');
+  expect((await connect('opencode', `${code()}\n`)).code).toBe(0);
+  const saved = readFileSync(tokenFile, 'utf8');
+  expect(json(tokenFile)).toMatchObject({ agent_id: 'agent-a', server_id: 'server-a' });
+  const config = readFileSync(opencode, 'utf8');
+  const other = await fakeServer();
+  const elsewhere = async (...extra: string[]) => {
+    const c = `syna_enr_${randomUUID().replaceAll('-', '')}`;
+    other.codes.add(c);
+    return cli(
+      home,
+      ['connect', '--url', other.url, '--client', 'opencode', '--name', 'synalogue-bot', ...extra],
+      `${c}\n`,
+    );
+  };
+  try {
+    const refused = await elsewhere();
+    expect(refused.code).not.toBe(0);
+    expect(refused.err).toContain('--replace');
+    expect(other.exchanges).toBe(0);
+    expect(readFileSync(tokenFile, 'utf8')).toBe(saved);
+    expect(readFileSync(opencode, 'utf8')).toBe(config);
+
+    // The config entry alone is enough to protect a connection whose token file is gone.
+    rmSync(tokenFile);
+    expect((await elsewhere()).code).not.toBe(0);
+    expect(other.exchanges).toBe(0);
+
+    const replaced = await elsewhere('--replace');
+    expect(replaced.code, replaced.err).toBe(0);
+    expect(json(tokenFile).url).toBe(other.url);
+  } finally {
+    await other.close();
+  }
+});
+
+test('같은 서버라도 다른 에이전트의 토큰 파일은 --replace 없이는 덮어쓰지 않는다', async () => {
+  expect((await connect('print', `${code()}\n`)).code).toBe(0);
+  const saved = readFileSync(tokenFile, 'utf8');
+
+  // The web command names the agent, so this is refused before the code is spent.
+  fake.agent = 'agent-b';
+  const early = await connect('print', `${code()}\n`, '--agent', 'agent-b');
+  expect(early.code).not.toBe(0);
+  expect(early.err).toContain('--replace');
+  expect(fake.exchanges).toBe(1);
+
+  // Without it, the mismatch is only known after the exchange; nothing is written.
+  const late = await connect('print', `${code()}\n`);
+  expect(late.code).not.toBe(0);
+  expect(late.err).toContain('--replace');
+  expect(readFileSync(tokenFile, 'utf8')).toBe(saved);
+
+  const replaced = await connect('print', `${code()}\n`, '--agent', 'agent-b', '--replace');
+  expect(replaced.code, replaced.err).toBe(0);
+  expect(json(tokenFile).agent_id).toBe('agent-b');
 });

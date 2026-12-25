@@ -77,6 +77,7 @@ async function sha256(path: string): Promise<string> {
 function connectCommand(
   client: ClientId,
   name: string,
+  agentId: string,
   hashes: { adapter: string; skill: string },
 ): string {
   const origin = window.location.origin;
@@ -85,9 +86,9 @@ function connectCommand(
   return (
     `d="$HOME/.local/share/synalogue-mcp"; mkdir -p "$d"` +
     ` && curl -fsS --proto '${proto}' -o "$d/new.mjs" '${origin}${ADAPTER_PATH}'` +
-    ` && echo "${hashes.adapter}  $d/new.mjs" | sha256sum -c -` +
+    ` && echo "${hashes.adapter}  $d/new.mjs" | $(command -v sha256sum || echo shasum -a 256) -c -` +
     ` && mv "$d/new.mjs" "$d/index.mjs"` +
-    ` && node "$d/index.mjs" connect --url '${origin}' --client ${client} --name ${name}${skill}`
+    ` && node "$d/index.mjs" connect --url '${origin}' --client ${client} --name ${name} --agent ${agentId}${skill}`
   );
 }
 
@@ -203,8 +204,9 @@ export function AgentConnectDialog({
   const creating = agentId === NEW;
   const quotaReached = agents.length >= quotaMax;
   const connected = !!current?.connection && current.connection.id !== baseline;
-  const commandName = target ? `synalogue-${target.slug}` : '';
-  const command = hashes && target ? connectCommand(client, commandName, hashes) : '';
+  // The server suffix keeps the same slug on two team servers as two connections.
+  const commandName = target ? `synalogue-${target.slug}-${serverId.slice(-8)}` : '';
+  const command = hashes && target ? connectCommand(client, commandName, target.id, hashes) : '';
   const mcpUrl = `${window.location.origin}/mcp`;
 
   function applyPreset(p: (typeof ROLE_PRESETS)[number]) {
@@ -587,7 +589,7 @@ export function AgentConnectDialog({
                 </li>
                 <li>
                   브라우저의 “외부 에이전트 MCP 접근 승인” 화면에서 @{target.slug}와 사용 기한을
-                  고르고 “접근 승인”을 누릅니다.
+                  고르고 “접근 승인”을 누릅니다. 승인하면 지금 연결은 끊깁니다(에이전트당 연결 하나).
                 </li>
               </ol>
               <small className="muted">브라우저를 열 수 없는 서버에는 연결 명령을 쓰세요.</small>

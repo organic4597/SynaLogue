@@ -6,7 +6,7 @@
  *   node index.mjs                     run as an MCP stdio server
  *   node index.mjs connect --url U --client opencode|antigravity|print [--name N]
  *                  [--config PATH] [--token-file PATH] [--label L]
- *                  [--skill-sha256 HEX] [--replace]
+ *                  [--skill-sha256 HEX] [--agent ID] [--replace]
  *   node index.mjs remove  --client opencode|antigravity --name N [--config PATH]
  *
  * The one-time enrollment code is read from a hidden prompt (or stdin), never argv.
@@ -115,12 +115,25 @@ function readTokens(path) {
   }
 }
 
+const sameUrl = (a, b) => {
+  try {
+    return checkUrl(a) === b;
+  } catch {
+    return false;
+  }
+};
+
+/** Tokens are only ever sent to the server that issued them. Old files carry no url. */
+const foreign = (data, url) => Boolean(data?.url) && !sameUrl(data.url, url);
+
 function saveTokens(path, url, data) {
   writeAtomic(
     path,
     `${JSON.stringify(
       {
         url,
+        server_id: data.server_id,
+        agent_id: data.agent_id,
         access_token: data.access_token,
         refresh_token: data.refresh_token || undefined,
         updated_at: new Date().toISOString(),
@@ -214,18 +227,31 @@ async function runAdapter() {
   const enrollmentCode = (process.env.SYNALOGUE_ENROLLMENT_CODE || '').trim();
   const originLabel = (process.env.SYNALOGUE_ORIGIN_LABEL || '').trim();
   let fromFile = false;
+  let target = {}; // server_id / agent_id, kept across rotations
+  let blocked = '';
 
   const adopt = (data) => {
     accessToken = data.access_token || '';
     refreshToken = data.refresh_token || '';
+    target = { server_id: data.server_id, agent_id: data.agent_id };
     fromFile = true;
   };
+
+  function refuseForeign(data) {
+    if (!foreign(data, baseUrl)) return false;
+    blocked = `토큰 파일이 다른 서버(${data.url})의 것이라 사용하지 않습니다. 웹의 '에이전트 연결'에서 다시 연결하세요.`;
+    accessToken = '';
+    refreshToken = '';
+    warn(blocked);
+    return true;
+  }
 
   // The file holds the newest rotation; a token left in the client config is older.
   function loadTokenFile() {
     if (!tokenFile) return;
     try {
       const data = readTokens(tokenFile);
+      if (refuseForeign(data)) return;
       if (data?.access_token || data?.refresh_token) adopt(data);
     } catch (err) {
       warn(`WARN: ${err.message}`);
@@ -235,6 +261,7 @@ async function runAdapter() {
   function persist(data) {
     if (!tokenFile) return;
     try {
+      if (foreign(readTokens(tokenFile), baseUrl)) return; // replaced by another connection
       saveTokens(tokenFile, baseUrl, data);
       fromFile = true;
     } catch (err) {
@@ -257,7 +284,11 @@ async function runAdapter() {
     if (!data.access_token) return false;
     accessToken = data.access_token;
     refreshToken = data.refresh_token || refreshToken;
-    persist({ access_token: accessToken, refresh_token: refreshToken });
+    target = {
+      server_id: data.server_id ?? target.server_id,
+      agent_id: data.agent_id ?? target.agent_id,
+    };
+    persist({ ...target, access_token: accessToken, refresh_token: refreshToken });
     return true;
   }
 
@@ -267,6 +298,7 @@ async function runAdapter() {
     if (accessToken !== rejected) return true;
     recovering ??= locked(async () => {
       const disk = tokenFile ? readTokens(tokenFile) : null;
+      if (refuseForeign(disk)) return false;
       if (disk?.access_token && disk.access_token !== rejected) {
         adopt(disk);
         return true;
@@ -284,7 +316,7 @@ async function runAdapter() {
   function bootstrap() {
     exchanging ??= locked(async () => {
       loadTokenFile();
-      if (accessToken || !enrollmentCode) return;
+      if (blocked || accessToken || !enrollmentCode) return;
       const res = await postJson(`${baseUrl}/api/v1/agent-sessions/exchange`, {
         enrollment_code: enrollmentCode,
         ...(originLabel ? { origin_label: originLabel } : {}),
@@ -308,7 +340,8 @@ async function runAdapter() {
       id: payload.id ?? null,
       error: { code, message },
     });
-    if (!accessToken) await bootstrap();
+    if (!accessToken && !blocked) await bootstrap();
+    if (blocked) return fail(-32001, blocked);
     if (!accessToken) {
       return fail(
         -32001,
@@ -337,6 +370,7 @@ async function runAdapter() {
       res = await doPost();
     }
     if (!res.ok) {
+      if (blocked) return fail(-32001, blocked);
       const text = await res.text();
       const hint =
         res.status === 401
@@ -478,6 +512,7 @@ function parseArgs(argv) {
     'token-file',
     'label',
     'skill-sha256',
+    'agent',
   ];
   const options = {};
   for (let i = 0; i < argv.length; i++) {
@@ -538,6 +573,20 @@ function readSecret(prompt) {
   });
 }
 
+/** Refuse to overwrite a connection to somewhere else: same name, other server or agent. */
+function assertSameTarget(options, url, saved, agentId = options.agent) {
+  if (options.replace || !saved) return;
+  if (
+    !sameUrl(saved.url, url) ||
+    (agentId && saved.agent_id && saved.agent_id !== agentId)
+  ) {
+    throw new UserError(
+      `'${options.name}'은(는) 다른 연결(${saved.url ?? '대상 미기록'}, 에이전트 ${saved.agent_id ?? '미상'})이 쓰고 있습니다. ` +
+        '--name을 바꾸거나, 덮어쓰려면 --replace를 붙이세요 (이미 코드를 입력했다면 새 코드를 받으세요).',
+    );
+  }
+}
+
 /** The skill is instructions an agent will follow, so it is installed only if it matches. */
 async function fetchSkill(url, expected) {
   if (!expected) return null;
@@ -573,6 +622,7 @@ async function connect(argv) {
     );
 
   // Everything that can fail locally fails before the one-time code is spent.
+  assertSameTarget(options, url, readTokens(tokenFile));
   let config = null;
   if (client) {
     try {
@@ -582,6 +632,10 @@ async function connect(argv) {
         throw new UserError(
           `'${options.name}' 항목이 이미 있습니다. --name을 바꾸거나 --replace를 붙이세요.`,
         );
+      }
+      const configured = existing?.[client.envKey]?.SYNALOGUE_URL;
+      if (isOurs(existing) && configured) {
+        assertSameTarget(options, url, { url: configured });
       }
     } catch (err) {
       console.error(`직접 넣을 설정(형식은 클라이언트에 맞게):\n${snippet()}`);
@@ -595,8 +649,10 @@ async function connect(argv) {
     '등록 코드 붙여넣기 (화면에 표시되지 않음, 기존 토큰 유지는 Enter): ',
   );
   await withLock(tokenFile, async () => {
+    const saved = readTokens(tokenFile);
+    assertSameTarget(options, url, saved);
     if (!code) {
-      if (readTokens(tokenFile)?.url !== url) {
+      if (!saved?.url || !sameUrl(saved.url, url)) {
         throw new UserError('등록 코드가 필요합니다 (이 서버의 기존 토큰이 없습니다).');
       }
       return;
@@ -614,6 +670,7 @@ async function connect(argv) {
       );
     }
     const data = await res.json();
+    assertSameTarget(options, url, saved, data.agent_id);
     saveTokens(tokenFile, url, data);
     if (data.connection_lifetime_days === 0) console.log('사용 기한: 직접 끊기 전까지');
     else if (data.connection_expires_at) {

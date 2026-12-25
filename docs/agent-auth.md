@@ -19,6 +19,9 @@
 - 메타데이터: `/.well-known/oauth-protected-resource`, `/.well-known/oauth-authorization-server`.
 - 스코프: `chat:read`, `chat:write`, `handoff`, `notes:write`. 문서 읽기 전용 스코프는 없다(문서를 읽으려면 `notes:write`). 등록 시 지정하지 않으면 네 개 모두 부여된다.
 - 서버는 호출과 갱신마다 소유자 계정 상태와 서버 참여를 다시 확인한다.
+- **에이전트당 연결은 하나다.** 새 연결 코드 발급(재발급)과 OAuth 승인은 모두 그 즉시 이전 토큰과 대기 중인 코드를 폐기한다. 여러 컴퓨터에서 쓰려면 에이전트를 따로 등록한다.
+- 토큰 갱신·교환과 회수·재발급·승인은 `agent_sessions` 행 잠금으로 순서대로 처리한다. 회수와 겹친 갱신이 살아 있는 토큰을 남기지 않는다.
+- 연결 도구는 토큰 파일에 `url`, `server_id`, `agent_id`를 적는다. `url`이 `SYNALOGUE_URL`과 다르면 토큰을 읽지도 덮어쓰지도 않는다(`url`이 없는 v0.13.1 파일은 받아들인다). 다른 서버·에이전트의 연결을 덮어쓰려면 `--replace`가 필요하다. 웹 명령의 이름은 `synalogue-<slug>-<서버 ID 끝 8자>`이다.
 - 웹에서 새 에이전트를 등록할 때 기본 선택 권한은 `notes:write` 하나다. API에서 `scopes`를 생략하면 네 개 모두 부여되므로(기존 동작), 클라이언트는 명시해서 보낸다.
 
 ### 2.0 사용 기한 (방식 A·B 공통)

@@ -72,10 +72,11 @@ test('팝업 4단계: 복사한 명령이 실제로 연결하고 선택한 기�
   const code = (
     await dialog.getByRole('region', { name: '일회용 에이전트 등록 코드' }).locator('code').innerText()
   ).trim();
-  await expect(dialog.getByLabel('연결 명령', { exact: true })).toContainText('sha256sum -c');
+  await expect(dialog.getByLabel('연결 명령', { exact: true })).toContainText('$(command -v sha256sum || echo shasum -a 256) -c -');
   await dialog.getByRole('button', { name: '연결 명령 복사' }).click();
   const command = await page.evaluate(() => navigator.clipboard.readText());
-  expect(command).toContain('--name synalogue-oneline');
+  expect(command).toMatch(/--name synalogue-oneline-[0-9a-f]{8} --agent [0-9a-f-]{36} /);
+  const name = /--name (\S+)/.exec(command)![1];
   expect(command).not.toContain('syna_enr_');
 
   for (const [label, width, height] of [
@@ -118,8 +119,8 @@ test('팝업 4단계: 복사한 명령이 실제로 연결하고 선택한 기�
     expect(output).not.toMatch(/syna_(agt|rft|enr)_/);
     expect(output).toContain('사용 기한:');
     const config = JSON.parse(readFileSync(join(home, '.config/opencode/opencode.json'), 'utf8'));
-    expect(config.mcp.servers['synalogue-oneline'].type).toBe('local');
-    const tokenFile = join(home, '.config/synalogue-mcp/synalogue-oneline.json');
+    expect(config.mcp.servers[name].type).toBe('local');
+    const tokenFile = join(home, `.config/synalogue-mcp/${name}.json`);
     expect(statSync(tokenFile).mode & 0o777).toBe(0o600);
     statSync(join(home, '.config/opencode/skills/synalogue/SKILL.md'));
   } finally {
@@ -144,6 +145,7 @@ test('팝업 4단계: 복사한 명령이 실제로 연결하고 선택한 기�
   await dialog.getByRole('button', { name: '다음' }).click();
   await expect(dialog.getByRole('button', { name: 'MCP 주소 복사' })).toBeVisible();
   await expect(dialog.getByText('외부 에이전트 MCP 접근 승인')).toBeVisible();
+  await expect(dialog.getByText(/승인하면 지금 연결은 끊깁니다/)).toBeVisible();
 });
 
 test('OAuth 승인 화면에서 사용 기한을 고른다', async ({ page }) => {
@@ -162,6 +164,7 @@ test('OAuth 승인 화면에서 사용 기한을 고른다', async ({ page }) =>
     )}&code_challenge=${'a'.repeat(43)}&code_challenge_method=S256`,
   );
   await expect(page.getByLabel('사용 기한')).toHaveValue('30');
+  await expect(page.getByText(/이 에이전트의 기존 연결은 끊깁니다/)).toBeVisible();
   await page.getByLabel('사용 기한').selectOption('0');
   await expect(page.getByText('직접 끊기 전까지 유효합니다.')).toBeVisible();
   await page.setViewportSize({ width: 360, height: 640 });
