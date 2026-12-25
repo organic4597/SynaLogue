@@ -62,6 +62,7 @@ import {
 } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import { api, type Me } from '../../lib/api';
+import { enterSends } from '../../lib/composerKeys';
 import { markRoomRead } from '../../lib/roomRead';
 import { useWorkspaceShell } from '../../app/InspectorContext';
 import { safeDecode } from '../../lib/safeDecode';
@@ -1083,7 +1084,8 @@ export default function Team({ me }: { me: Me }) {
         setMentionIdx((i) => (i - 1 + mentionCandidates.length) % mentionCandidates.length);
         return;
       }
-      if (e.key === 'Enter' || e.key === 'Tab') {
+      const plainEnter = e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey;
+      if (plainEnter || e.key === 'Tab') {
         e.preventDefault();
         const picked = mentionCandidates[mentionIdx];
         if (picked) insertMention(picked);
@@ -1100,8 +1102,7 @@ export default function Team({ me }: { me: Me }) {
       setReplyTo(null);
       return;
     }
-    if (e.key === 'Enter' && !e.shiftKey) {
-      e.preventDefault();
+    if (enterSends(e)) {
       void handleSendMessage();
     }
   }

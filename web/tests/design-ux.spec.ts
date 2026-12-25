@@ -88,6 +88,15 @@ async function updateNote(
   });
 }
 
+// 느린 기기에서처럼 다음 프레임 콜백이 React 재렌더보다 먼저 도는 순서를 만든다.
+const runFramesEarly = (page: Page) =>
+  page.addInitScript(() => {
+    window.requestAnimationFrame = (cb) => {
+      queueMicrotask(() => cb(performance.now()));
+      return 0;
+    };
+  });
+
 test('모바일 그룹 대화는 메시지 목록에 충분한 높이를 남기고 입력창이 보인다', async ({ page }) => {
   const alice = await socialUser('모바일대화앨리스');
   const bob = await socialUser('모바일대화밥');
@@ -394,6 +403,7 @@ test('알림 읽음 실패는 한국어로 안내하고 키보드 포커스를 �
   const req = await bob.ctx.post(`${API}/social/requests`, { data: { user_id: alice.id } });
   expect(req.ok(), await req.text()).toBeTruthy();
 
+  await runFramesEarly(page);
   await loginPage(page, alice.username);
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto(`${BASE}/#알림함`);
@@ -407,6 +417,9 @@ test('알림 읽음 실패는 한국어로 안내하고 키보드 포커스를 �
   await expect(alert).toContainText('알림 상태를 변경하지 못했습니다');
   await expect(alert).not.toContainText('Failed to fetch');
   await expect.poll(() => page.evaluate(() => Boolean(document.activeElement?.closest('[role="feed"]')))).toBe(true);
+
+  // 다시 누를 수 있도록 포커스는 같은 버튼에 돌아온다.
+  await expect(toggle).toBeFocused();
 
   await page.unroute('**/api/v1/notifications/read');
   await page.keyboard.press('Enter');

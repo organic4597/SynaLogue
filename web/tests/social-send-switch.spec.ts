@@ -59,7 +59,8 @@ async function startSend(page: Page, a: string, b: string, finish: (route: Route
   await expect(input(page)).toBeEnabled();
   const held = await holdSend(page, a, finish);
   await input(page).fill('에이에게만-SECRET');
-  await input(page).press('Control+Enter');
+  await expect(page.getByRole('button', { name: '전송', exact: true })).toBeEnabled();
+  await input(page).press('Enter');
   await expect.poll(() => held.count).toBe(1);
   await go(page, `대화/${b}`);
   await expect(input(page)).toHaveValue('');
