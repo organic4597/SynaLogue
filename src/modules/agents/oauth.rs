@@ -16,7 +16,9 @@ use crate::platform::{
     resolve_public_origin, unauthorized,
 };
 
-use super::registry::{ALLOWED_SCOPES, connection_lifetime, gen_secret, validate_scopes};
+use super::registry::{
+    ALLOWED_SCOPES, connection_lifetime, disconnect_agent, gen_secret, lock_agent, validate_scopes,
+};
 
 #[derive(Deserialize)]
 pub(super) struct ExchangeIn {
@@ -272,6 +274,7 @@ pub(super) async fn approve_oauth_pkce(
         return Err(bad("code_challenge 형식이 올바르지 않습니다."));
     }
 
+    lock_agent(&mut tx, x.agent_id).await?;
     let row: Option<(Uuid, Vec<String>, bool)> = sqlx::query_as(
         "SELECT owner_user_id, scopes, (revoked_at IS NOT NULL)
          FROM app.agent_sessions
@@ -305,6 +308,8 @@ pub(super) async fn approve_oauth_pkce(
     }
 
     let lifetime = connection_lifetime(x.connection_lifetime_days)?;
+    // Like a new enrollment code: what was connected before is disconnected now.
+    disconnect_agent(&mut tx, x.agent_id).await?;
     let code = gen_secret("syna_oac_");
     sqlx::query(
         "INSERT INTO app.agent_auth_codes
@@ -346,6 +351,24 @@ pub(super) async fn approve_oauth_pkce(
     })))
 }
 
+/// `lock_agent` for the agent a code belongs to, before the code itself is consumed.
+async fn lock_code_agent(tx: &mut Tx, code: &str) -> Result<(), Error> {
+    let owner: Option<(Uuid, Uuid)> = sqlx::query_as(
+        "SELECT agent_session_id, user_id FROM app.agent_auth_codes WHERE code_hash = $1",
+    )
+    .bind(digest(code))
+    .fetch_optional(&mut **tx)
+    .await?;
+    if let Some((agent_id, owner_uid)) = owner {
+        sqlx::query("SELECT set_config('app.user_id', $1, true)")
+            .bind(owner_uid.to_string())
+            .execute(&mut **tx)
+            .await?;
+        lock_agent(tx, agent_id).await?;
+    }
+    Ok(())
+}
+
 /// Headless one-time enrollment code exchange -> short-lived access + rotating refresh token
 pub(super) async fn exchange_enrollment(
     State(a): State<App>,
@@ -356,6 +379,7 @@ pub(super) async fn exchange_enrollment(
         return Err(bad("등록 코드를 입력해 주세요."));
     }
     let mut tx = a.pool.begin().await?;
+    lock_code_agent(&mut tx, raw_code).await?;
     let row: Option<EnrollmentRow> = sqlx::query_as(
         "UPDATE app.agent_auth_codes c
             SET consumed_at = now()
@@ -460,6 +484,19 @@ async fn do_refresh_token(a: &App, raw_refresh: &str) -> Result<Value, Error> {
         return Err(bad("refresh_token이 필요합니다."));
     }
     let mut tx = a.pool.begin().await?;
+    let owner: Option<(Uuid, Uuid)> = sqlx::query_as(
+        "SELECT agent_session_id, owner_user_id FROM app.agent_tokens WHERE refresh_hash = $1",
+    )
+    .bind(digest(trimmed))
+    .fetch_optional(&mut *tx)
+    .await?;
+    if let Some((agent_id, owner_uid)) = owner {
+        sqlx::query("SELECT set_config('app.user_id', $1, true)")
+            .bind(owner_uid.to_string())
+            .execute(&mut *tx)
+            .await?;
+        lock_agent(&mut tx, agent_id).await?;
+    }
     let row: Option<RefreshTokenRow> = sqlx::query_as(
         "SELECT id, agent_session_id, owner_user_id, family_id,
                 (rotated_at IS NOT NULL),
@@ -711,6 +748,7 @@ pub(super) async fn oauth_token(
                 .filter(|s| !s.is_empty())
                 .ok_or_else(|| bad("PKCE code_verifier가 필요합니다."))?;
             let mut tx = a.pool.begin().await?;
+            lock_code_agent(&mut tx, code).await?;
             let row: Option<OAuthCodeRow> = sqlx::query_as(
                 "UPDATE app.agent_auth_codes
                     SET consumed_at = now()

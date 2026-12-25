@@ -25,7 +25,7 @@ In SynaLogue (**서버 설정 → 에이전트** or **내 에이전트**), press
 3. adds the server to the client config (backup first) and installs the `synalogue` skill (existing file backed up).
 
 ```bash
-node index.mjs connect --url https://synalogue.example.com --client opencode|antigravity|print [--name synalogue-bot] \
+node index.mjs connect --url https://synalogue.example.com --client opencode|antigravity|print [--name synalogue-bot] [--agent <agent-id>] [--replace] \
   [--config PATH] [--token-file PATH] [--label HOST] [--skill-sha256 HEX] [--replace]
 node index.mjs remove --client opencode|antigravity --name synalogue-bot
 ```

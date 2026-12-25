@@ -749,6 +749,33 @@ pub(super) struct RotateIn {
     connection_lifetime_days: Option<i32>,
 }
 
+/// Serialize issuing and revoking tokens per agent, so that a refresh in flight
+/// cannot leave a live token behind a revocation. Take it before any token row.
+pub(super) async fn lock_agent(tx: &mut Tx, agent_id: Uuid) -> Result<(), Error> {
+    sqlx::query("SELECT 1 FROM app.agent_sessions WHERE id = $1 FOR NO KEY UPDATE")
+        .bind(agent_id)
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
+}
+
+/// One agent has one connection: a new code or consent ends the previous one.
+pub(super) async fn disconnect_agent(tx: &mut Tx, agent_id: Uuid) -> Result<(), Error> {
+    sqlx::query(
+        "UPDATE app.agent_tokens
+         SET revoked_at = COALESCE(revoked_at, now())
+         WHERE agent_session_id = $1 AND revoked_at IS NULL",
+    )
+    .bind(agent_id)
+    .execute(&mut **tx)
+    .await?;
+    sqlx::query("DELETE FROM app.agent_auth_codes WHERE agent_session_id = $1")
+        .bind(agent_id)
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
+}
+
 pub(super) async fn rotate_agent_enrollment(
     State(a): State<App>,
     h: HeaderMap,
@@ -758,6 +785,7 @@ pub(super) async fn rotate_agent_enrollment(
     let lifetime = connection_lifetime(body.and_then(|Json(x)| x.connection_lifetime_days))?;
     let (mut tx, uid) = auth(&a, &h).await?;
     let _is_server_owner = ensure_server_member(&mut tx, sid, uid).await?;
+    lock_agent(&mut tx, aid).await?;
     let row: Option<(Uuid, Vec<String>, bool)> = sqlx::query_as(
         "SELECT owner_user_id, scopes, (revoked_at IS NOT NULL)
          FROM app.agent_sessions
@@ -777,18 +805,7 @@ pub(super) async fn rotate_agent_enrollment(
         return Err(conflict("회수된 에이전트는 토큰을 재발급할 수 없습니다."));
     }
 
-    sqlx::query(
-        "UPDATE app.agent_tokens
-         SET revoked_at = COALESCE(revoked_at, now())
-         WHERE agent_session_id = $1 AND revoked_at IS NULL",
-    )
-    .bind(aid)
-    .execute(&mut *tx)
-    .await?;
-    sqlx::query("DELETE FROM app.agent_auth_codes WHERE agent_session_id = $1")
-        .bind(aid)
-        .execute(&mut *tx)
-        .await?;
+    disconnect_agent(&mut tx, aid).await?;
 
     let enrollment_code = issue_enrollment_code(&mut tx, aid, uid, &scopes, lifetime).await?;
     sqlx::query("INSERT INTO app.audit_logs (actor_id, action, target_id) VALUES ($1, $2, $3)")
@@ -817,6 +834,12 @@ pub(super) async fn revoke_all_agents(
     if !is_owner {
         return Err(forbidden());
     }
+    sqlx::query(
+        "SELECT 1 FROM app.agent_sessions WHERE server_id = $1 ORDER BY id FOR NO KEY UPDATE",
+    )
+    .bind(sid)
+    .execute(&mut *tx)
+    .await?;
     let count: i64 = sqlx::query_scalar(
         "WITH revoked AS (
            UPDATE app.agent_tokens t
