@@ -1,6 +1,5 @@
 import type React from 'react';
 import {
-  Fragment,
   lazy,
   Suspense,
   useCallback,
@@ -624,39 +623,47 @@ export function AppShellFrame({
               const open = !collapsible || workspaceOpen;
               const links = visible.map((k) => {
                     const Icon = NAV_ICONS[k] ?? FileText;
-                    const link = (
-                      <a
-                        key={k}
-                        className="nav-link"
-                        aria-current={k === page && k !== "소통" ? "page" : undefined}
-                        href={k === "소통" ? "#소통/대화" : "#" + k}
-                      >
-                        <span className="nav-link-main">
-                          <Icon size={16} strokeWidth={1.75} aria-hidden="true" />
-                          <span>{k}</span>
-                        </span>
-                      </a>
-                    );
-                    if (k !== "소통") return link;
+                    if (k !== "소통") {
+                      return (
+                        <a
+                          key={k}
+                          className="nav-link"
+                          aria-current={k === page ? "page" : undefined}
+                          href={"#" + k}
+                        >
+                          <span className="nav-link-main">
+                            <Icon size={16} strokeWidth={1.75} aria-hidden="true" />
+                            <span>{k}</span>
+                          </span>
+                        </a>
+                      );
+                    }
                     return (
-                      <Fragment key={k}>
-                        <div className="nav-parent">
-                          {link}
-                          <button
-                            type="button"
-                            className="ghost icon-btn"
-                            aria-label="소통 하위 메뉴"
-                            aria-expanded={socialOpen}
-                            aria-controls="social-subnav"
-                            onClick={() => setSocialOpen((v) => !v)}
-                          >
-                            <ChevronDown size={14} aria-hidden="true" />
-                          </button>
-                        </div>
+                      <div key={k} className="nav-social">
+                        <button
+                          type="button"
+                          className="ghost nav-link nav-social-toggle"
+                          aria-expanded={socialOpen}
+                          aria-controls="social-subnav"
+                          // 펼쳐진 동안에는 하위 항목이 현재 위치를 표시한다.
+                          aria-current={page === "소통" && !socialOpen ? "page" : undefined}
+                          onClick={() => {
+                            // 다른 화면에서는 늘 열어 보여 주고, 소통 화면에서만 접고 펼친다.
+                            if (page === "소통") return setSocialOpen((v) => !v);
+                            setSocialOpen(true);
+                            location.hash = "#소통/대화";
+                          }}
+                        >
+                          <span className="nav-link-main">
+                            <Icon size={16} strokeWidth={1.75} aria-hidden="true" />
+                            <span>{k}</span>
+                          </span>
+                          <ChevronDown size={12} aria-hidden="true" />
+                        </button>
                         <div className="nav-sub" id="social-subnav" hidden={!socialOpen}>
                           {renderSocialLinks()}
                         </div>
-                      </Fragment>
+                      </div>
                     );
               });
               return (
