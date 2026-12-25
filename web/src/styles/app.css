@@ -835,6 +835,11 @@
   }
 
   .workspace-nav .nav-group-label { grid-column: 1 / -1; }
+  .nav-group-items:not([hidden]) { display: contents; }
+  button.nav-group-toggle { display: flex; align-items: center; gap: 8px; min-height: 36px; border-color: transparent; text-align: left; }
+  .nav-group-current { padding: 1px 8px; border-radius: var(--syna-radius-sm); background: var(--syna-bg-active); color: var(--syna-ink); }
+  .nav-group-toggle svg { margin-left: auto; transition: transform var(--syna-dur) var(--syna-ease); }
+  .nav-group-toggle[aria-expanded="false"] svg { transform: rotate(-90deg); }
   .nav-parent { display: flex; align-items: center; min-width: 0; }
   .nav-parent .nav-link { flex: 1; min-width: 0; }
   .nav-sub:not([hidden]) { display: grid; grid-column: 1 / -1; grid-template-columns: repeat(2, minmax(0, 1fr)); padding-left: 12px; }

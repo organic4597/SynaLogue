@@ -82,6 +82,7 @@ const NAV_ICONS: Record<string, typeof Home> = {
   운영: Shield,
 };
 
+const WORKSPACE_OPEN_KEY = "syna:sidebar:workspace-open";
 const MOBILE_TABS = ["홈", "문서", "서버", "소통", "알림함"];
 const SOCIAL_LINKS = ["대화", "친구"];
 
@@ -206,6 +207,13 @@ export function AppShellFrame({
   useEffect(() => {
     if (page === "소통") setSocialOpen(true);
   }, [page]);
+  const [workspaceOpen, setWorkspaceOpen] = useState(() => {
+    try { return localStorage.getItem(WORKSPACE_OPEN_KEY) !== "0"; } catch { return true; }
+  });
+  const toggleWorkspace = () => {
+    setWorkspaceOpen(!workspaceOpen);
+    try { localStorage.setItem(WORKSPACE_OPEN_KEY, workspaceOpen ? "0" : "1"); } catch {}
+  };
   const [servers, setServers] = useState<ServerItem[]>([]);
   const [recentNotes, setRecentNotes] = useState<RecentNote[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
@@ -612,10 +620,9 @@ export function AppShellFrame({
             {NAV_GROUPS.map((group) => {
               const visible = group.items.filter((k) => pageKeys.includes(k));
               if (visible.length === 0) return null;
-              return (
-                <div key={group.label} className="nav-group">
-                  <div className="nav-group-label">{group.label}</div>
-                  {visible.map((k) => {
+              const collapsible = group === NAV_GROUPS[0];
+              const open = !collapsible || workspaceOpen;
+              const links = visible.map((k) => {
                     const Icon = NAV_ICONS[k] ?? FileText;
                     const link = (
                       <a
@@ -651,7 +658,35 @@ export function AppShellFrame({
                         </div>
                       </Fragment>
                     );
-                  })}
+              });
+              return (
+                <div key={group.label} className="nav-group">
+                  {collapsible ? (
+                    <>
+                      <button
+                        type="button"
+                        className="ghost nav-group-label nav-group-toggle"
+                        aria-expanded={open}
+                        aria-controls="workspace-nav-items"
+                        onClick={toggleWorkspace}
+                      >
+                        <span>{group.label}</span>
+                        {/* 접힌 동안에도 지금 위치는 제목에서 알 수 있게 한다. */}
+                        {!open && visible.includes(page) && (
+                          <span className="nav-group-current">{page}</span>
+                        )}
+                        <ChevronDown size={14} aria-hidden="true" />
+                      </button>
+                      <div className="nav-group-items" id="workspace-nav-items" hidden={!open}>
+                        {links}
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div className="nav-group-label">{group.label}</div>
+                      {links}
+                    </>
+                  )}
                 </div>
               );
             })}
