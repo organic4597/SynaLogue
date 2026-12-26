@@ -12,7 +12,16 @@ use crate::platform::{
     missing, too_many,
 };
 
-pub(crate) const ALLOWED_SCOPES: &[&str] = &["chat:read", "chat:write", "handoff", "notes:write"];
+/// What an agent gets when registration names no scopes. File access is opt-in.
+const DEFAULT_SCOPES: &[&str] = &["chat:read", "chat:write", "handoff", "notes:write"];
+pub(crate) const ALLOWED_SCOPES: &[&str] = &[
+    "chat:read",
+    "chat:write",
+    "handoff",
+    "notes:write",
+    "files:read",
+    "files:write",
+];
 pub(crate) const PROTECTED_TAGS: &[&str] = &["locked", "policy", "secret"];
 
 #[derive(Deserialize)]
@@ -418,7 +427,7 @@ pub(super) async fn create_agent(
     let wake_policy = validate_wake_policy(x.wake_policy.as_deref().unwrap_or("handoff_only"))?;
     let scopes = match x.scopes {
         Some(sc) => validate_scopes(&sc)?,
-        None => ALLOWED_SCOPES.iter().map(|s| (*s).to_string()).collect(),
+        None => DEFAULT_SCOPES.iter().map(|s| (*s).to_string()).collect(),
     };
 
     let lifetime = connection_lifetime(x.connection_lifetime_days)?;
@@ -626,9 +635,20 @@ pub(super) async fn update_agent(
     };
     let next_scopes = match x.scopes {
         Some(sc) => validate_scopes(&sc)?,
-        None => cur_scopes,
+        None => cur_scopes.clone(),
     };
     let next_projects = x.allowed_project_ids.unwrap_or(cur_projects);
+    // Files and notes are the agent owner's own data: a server owner cannot grant them.
+    let adds_files = next_scopes
+        .iter()
+        .any(|s| s.starts_with("files:") && !cur_scopes.contains(s));
+    let adds_notes = x
+        .allowed_note_ids
+        .as_ref()
+        .is_some_and(|ids| ids.iter().any(|id| !cur_notes.contains(id)));
+    if owner_user_id != uid && (adds_files || adds_notes) {
+        return Err(forbidden());
+    }
     let next_notes = x.allowed_note_ids.unwrap_or(cur_notes);
     let next_status = match x.status {
         Some(st) => match st.trim() {

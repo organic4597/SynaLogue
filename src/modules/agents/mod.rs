@@ -7,6 +7,7 @@ use axum::routing::{get, patch, post};
 
 use crate::platform::App;
 
+mod files;
 pub(crate) mod handoffs;
 pub(crate) mod mcp;
 pub(crate) mod oauth;
@@ -83,7 +84,11 @@ pub(crate) fn root_routes() -> Router<App> {
         )
         .route("/oauth/authorize", get(oauth::oauth_authorize_redirect))
         .route("/oauth/token", post(oauth::oauth_token))
-        .route("/mcp", post(mcp::handle_mcp))
+        .route(
+            "/mcp",
+            // Room for a 1 MiB upload after JSON escaping.
+            post(mcp::handle_mcp).layer(axum::extract::DefaultBodyLimit::max(3 * 1024 * 1024)),
+        )
         // Served from the binary so the files always match the release. No secrets.
         .route(
             "/agent/synalogue-mcp.mjs",

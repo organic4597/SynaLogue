@@ -23,6 +23,8 @@ const ALL_SCOPES = [
   { id: 'chat:read', label: '채널 읽기' },
   { id: 'chat:write', label: '메시지 작성' },
   { id: 'handoff', label: '1:1 작업 인계' },
+  { id: 'files:read', label: '파일 목록·읽기' },
+  { id: 'files:write', label: '.md 파일 올리기' },
 ];
 
 const ROLE_PRESETS: Array<{

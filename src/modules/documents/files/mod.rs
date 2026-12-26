@@ -20,7 +20,8 @@ use crate::platform::{App, Error, Tx, auth, bad, conflict, missing};
 
 mod filetype;
 
-const MAX_FILE_BYTES: usize = 100 * 1024 * 1024;
+// Cloudflare refuses request bodies over 100 MB; leave room for the multipart framing.
+const MAX_FILE_BYTES: usize = 95 * 1024 * 1024;
 const MULTIPART_OVERHEAD_BYTES: usize = 2 * 1024 * 1024;
 const DUPLICATE: &str = "같은 폴더에 같은 이름의 파일이 이미 있습니다.";
 const UNSUPPORTED: &str = "지원하지 않는 파일이거나 내용이 확장자와 다릅니다.";
@@ -105,6 +106,15 @@ async fn audit(tx: &mut Tx, uid: Uuid, action: &str, id: Uuid) -> Result<(), Err
     Ok(())
 }
 
+/// The shared quota view, with this endpoint's own per-file cap.
+async fn file_quota(tx: &mut Tx, uid: Uuid) -> Result<Option<Value>, Error> {
+    let mut quota = fetch_quota_json(tx, uid).await?;
+    if let Some(quota) = quota.as_mut() {
+        quota["max_file_bytes"] = json!(MAX_FILE_BYTES);
+    }
+    Ok(quota)
+}
+
 #[derive(Deserialize)]
 struct ListQuery {
     #[serde(default)]
@@ -126,7 +136,7 @@ async fn list_files(
     .bind(query.trashed)
     .fetch_one(&mut *tx)
     .await?;
-    let quota = fetch_quota_json(&mut tx, uid).await?;
+    let quota = file_quota(&mut tx, uid).await?;
     tx.commit().await?;
     Ok(Json(json!({"files": files, "quota": quota})))
 }
@@ -169,7 +179,7 @@ async fn upload_file(
                 let mut data = Vec::new();
                 while let Some(chunk) = field.chunk().await.map_err(broken)? {
                     if data.len().saturating_add(chunk.len()) > MAX_FILE_BYTES {
-                        return Err(bad("파일 크기는 최대 100MB까지 업로드할 수 있습니다."));
+                        return Err(bad("파일 크기는 최대 95MiB까지 업로드할 수 있습니다."));
                     }
                     data.extend_from_slice(&chunk);
                 }
@@ -396,7 +406,7 @@ async fn delete_file(
         .execute(&mut *tx)
         .await?;
     audit(&mut tx, uid, "file.delete", id).await?;
-    let quota = fetch_quota_json(&mut tx, uid).await?;
+    let quota = file_quota(&mut tx, uid).await?;
     tx.commit().await?;
     Ok(Json(json!({"deleted": true, "id": id, "quota": quota})))
 }

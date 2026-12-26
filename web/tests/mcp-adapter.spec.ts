@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -183,6 +183,102 @@ test('실서버: 토큰 파일을 공유한 여러 어댑터가 동시에 갱신
       );
       expect(replies.flat().filter((r) => r.error)).toEqual([]);
     }
+  } finally {
+    await ctx.dispose();
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('실서버: upload_file은 지정한 작업 폴더 안의 .md만 읽는다', async () => {
+  const ctx = await request.newContext({ baseURL: BASE_URL, extraHTTPHeaders: HEADERS });
+  const tmp = mkdtempSync(join(tmpdir(), 'synalogue-mcp-files-'));
+  const work = join(tmp, 'work');
+  const tokenFile = join(tmp, 'agent-token.json');
+  const adapterPath = resolve(process.cwd(), '../tools/synalogue-mcp/index.mjs');
+  try {
+    mkdirSync(work);
+    writeFileSync(join(work, 'ok.md'), '# 보고\n');
+    writeFileSync(join(work, 'binary.md'), Buffer.from([0x23, 0xff, 0xfe]));
+    writeFileSync(join(work, 'nul.md'), Buffer.from('a\0b'));
+    writeFileSync(join(work, 'key.txt'), 'secret');
+    writeFileSync(join(tmp, 'outside.md'), 'outside');
+    symlinkSync(join(tmp, 'outside.md'), join(work, 'link.md'));
+    symlinkSync(tmp, join(work, 'up'));
+    symlinkSync(join(work, 'key.txt'), join(work, 'renamed.md'));
+    linkSync(join(tmp, 'outside.md'), join(work, 'hard.md'));
+
+    const username = `files${randomUUID().slice(0, 8)}`;
+    const su = await ctx.post('signup', {
+      data: {
+        email: `${username}@example.test`,
+        username,
+        display_name: '파일 테스터',
+        password: 'test-pass-long-password',
+        invite: 'dev-only',
+      },
+    });
+    expect(su.ok(), await su.text()).toBe(true);
+    const srv = (await (await ctx.post('servers', { data: { name: '파일 테스트' } })).json()) as {
+      id: string;
+    };
+    const created = (await (
+      await ctx.post(`servers/${srv.id}/agents`, {
+        data: { name: '파일 봇', slug: 'file_bot', scopes: ['files:read', 'files:write'] },
+      })
+    ).json()) as { enrollment_code: string };
+    const env = {
+      SYNALOGUE_URL: ORIGIN,
+      SYNALOGUE_ENROLLMENT_CODE: created.enrollment_code,
+      SYNALOGUE_TOKEN_FILE: tokenFile,
+      SYNALOGUE_WORK_DIR: work,
+    };
+    const upload = (id: number, args: Record<string, unknown>) => ({
+      jsonrpc: '2.0',
+      id,
+      method: 'tools/call',
+      params: { name: 'upload_file', arguments: args },
+    });
+    type Result = { isError?: boolean; content?: Array<{ text: string }> };
+
+    const rejected = [
+      '../outside.md',
+      join(tmp, 'outside.md'),
+      'link.md',
+      'up/outside.md',
+      'renamed.md',
+      'hard.md',
+      'binary.md',
+      'nul.md',
+      'key.txt',
+      tokenFile,
+      'missing.md',
+    ];
+    const first = await sendJsonRpcOverStdio(adapterPath, env, [
+      upload(1, { path: 'ok.md' }),
+    ]);
+    expect((first[0].result as Result).isError).toBe(false);
+    const replies = await sendJsonRpcOverStdio(
+      adapterPath,
+      env,
+      rejected.map((path, i) => upload(i + 1, { path })),
+    );
+    for (const reply of replies) {
+      const result = reply.result as Result;
+      expect(result.isError, rejected[Number(reply.id) - 1]).toBe(true);
+    }
+    for (const dir of ['', tmpdir() === '/' ? '' : '/']) {
+      const [reply] = await sendJsonRpcOverStdio(
+        adapterPath,
+        { ...env, SYNALOGUE_WORK_DIR: dir },
+        [upload(1, { path: join(work, 'ok.md') })],
+      );
+      expect((reply.result as Result).isError, `work dir "${dir}"`).toBe(true);
+    }
+    const [list] = await sendJsonRpcOverStdio(adapterPath, env, [
+      { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'list_files', arguments: {} } },
+    ]);
+    const files = (list.result as { structuredContent: { files: unknown[] } }).structuredContent;
+    expect(files.files).toHaveLength(1);
   } finally {
     await ctx.dispose();
     rmSync(tmp, { recursive: true, force: true });

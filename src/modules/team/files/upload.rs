@@ -9,7 +9,7 @@ use uuid::Uuid;
 use crate::platform::{App, Error, auth, bad, conflict, forbidden, missing};
 
 use super::multipart::{parse_multipart_file, sanitize_content_type, sanitize_filename};
-use super::{MAX_FILE_BYTES, MAX_FILES_PER_MESSAGE, fetch_channel_info};
+use super::{ChannelInfo, MAX_FILE_BYTES, MAX_FILES_PER_MESSAGE, fetch_channel_info};
 
 pub(super) async fn upload_message_file(
     State(a): State<App>,
@@ -61,11 +61,39 @@ pub(super) async fn upload_message_file(
         return Ok(response);
     }
 
+    check_channel_limits(&mut tx, sid, cid, mid, &info, size_bytes).await?;
+
+    let response = insert_file(
+        &mut tx,
+        sid,
+        cid,
+        mid,
+        uid,
+        &filename,
+        &content_type,
+        size_bytes,
+        part.data,
+        false,
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(response)
+}
+
+/// Per-message count, server quota and project quota for one channel file.
+async fn check_channel_limits(
+    tx: &mut Transaction<'static, Postgres>,
+    sid: Uuid,
+    cid: Uuid,
+    mid: Uuid,
+    info: &ChannelInfo,
+    size_bytes: i64,
+) -> Result<(), Error> {
     if sqlx::query_scalar::<_, bool>(
         "SELECT EXISTS(SELECT 1 FROM app.team_server_quotas WHERE server_id=$1)",
     )
     .bind(sid)
-    .fetch_one(&mut *tx)
+    .fetch_one(&mut **tx)
     .await?
     {
         // Already created by server trigger.
@@ -74,7 +102,7 @@ pub(super) async fn upload_message_file(
             "INSERT INTO app.team_server_quotas (server_id) VALUES ($1) ON CONFLICT DO NOTHING",
         )
         .bind(sid)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?;
     }
 
@@ -84,7 +112,7 @@ pub(super) async fn upload_message_file(
           WHERE server_id = $1",
     )
     .bind(sid)
-    .fetch_optional(&mut *tx)
+    .fetch_optional(&mut **tx)
     .await?
     .ok_or_else(missing)?;
 
@@ -99,7 +127,7 @@ pub(super) async fn upload_message_file(
     .bind(mid)
     .bind(cid)
     .bind(sid)
-    .fetch_one(&mut *tx)
+    .fetch_one(&mut **tx)
     .await?;
 
     if msg_count >= MAX_FILES_PER_MESSAGE {
@@ -121,7 +149,7 @@ pub(super) async fn upload_message_file(
         )
         .bind(sid)
         .bind(pid)
-        .fetch_one(&mut *tx)
+        .fetch_one(&mut **tx)
         .await?;
 
         match proj_used.checked_add(size_bytes) {
@@ -129,22 +157,50 @@ pub(super) async fn upload_message_file(
             _ => return Err(conflict("프로젝트 저장 용량을 초과했습니다.")),
         }
     }
+    Ok(())
+}
 
-    let response = insert_file(
-        &mut tx,
-        sid,
-        cid,
-        mid,
-        uid,
-        &filename,
-        &content_type,
-        size_bytes,
-        part.data,
-        false,
+/// Attach a file to a message the caller has just posted as an agent.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn attach_channel_file(
+    tx: &mut Transaction<'static, Postgres>,
+    sid: Uuid,
+    cid: Uuid,
+    mid: Uuid,
+    uid: Uuid,
+    agent_session_id: Uuid,
+    filename: &str,
+    content_type: &str,
+    data: &[u8],
+) -> Result<Uuid, Error> {
+    let size_bytes = i64::try_from(data.len()).map_err(|_| bad("파일이 너무 큽니다."))?;
+    let info = fetch_channel_info(tx, sid, cid).await?;
+    check_channel_limits(tx, sid, cid, mid, &info, size_bytes).await?;
+    let id: Uuid = sqlx::query_scalar(
+        "INSERT INTO app.team_files (
+           server_id, message_id, uploader_id,
+           filename, content_type, size_bytes, sha256, data, channel_id, agent_session_id
+         )
+         VALUES ($1, $2, $3, $4, $5, $6, encode(sha256($7), 'hex'), $7, $8, $9)
+         RETURNING id",
     )
+    .bind(sid)
+    .bind(mid)
+    .bind(uid)
+    .bind(filename)
+    .bind(content_type)
+    .bind(size_bytes)
+    .bind(data)
+    .bind(cid)
+    .bind(agent_session_id)
+    .fetch_one(&mut **tx)
     .await?;
-    tx.commit().await?;
-    Ok(response)
+    sqlx::query("INSERT INTO app.audit_logs (actor_id, action, target_id) VALUES ($1, 'agent.file.upload', $2)")
+        .bind(uid)
+        .bind(id)
+        .execute(&mut **tx)
+        .await?;
+    Ok(id)
 }
 
 #[allow(clippy::too_many_arguments)]

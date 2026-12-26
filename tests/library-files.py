@@ -182,7 +182,7 @@ for name, (data, content_type) in ALLOWED.items():
     assert "sandbox" in headers["content-security-policy"]
 listing = alice.files()
 assert len(listing["files"]) == len(ALLOWED)
-assert listing["quota"]["max_file_bytes"] == 100 * MIB
+assert listing["quota"]["max_file_bytes"] == 95 * MIB
 total = sum(len(d) for d, _ in ALLOWED.values())
 assert listing["quota"]["used_bytes"] == total
 assert set(listing["quota"]) >= {"quota_bytes", "used_bytes", "remaining_bytes", "max_file_bytes"}
@@ -193,14 +193,18 @@ print("PASS: every HTTP-constructible allowed type round-trips")
 for name, data in FORBIDDEN.items():
     status, body = alice.upload(name, data)
     assert status == 400 and "error" in body, (name, status, body)
-status, _ = alice.upload("huge.pdf", PDF + bytes(100 * MIB))
-assert status in (400, 413), status
+status, _ = alice.upload("huge.pdf", PDF + bytes(95 * MIB - len(PDF) + 1))
+assert status == 400, status
 assert alice.used() == total and len(alice.files()["files"]) == len(ALLOWED)
 assert alice.upload("x.pdf", PDF, syn=False)[0] == 403
 assert alice.upload("x.pdf", PDF, folder="Docs", late_folder=True)[0] == 400
 assert Client().upload("x.pdf", PDF)[0] == 401
 assert Client().request("/files")[0] == 401
-print("PASS: forbidden uploads rejected")
+status, edge = alice.upload("edge.pdf", PDF + bytes(95 * MIB - len(PDF)))
+assert status == 200 and edge["size"] == 95 * MIB, (status, edge)
+alice.ok(f"/files/{edge['id']}/trash", method="POST")
+alice.ok(f"/files/{edge['id']}", method="DELETE")
+print("PASS: forbidden uploads rejected, 95 MiB boundary")
 
 # Path traversal in folder and name, on upload and rename.
 for folder in ["..", "../etc", "a/../../b", "a//b", "a\x01b"]:

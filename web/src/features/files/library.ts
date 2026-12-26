@@ -23,7 +23,7 @@ export interface FilesResponse {
   quota: FileQuota;
 }
 
-export const MAX_LIBRARY_FILE_BYTES = 100 * 1024 * 1024;
+export const MAX_LIBRARY_FILE_BYTES = 95 * 1024 * 1024;
 export const MAX_VIEWER_BYTES = 20 * 1024 * 1024;
 const NOTE_IMPORT_PATTERN = /\.(md|markdown|txt)$/i;
 const ALLOWED_EXTENSIONS = new Set([

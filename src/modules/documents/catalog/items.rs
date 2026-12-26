@@ -686,10 +686,7 @@ pub(super) async fn reset_note_catalog(
     Ok(Json(item))
 }
 
-pub(in crate::modules::documents) fn validate_vault_rel_path(
-    raw: &str,
-    allow_empty: bool,
-) -> Result<String, Error> {
+pub(crate) fn validate_vault_rel_path(raw: &str, allow_empty: bool) -> Result<String, Error> {
     let cleaned = raw.trim().replace('\\', "/").trim_matches('/').to_string();
     if cleaned.is_empty() {
         if allow_empty {

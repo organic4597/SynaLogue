@@ -6,7 +6,7 @@
  *   node index.mjs                     run as an MCP stdio server
  *   node index.mjs connect --url U --client opencode|antigravity|print [--name N]
  *                  [--config PATH] [--token-file PATH] [--label L]
- *                  [--skill-sha256 HEX] [--agent ID] [--replace]
+ *                  [--skill-sha256 HEX] [--agent ID] [--work-dir PATH] [--replace]
  *   node index.mjs remove  --client opencode|antigravity --name N [--config PATH]
  *
  * The one-time enrollment code is read from a hidden prompt (or stdin), never argv.
@@ -18,6 +18,7 @@
  *   SYNALOGUE_AGENT_REFRESH_TOKEN Rotating refresh token (syna_rft_...)
  *   SYNALOGUE_ENROLLMENT_CODE     One-time code for first-start bootstrap
  *   SYNALOGUE_ORIGIN_LABEL        Host label sent during enrollment exchange
+ *   SYNALOGUE_WORK_DIR            The only folder upload_file may read from; unset = no file reads
  */
 
 import { createHash, randomUUID } from 'node:crypto';
@@ -27,10 +28,12 @@ import {
   closeSync,
   constants,
   existsSync,
+  fstatSync,
   fsyncSync,
   mkdirSync,
   openSync,
   readFileSync,
+  readSync,
   realpathSync,
   renameSync,
   rmSync,
@@ -38,7 +41,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { homedir, hostname } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
@@ -215,6 +218,84 @@ async function withLock(target, run) {
     critical--;
     if (!critical && pendingExit !== null) process.exit(pendingExit);
   }
+}
+
+// -------------------------------------------------------------- upload files
+
+const MAX_UPLOAD_BYTES = 1024 * 1024;
+const isMarkdown = (path) => /\.md$/i.test(path);
+
+/** Read one .md file from inside the work directory, after resolving every symlink. */
+function readWorkFile(path) {
+  const configured = (process.env.SYNALOGUE_WORK_DIR || '').trim();
+  if (!configured) {
+    throw new UserError('SYNALOGUE_WORK_DIR이 설정되지 않아 로컬 파일을 읽지 않습니다.');
+  }
+  let root;
+  try {
+    root = realpathSync(expandHome(configured));
+  } catch {
+    throw new UserError('SYNALOGUE_WORK_DIR 폴더를 열 수 없습니다.');
+  }
+  // A work directory containing the home folder would expose tokens and settings.
+  const home = relative(root, realpathSync(homedir()));
+  if (!home || (!home.startsWith('..') && !isAbsolute(home))) {
+    throw new UserError('SYNALOGUE_WORK_DIR은 홈 폴더나 그 상위 폴더일 수 없습니다.');
+  }
+  if (typeof path !== 'string' || !isMarkdown(path)) {
+    throw new UserError('.md 파일만 올릴 수 있습니다.');
+  }
+  let target;
+  try {
+    target = realpathSync(resolve(root, path));
+  } catch {
+    throw new UserError(`파일이 없습니다: ${path}`);
+  }
+  if (!target.startsWith(root.endsWith(sep) ? root : root + sep)) {
+    throw new UserError('작업 폴더 밖의 파일은 올릴 수 없습니다.');
+  }
+  if (!isMarkdown(target)) throw new UserError('.md 파일만 올릴 수 있습니다.');
+  // NOFOLLOW/NONBLOCK: a swapped-in link or FIFO must not be followed or block.
+  const fd = openSync(target, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const info = fstatSync(fd);
+    // A second hard link may be another name for a file outside the folder.
+    if (!info.isFile() || info.nlink > 1) throw new UserError('일반 파일만 올릴 수 있습니다.');
+    if (info.size > MAX_UPLOAD_BYTES) throw new UserError('파일은 1MiB 이하여야 합니다.');
+    const buffer = Buffer.alloc(info.size);
+    let length = 0;
+    while (length < buffer.length) {
+      const read = readSync(fd, buffer, length, buffer.length - length, null);
+      if (!read) break;
+      length += read;
+    }
+    let content;
+    try {
+      content = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(
+        buffer.subarray(0, length),
+      );
+    } catch {
+      throw new UserError('UTF-8 텍스트가 아닙니다.');
+    }
+    if (content.includes('\0')) throw new UserError('텍스트가 아닌 내용은 올릴 수 없습니다.');
+    return { filename: basename(path), content };
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** Offer `path` in place of `content`: the adapter reads the file itself. */
+function describeUpload(reply) {
+  const tool = reply?.result?.tools?.find((t) => t.name === 'upload_file');
+  if (!tool) return reply;
+  tool.description +=
+    ' This adapter can read the file for you: pass `path` (inside SYNALOGUE_WORK_DIR) instead of filename and content.';
+  tool.inputSchema.properties.path = {
+    type: 'string',
+    description: '.md file inside the configured work directory',
+  };
+  tool.inputSchema.required = [];
+  return reply;
 }
 
 // ------------------------------------------------------------------- adapter
@@ -402,7 +483,27 @@ async function runAdapter() {
     // JSON-RPC notifications have no `id` and expect no response.
     if (msg.id === undefined && String(msg.method).startsWith('notifications/')) return;
     try {
-      const result = await forwardMcp(msg);
+      const args = msg.params?.arguments;
+      if (
+        msg.method === 'tools/call' &&
+        msg.params?.name === 'upload_file' &&
+        args?.path !== undefined
+      ) {
+        try {
+          const { path, content, ...rest } = args;
+          if (content !== undefined) throw new UserError('path와 content를 함께 넣지 마세요.');
+          msg.params.arguments = { ...rest, ...readWorkFile(path) };
+        } catch (err) {
+          const text = err instanceof UserError ? err.message : '파일을 읽지 못했습니다.';
+          if (msg.id !== undefined) {
+            const result = { content: [{ type: 'text', text }], isError: true };
+            reply({ jsonrpc: '2.0', id: msg.id, result });
+          }
+          return;
+        }
+      }
+      let result = await forwardMcp(msg);
+      if (msg.method === 'tools/list') result = describeUpload(result);
       if (msg.id !== undefined) reply(result);
     } catch (err) {
       if (msg.id !== undefined) {
@@ -668,6 +769,7 @@ function parseArgs(argv) {
     'label',
     'skill-sha256',
     'agent',
+    'work-dir',
   ];
   const options = {};
   for (let i = 0; i < argv.length; i++) {
@@ -768,6 +870,7 @@ async function connect(argv) {
   const script = fileURLToPath(import.meta.url);
   const tokenFile = expandHome(options['token-file'] ?? defaultTokenFile(options.name));
   const environment = { SYNALOGUE_URL: url, SYNALOGUE_TOKEN_FILE: tokenFile };
+  if (options['work-dir']) environment.SYNALOGUE_WORK_DIR = expandHome(options['work-dir']);
   const client = CLIENTS[options.client];
   // The settings to paste by hand, in that client's own shape.
   const snippet = ({ root, entry }) =>

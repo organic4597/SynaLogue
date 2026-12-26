@@ -7,7 +7,7 @@ CREATE TABLE app.library_files (
     folder text NOT NULL DEFAULT '' CHECK (octet_length(folder) <= 1024),
     name text NOT NULL CHECK (octet_length(name) BETWEEN 1 AND 255 AND name !~ '[/\\]'),
     content_type text NOT NULL CHECK (char_length(content_type) BETWEEN 1 AND 127),
-    size_bytes bigint NOT NULL CHECK (size_bytes > 0 AND size_bytes <= 104857600),
+    size_bytes bigint NOT NULL CHECK (size_bytes > 0 AND size_bytes <= 99614720),
     data bytea NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now(),

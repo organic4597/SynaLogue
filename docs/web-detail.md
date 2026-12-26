@@ -193,7 +193,7 @@ tags: [synalogue, public-note, 상세설계]
 | `POST /files/{id}/trash`, `/restore` | 휴지통 이동·복원 |
 | `DELETE /files/{id}` | 휴지통 항목만 영구 삭제, 용량 반환 |
 
-허용: pdf, png, jpg/jpeg, gif, webp, hwp(5.x), hwpx, docx, xlsx, pptx. 확장자와 내용이 모두 맞아야 하며 파일당 100 MiB, 개인 저장 용량에 합산한다. 매크로(`vbaProject.bin` 등)가 있거나 ZIP 항목 10,000개·압축 해제 512 MiB를 넘으면 거부한다. 휴지통 파일은 자동 삭제하지 않는다. 카탈로그 폴더 이름 변경은 파일도 함께 옮기며 `moved_count`에 포함한다. 뷰어를 위해 CSP에 `script-src 'wasm-unsafe-eval'`과 `worker-src 'self' blob:`를 둔다.
+허용: pdf, png, jpg/jpeg, gif, webp, hwp(5.x), hwpx, docx, xlsx, pptx. 확장자와 내용이 모두 맞아야 하며 파일당 95 MiB(Cloudflare 요청 본문 100 MB 제한 때문), 개인 저장 용량에 합산한다. 노트 첨부와 팀 채널 첨부의 상한(100 MiB)은 그대로다. 매크로(`vbaProject.bin` 등)가 있거나 ZIP 항목 10,000개·압축 해제 512 MiB를 넘으면 거부한다. 휴지통 파일은 자동 삭제하지 않는다. 카탈로그 폴더 이름 변경은 파일도 함께 옮기며 `moved_count`에 포함한다. 뷰어를 위해 CSP에 `script-src 'wasm-unsafe-eval'`과 `worker-src 'self' blob:`를 둔다.
 
 변경 요청은 요청자·경로·중복 방지 키를 검사한다. 같은 키·같은 입력이면 기존 결과를 반환하고 다른 입력이면 `409`다. 서버 자료는 본문의 `server_id`를 신뢰하지 않고 경로·대상·상위 소속을 대조한다. 홈은 여러 서버의 조회 결과를 나란히 표시하며 서버 간 종합 문서를 만들지 않는다.
 

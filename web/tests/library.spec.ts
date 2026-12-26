@@ -78,7 +78,7 @@ async function installFilesMock(page: Page, options: MockOptions = {}) {
   const logs: UploadLog[] = [];
   const quotaLimit = options.quotaBytes ?? 1024 * 1024;
   let usedBytes = options.initialUsed ?? files.reduce((sum, f) => sum + f.size, 0);
-  const maxFileBytes = options.maxFileBytes ?? 100 * 1024 * 1024;
+  const maxFileBytes = options.maxFileBytes ?? 95 * 1024 * 1024;
   let seq = files.length;
 
   const quota = (): Quota => ({

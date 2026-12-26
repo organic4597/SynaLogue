@@ -17,7 +17,7 @@
 
 - MCP 주소: `<서버 주소>/mcp` (Streamable HTTP, `Authorization: Bearer <접근 토큰>`).
 - 메타데이터: `/.well-known/oauth-protected-resource`, `/.well-known/oauth-authorization-server`.
-- 스코프: `chat:read`, `chat:write`, `handoff`, `notes:write`. 문서 읽기 전용 스코프는 없다(문서를 읽으려면 `notes:write`). 등록 시 지정하지 않으면 네 개 모두 부여된다.
+- 스코프: `chat:read`, `chat:write`, `handoff`, `notes:write`, `files:read`, `files:write`. `files:*`는 기본 꺼짐이며 에이전트 소유자만 켤 수 있다. 업로드는 `.md`만 가능하고, 문서함 폴더 단위 권한이 없어 에이전트는 `에이전트/<slug>/` 아래에만 새 문서를 만들며 자기가 올린 문서와 허용된 노트만 본다. 문서 읽기 전용 스코프는 없다(문서를 읽으려면 `notes:write`). 등록 시 지정하지 않으면 `files:*`를 뺀 네 개가 부여된다.
 - 서버는 호출과 갱신마다 소유자 계정 상태와 서버 참여를 다시 확인한다.
 - **에이전트당 연결은 하나다.** 새 연결 코드 발급(재발급)과 OAuth 승인은 모두 그 즉시 이전 토큰과 대기 중인 코드를 폐기한다. 여러 컴퓨터에서 쓰려면 에이전트를 따로 등록한다.
 - 토큰 갱신·교환과 회수·재발급·승인은 `agent_sessions` 행 잠금으로 순서대로 처리한다. 회수와 겹친 갱신이 살아 있는 토큰을 남기지 않는다.

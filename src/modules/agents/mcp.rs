@@ -10,11 +10,12 @@ use crate::platform::{
     Actor, App, Error, Tx, auth_agent, bad, conflict, forbidden, missing, resolve_public_origin,
 };
 
+use super::files;
 use super::handoffs::{
     accept_handoff_inner, complete_handoff_inner, create_handoff_inner, heartbeat_handoff_inner,
     list_handoffs_inner, patch_handoff_inner,
 };
-use super::queue::{ack_queue_inner, enqueue_message_events, poll_queue_inner};
+use super::queue::{ack_queue_inner, poll_queue_inner};
 use super::registry::{
     enforce_agent_channel_scope, enforce_agent_note_scope, enforce_agent_rate_limit,
     enforce_agent_turn_limit, is_protected_note_body, require_note_scope,
@@ -272,6 +273,42 @@ fn tool_definitions() -> Value {
             }
         },
         {
+            "name": "upload_file",
+            "description": "Upload ONLY a Markdown (.md) UTF-8 text file (max 1 MiB; needs files:write). Without channel_id it becomes a new note in the owner's 문서함 under 에이전트/<your slug>/<folder>. With channel_id it is attached to a new channel message (also needs chat:write). Existing files are never overwritten.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "filename": { "type": "string", "description": "Name ending in .md" },
+                    "content": { "type": "string", "description": "UTF-8 Markdown text" },
+                    "folder": { "type": "string", "description": "Sub-folder below your own 문서함 folder" },
+                    "channel_id": { "type": "string" },
+                    "reply_to": { "type": "string" },
+                    "message": { "type": "string" }
+                },
+                "required": ["filename", "content"]
+            }
+        },
+        {
+            "name": "list_files",
+            "description": "Needs files:read. Without channel_id: your own uploads and the notes your owner allowed. With channel_id: that channel's attachments (also needs chat:read).",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "channel_id": { "type": "string" } }
+            }
+        },
+        {
+            "name": "read_file",
+            "description": "Read one text file (max 1 MiB) by the file_id from list_files; pass channel_id for a channel attachment. Needs files:read.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "file_id": { "type": "string" },
+                    "channel_id": { "type": "string" }
+                },
+                "required": ["file_id"]
+            }
+        },
+        {
             "name": "propose_note_edit",
             "description": "Submit a change proposal for a note requiring human approval.",
             "inputSchema": {
@@ -476,61 +513,8 @@ async fn dispatch_tool(
             enforce_agent_rate_limit(tx, actor).await?;
             enforce_agent_turn_limit(tx, actor, sid, cid, reply_to).await?;
 
-            let archived: Option<bool> = sqlx::query_scalar(
-                "SELECT COALESCE(p.archived, false)
-                 FROM app.team_channels c
-                 LEFT JOIN app.team_projects p ON p.id = c.project_id
-                 WHERE c.id = $1 AND c.server_id = $2",
-            )
-            .bind(cid)
-            .bind(sid)
-            .fetch_optional(&mut **tx)
-            .await?;
-            match archived {
-                None => return Err(missing()),
-                Some(true) => return Err(conflict("보관된 프로젝트는 읽기 전용입니다.")),
-                Some(false) => {}
-            }
-
-            let seq: i64 = sqlx::query_scalar(
-                "INSERT INTO app.team_channel_seqs (channel_id, last_seq)
-                 VALUES ($1, 1)
-                 ON CONFLICT (channel_id)
-                 DO UPDATE SET last_seq = app.team_channel_seqs.last_seq + 1
-                 RETURNING last_seq",
-            )
-            .bind(cid)
-            .fetch_one(&mut **tx)
-            .await?;
-
-            let msg_id: Uuid = sqlx::query_scalar(
-                "INSERT INTO app.team_messages
-                   (server_id, channel_id, author_id, agent_session_id, body, reply_to, client_id, seq)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-                 RETURNING id",
-            )
-            .bind(sid)
-            .bind(cid)
-            .bind(actor.user_id)
-            .bind(agent.session_id)
-            .bind(body)
-            .bind(reply_to)
-            .bind(Uuid::new_v4())
-            .bind(seq)
-            .fetch_one(&mut **tx)
-            .await?;
-
-            let notified = enqueue_message_events(
-                tx,
-                sid,
-                cid,
-                msg_id,
-                reply_to,
-                actor.user_id,
-                Some(agent.session_id),
-                body,
-            )
-            .await?;
+            let (msg_id, seq, notified) =
+                files::post_channel_message(tx, actor, sid, cid, body, reply_to).await?;
             notify_ids.push(cid);
             notify_ids.extend(notified);
             json!({
@@ -647,6 +631,16 @@ async fn dispatch_tool(
             notify_ids.push(cid);
             json!({ "id": tid, "channel_id": cid, "message_id": mid, "title": title, "decision": decision })
         }
+
+        "upload_file" => {
+            let (saved, notify) = files::upload(tx, actor, args).await?;
+            notify_ids.extend(notify);
+            saved
+        }
+
+        "list_files" => files::list(tx, actor, args).await?,
+
+        "read_file" => files::read(tx, actor, args).await?,
 
         "list_notes" => {
             require_note_scope(agent)?;
@@ -961,7 +955,7 @@ pub(super) async fn handle_mcp(
         Err(Error(StatusCode::UNAUTHORIZED, msg)) => {
             let mut res = (StatusCode::UNAUTHORIZED, Json(json!({ "error": msg }))).into_response();
             let hdr = format!(
-                "Bearer resource_metadata=\"{origin}/.well-known/oauth-protected-resource\", scope=\"chat:read chat:write handoff notes:write\""
+                "Bearer resource_metadata=\"{origin}/.well-known/oauth-protected-resource\", scope=\"chat:read chat:write handoff notes:write files:read files:write\""
             );
             if let Ok(v) = HeaderValue::from_str(&hdr) {
                 res.headers_mut().insert("www-authenticate", v);

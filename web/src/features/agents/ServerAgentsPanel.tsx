@@ -48,6 +48,8 @@ const ALL_SCOPES: Array<{ id: string; label: string }> = [
   { id: 'chat:write', label: '메시지 작성' },
   { id: 'handoff', label: '1:1 작업 인계' },
   { id: 'notes:write', label: '지정 문서 편집·제안' },
+  { id: 'files:read', label: '파일 목록·읽기' },
+  { id: 'files:write', label: '.md 파일 올리기' },
 ];
 
 const WAKE_LABELS: Record<ServerAgent['wake_policy'], string> = {
