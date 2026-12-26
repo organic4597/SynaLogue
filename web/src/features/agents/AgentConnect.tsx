@@ -92,11 +92,25 @@ function connectCommand(
   );
 }
 
-function CopyButton({ text, label }: { text: string; label: string }) {
+const METHODS = [
+  {
+    id: 'command',
+    title: '연결 명령 (권장)',
+    detail: '에이전트 컴퓨터의 터미널에서 실행합니다. 브라우저가 필요 없습니다.',
+  },
+  {
+    id: 'oauth',
+    title: '브라우저 로그인 승인',
+    detail: '원격 MCP 주소를 등록하고 브라우저에서 승인합니다 (OAuth).',
+  },
+] as const;
+
+function CopyButton({ text, label, primary }: { text: string; label: string; primary?: boolean }) {
   const [copied, setCopied] = useState(false);
   return (
     <button
       type="button"
+      className={primary ? 'primary agent-copy' : 'agent-copy'}
       disabled={!text}
       onClick={() => {
         navigator.clipboard
@@ -307,7 +321,11 @@ export function AgentConnectDialog({
       </header>
       <ol className="agent-steps" aria-label="진행 단계">
         {STEPS.map((label, i) => (
-          <li key={label} aria-current={i === step ? 'step' : undefined}>
+          <li
+            key={label}
+            aria-current={i === step ? 'step' : undefined}
+            data-done={i < step || undefined}
+          >
             {i + 1}. {label}
           </li>
         ))}
@@ -317,7 +335,7 @@ export function AgentConnectDialog({
           {error}
         </p>
       )}
-      <h3 ref={heading} tabIndex={-1}>
+      <h3 ref={heading} tabIndex={-1} className="agent-step-title">
         {STEPS[step]}
       </h3>
 
@@ -340,7 +358,9 @@ export function AgentConnectDialog({
               <option value={NEW}>새 에이전트 등록</option>
             </select>
           </label>
-          {selected && <small className="muted">현재: {connectionLabel(selected.connection)}</small>}
+          {selected && (
+            <small className="muted">현재 연결: {connectionLabel(selected.connection).replace('연결 없음', '없음')}</small>
+          )}
           {creating && (
             <>
               <small className="muted">
@@ -472,49 +492,47 @@ export function AgentConnectDialog({
 
       {step === 1 && (
         <form className="stack" onSubmit={(e) => void prepare(e)}>
-          <fieldset className="agent-scope-set">
-            <legend>연결 방법</legend>
-            <label className="row agent-check-label">
-              <input
-                type="radio"
-                name="connect-method"
-                checked={method === 'command'}
-                onChange={() => setMethod('command')}
-              />
-              <span>연결 명령 (권장, 브라우저 불필요)</span>
-            </label>
-            <label className="row agent-check-label">
-              <input
-                type="radio"
-                name="connect-method"
-                checked={method === 'oauth'}
-                onChange={() => setMethod('oauth')}
-              />
-              <span>브라우저 로그인 승인 (원격 MCP · OAuth)</span>
-            </label>
+          <fieldset className="agent-methods">
+            <legend className="sr-only">연결 방법</legend>
+            {METHODS.map((m) => (
+              <label key={m.id} className="agent-method">
+                <input
+                  type="radio"
+                  name="connect-method"
+                  checked={method === m.id}
+                  onChange={() => setMethod(m.id)}
+                />
+                <span>
+                  <strong>{m.title}</strong>
+                  <small>{m.detail}</small>
+                </span>
+              </label>
+            ))}
           </fieldset>
           {method === 'command' ? (
             <>
-              <label>
-                클라이언트
-                <select value={client} onChange={(e) => setClient(e.target.value as ClientId)}>
-                  {CLIENTS.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                사용 기한
-                <select value={lifetime} onChange={(e) => setLifetime(Number(e.target.value))}>
-                  {LIFETIMES.map((l) => (
-                    <option key={l.days} value={l.days}>
-                      {l.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              <div className="agent-policy-grid">
+                <label>
+                  클라이언트
+                  <select value={client} onChange={(e) => setClient(e.target.value as ClientId)}>
+                    {CLIENTS.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  사용 기한
+                  <select value={lifetime} onChange={(e) => setLifetime(Number(e.target.value))}>
+                    {LIFETIMES.map((l) => (
+                      <option key={l.days} value={l.days}>
+                        {l.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
               <small className="muted">
                 {lifetime === 0
                   ? UNLIMITED_NOTE
@@ -547,49 +565,72 @@ export function AgentConnectDialog({
         <div className="stack">
           {method === 'command' ? (
             <>
-              <ol className="agent-connect-list">
-                <li>아래 명령을 복사해 에이전트가 있는 컴퓨터(Linux·macOS, Node 20+)에서 실행합니다.</li>
-                <li>“등록 코드 붙여넣기”가 나오면 코드를 붙여넣고 Enter를 누릅니다.</li>
-                <li>끝나면 에이전트 클라이언트를 다시 시작합니다.</li>
+              <ol className="agent-tasks">
+                <li>
+                  <p>
+                    <strong>명령 복사</strong> 에이전트가 있는 컴퓨터(Linux·macOS, Node 20+)의
+                    터미널에 붙여넣고 실행합니다.
+                  </p>
+                  {hashFailed ? (
+                    <p role="alert" className="danger">
+                      명령을 만들 수 없습니다. HTTPS 주소로 접속했는지 확인한 뒤 새로고침하세요.
+                    </p>
+                  ) : (
+                    <>
+                      <CopyButton primary text={command} label="연결 명령 복사" />
+                      <details className="agent-fold">
+                        <summary>명령 전체 보기</summary>
+                        <pre className="agent-snippet" aria-label="연결 명령">
+                          {command || '연결 명령을 준비하는 중…'}
+                        </pre>
+                      </details>
+                    </>
+                  )}
+                </li>
+                <li>
+                  <p>
+                    <strong>등록 코드 붙여넣기</strong> “등록 코드 붙여넣기”가 나오면 붙여넣고
+                    Enter를 누릅니다.
+                  </p>
+                  <section className="stack" aria-label="일회용 에이전트 등록 코드">
+                    <div className="agent-code-row">
+                      <code>{code}</code>
+                      <CopyButton text={code} label="코드 복사" />
+                    </div>
+                    <small className="muted">10분 동안 한 번만 쓸 수 있습니다.</small>
+                  </section>
+                </li>
+                <li>
+                  <p>
+                    <strong>클라이언트 다시 시작</strong> 명령이 끝나면 에이전트 클라이언트를 다시
+                    시작하고 연결을 확인합니다.
+                  </p>
+                </li>
               </ol>
-              {hashFailed ? (
-                <p role="alert" className="danger">
-                  명령을 만들 수 없습니다. HTTPS 주소로 접속했는지 확인한 뒤 새로고침하세요.
-                </p>
-              ) : (
-                <pre className="agent-snippet" aria-label="연결 명령">
-                  {command || '연결 명령을 준비하는 중…'}
-                </pre>
-              )}
-              <div className="row">
-                <CopyButton text={command} label="연결 명령 복사" />
-              </div>
-              <section className="stack" aria-label="일회용 에이전트 등록 코드">
-                <span>등록 코드 (10분, 1회)</span>
-                <div className="agent-code-row">
-                  <code>{code}</code>
-                  <CopyButton text={code} label="코드 복사" />
-                </div>
-              </section>
               <small className="muted">
                 코드는 명령 기록에 남지 않습니다. 내려받은 파일은 SHA-256이 맞을 때만 실행됩니다.
               </small>
             </>
           ) : (
             <>
-              <div className="agent-code-row">
-                <code>{mcpUrl}</code>
-                <CopyButton text={mcpUrl} label="MCP 주소 복사" />
-              </div>
-              <ol className="agent-connect-list">
-                <li>에이전트 클라이언트에 위 주소를 원격 MCP 서버로 등록합니다.</li>
+              <ol className="agent-tasks">
                 <li>
-                  client_id를 묻거나 동적 등록 오류가 나면 아무 식별자(예: {commandName})를 직접
-                  적습니다.
+                  <p>
+                    <strong>MCP 주소 등록</strong> 에이전트 클라이언트에 원격 MCP 서버로
+                    추가합니다. client_id를 묻거나 동적 등록 오류가 나면 아무 식별자(예:{' '}
+                    {commandName})를 적습니다.
+                  </p>
+                  <div className="agent-code-row">
+                    <code>{mcpUrl}</code>
+                    <CopyButton primary text={mcpUrl} label="MCP 주소 복사" />
+                  </div>
                 </li>
                 <li>
-                  브라우저의 “외부 에이전트 MCP 접근 승인” 화면에서 @{target.slug}와 사용 기한을
-                  고르고 “접근 승인”을 누릅니다. 승인하면 지금 연결은 끊깁니다(에이전트당 연결 하나).
+                  <p>
+                    <strong>브라우저에서 승인</strong> “외부 에이전트 MCP 접근 승인” 화면에서 @
+                    {target.slug}와 사용 기한을 고르고 “접근 승인”을 누릅니다. 승인하면 지금 연결은
+                    끊깁니다(에이전트당 연결 하나).
+                  </p>
                 </li>
               </ol>
               <small className="muted">브라우저를 열 수 없는 서버에는 연결 명령을 쓰세요.</small>
@@ -599,7 +640,7 @@ export function AgentConnectDialog({
             <button type="button" className="ghost" onClick={() => setStep(1)}>
               이전
             </button>
-            <button type="button" className="primary" onClick={() => setStep(3)}>
+            <button type="button" onClick={() => setStep(3)}>
               연결 확인
             </button>
           </div>
@@ -629,50 +670,54 @@ export function AgentConnectDialog({
         </div>
       )}
 
-      <details>
-        <summary>만료와 연결 끊기</summary>
-        <p>
-          접근 토큰은 1시간마다 자동 갱신됩니다. 선택한 사용 기한이 지나면 다시 연결해야 합니다.
-          갱신 토큰이 두 번 쓰이면 안전을 위해 에이전트가 회수됩니다.
-        </p>
-        <p>
-          끊으려면 에이전트 목록에서 “회수”를 누릅니다. 에이전트 컴퓨터의 설정까지 지우려면{' '}
-          <code>node ~/.local/share/synalogue-mcp/index.mjs remove --client opencode --name NAME</code>
-          을 실행합니다.
-        </p>
-      </details>
-      <details>
-        <summary>MCP 주소와 내려받기</summary>
-        <div className="agent-code-row">
-          <code className="agent-mcp-url">{mcpUrl}</code>
+      {(step === 0 || step === 2) && (
+        <div className="agent-help">
+        <details>
+          <summary>만료와 연결 끊기</summary>
+          <p>
+            접근 토큰은 1시간마다 자동 갱신됩니다. 선택한 사용 기한이 지나면 다시 연결해야 합니다.
+            갱신 토큰이 두 번 쓰이면 안전을 위해 에이전트가 회수됩니다.
+          </p>
+          <p>
+            끊으려면 에이전트 목록에서 “회수”를 누릅니다. 에이전트 컴퓨터의 설정까지 지우려면{' '}
+            <code>node ~/.local/share/synalogue-mcp/index.mjs remove --client opencode --name NAME</code>
+            을 실행합니다.
+          </p>
+        </details>
+        <details>
+          <summary>MCP 주소와 내려받기</summary>
+          <div className="agent-code-row">
+            <code className="agent-mcp-url">{mcpUrl}</code>
+          </div>
+          <div className="row">
+            <a className="agent-download" href={ADAPTER_PATH} download="synalogue-mcp.mjs">
+              <Download size={14} aria-hidden="true" /> 연결 도구 내려받기
+            </a>
+            <a className="agent-download" href={SKILL_PATH} download="SKILL.md">
+              <Download size={14} aria-hidden="true" /> 에이전트 스킬 내려받기
+            </a>
+          </div>
+          <p className="muted">연결 도구 SHA-256: {hashes?.adapter ?? '계산 중…'}</p>
+          <p className="muted">스킬 SHA-256: {hashes?.skill ?? '계산 중…'}</p>
+        </details>
+        <details>
+          <summary>클라이언트별 안내</summary>
+          <p>
+            <strong>OpenCode</strong>: 연결 명령이 <code>~/.config/opencode/opencode.json(c)</code>의{' '}
+            <code>mcp.servers</code>에 추가하고 스킬을 설치합니다. 기존 파일은 백업하고,
+            JSONC의 주석과 서식은 그대로 둡니다.
+          </p>
+          <p>
+            <strong>Antigravity</strong>: <code>~/.gemini/config/mcp_config.json</code>에 추가하고
+            스킬을 설치합니다. <code>agy</code>의 <code>/mcp</code>로 확인합니다.
+          </p>
+          <p>
+            <strong>Claude Code · Codex 등</strong>: “기타”를 고르면 설정 조각을 출력합니다. 스킬은
+            내려받아 클라이언트의 스킬 폴더에 <code>synalogue/SKILL.md</code>로 두세요.
+          </p>
+        </details>
         </div>
-        <div className="row">
-          <a className="agent-download" href={ADAPTER_PATH} download="synalogue-mcp.mjs">
-            <Download size={14} aria-hidden="true" /> 연결 도구 내려받기
-          </a>
-          <a className="agent-download" href={SKILL_PATH} download="SKILL.md">
-            <Download size={14} aria-hidden="true" /> 에이전트 스킬 내려받기
-          </a>
-        </div>
-        <p className="muted">연결 도구 SHA-256: {hashes?.adapter ?? '계산 중…'}</p>
-        <p className="muted">스킬 SHA-256: {hashes?.skill ?? '계산 중…'}</p>
-      </details>
-      <details>
-        <summary>클라이언트별 안내</summary>
-        <p>
-          <strong>OpenCode</strong> — 연결 명령이 <code>~/.config/opencode/opencode.json</code>의{' '}
-          <code>mcp.servers</code>에 추가하고 스킬을 설치합니다. 기존 파일은 백업합니다. 주석이 있는
-          JSONC는 고치지 않고 넣을 내용을 보여 줍니다.
-        </p>
-        <p>
-          <strong>Antigravity</strong> — <code>~/.gemini/config/mcp_config.json</code>에 추가하고
-          스킬을 설치합니다. <code>agy</code>의 <code>/mcp</code>로 확인합니다.
-        </p>
-        <p>
-          <strong>Claude Code · Codex 등</strong> — “기타”를 고르면 설정 조각을 출력합니다. 스킬은
-          내려받아 클라이언트의 스킬 폴더에 <code>synalogue/SKILL.md</code>로 두세요.
-        </p>
-      </details>
+      )}
     </dialog>
   );
 }

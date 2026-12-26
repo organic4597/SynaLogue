@@ -20,22 +20,6 @@
   border: 0;
   box-shadow: none;
 }
-.writing-page input.writing-title {
-  width: 100%;
-  min-width: 0;
-  height: auto;
-  padding: 0.25rem 0;
-  background: transparent;
-  border: none;
-  border-radius: 0;
-  box-shadow: none;
-  font: 750 2.25rem/1.35 var(--syna-font-sans);
-  letter-spacing: -0.03em;
-}
-.writing-page input.writing-title:focus-visible {
-  outline: none;
-  box-shadow: inset 0 -2px var(--syna-border-focus);
-}
 .writing-body .cm-editor {
   border: none;
   border-radius: 0;
@@ -157,9 +141,6 @@
 @media (max-width: 700px) {
   .writing-page {
     margin-top: 0.25rem;
-  }
-  .writing-page input.writing-title {
-    font-size: 1.8rem;
   }
   .writing-body .cm-editor {
     font-size: 1rem;

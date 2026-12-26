@@ -2638,3 +2638,56 @@
     }
   }
 }
+
+/* 레이아웃 공통 보정 */
+@layer app {
+  /* 카드형 버튼(.stack)은 가운데 정렬이 아니라 왼쪽 정렬 카드다. */
+  button.stack { align-items: stretch; text-align: left; white-space: normal; }
+
+  /* 고정된 입력창 아래 틈으로 메시지가 비치지 않게 바탕색으로 막는다. */
+  .message-composer::after {
+    content: '';
+    position: absolute;
+    inset: calc(100% + 1px) -1px auto;
+    height: 14px;
+    background: var(--syna-bg-canvas);
+    pointer-events: none;
+  }
+
+  .topbar-left h1 { flex: none; }
+
+  .tray-heading { flex-wrap: nowrap; min-width: 0; }
+  .tray-heading > strong { min-width: 0; }
+  .tray-heading > strong > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tray-heading > button { flex: none; }
+
+  .my-agents-list .row { flex-wrap: nowrap; min-width: 0; }
+  .my-agent-link > .row:first-child { flex: 1; }
+  .my-agent-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  .writing-page textarea.writing-title {
+    display: block;
+    width: 100%;
+    min-width: 0;
+    min-height: 0;
+    padding: 0.25rem 0;
+    resize: none;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    background: transparent;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+    font-weight: 750;
+    font-size: 2.25rem;
+    line-height: 1.35;
+    letter-spacing: -0.03em;
+  }
+  .writing-page textarea.writing-title:focus-visible { outline: none; box-shadow: inset 0 -2px var(--syna-border-focus); }
+
+  @media (max-width: 740px) {
+    .writing-page textarea.writing-title { font-size: 1.8rem; }
+    .mobile-drawer-servers { flex-direction: column; flex-wrap: nowrap; }
+    .mobile-drawer-server { min-width: 0; overflow-wrap: anywhere; }
+  }
+}

@@ -8,7 +8,13 @@
   gap: 10px;
   border-bottom: 1px solid var(--syna-border, var(--border));
   padding-bottom: 10px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.user-settings-tabs > * {
+  flex: none;
 }
 
 .user-settings-card {

@@ -41,6 +41,9 @@ const KIND_LABELS: Record<string, string> = {
   reply: "답글",
   task: "작업",
   friend_request: "친구 요청",
+  message: "메시지",
+  group_invite: "그룹 초대",
+  friend_accept: "친구 수락",
 };
 
 function serverToneIndex(id: string): number {

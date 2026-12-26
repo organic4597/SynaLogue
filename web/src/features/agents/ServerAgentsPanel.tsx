@@ -398,7 +398,7 @@ export function ServerAgentsPanel({
                 <small className="muted">
                   소유자: {ag.owner_display_name ?? '멤버'} · 호스트: {ag.origin_label || '미지정'}{' '}
                   · {WAKE_LABELS[ag.wake_policy]} · 스코프: {ag.scopes.join(', ')}
-                  {isMine && ` · 연결: ${connectionLabel(ag.connection)}`}
+                  {isMine && ` · 연결: ${connectionLabel(ag.connection).replace('연결 없음', '없음')}`}
                 </small>
               )}
             </article>

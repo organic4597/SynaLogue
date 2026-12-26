@@ -1,5 +1,5 @@
 import { createPortal } from 'react-dom';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useLayoutEffect, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { minimalSetup } from 'codemirror';
 import { drawSelection, EditorView, highlightActiveLine, keymap, placeholder, type ViewUpdate } from '@codemirror/view';
 import { Compartment, EditorSelection, EditorState, Prec, Transaction } from '@codemirror/state';
@@ -1390,7 +1390,7 @@ export default function Editor({ me }: { me: Me }) {
   const [byteMetaMap, setByteMetaMap] = useState<Record<string, ByteMeta>>({});
 
   // Refs for stable closures, CodeMirror integration, and leak-free lease management
-  const titleInput = useRef<HTMLInputElement>(null);
+  const titleInput = useRef<HTMLTextAreaElement>(null);
   const newNoteId = useRef<string | null>(null);
   const [selectionPos, setSelectionPos] = useState<number | null>(null);
   const closePopup = useCallback(() => {
@@ -3050,6 +3050,25 @@ export default function Editor({ me }: { me: Me }) {
     }
   }, [selectedNote, title, editorEditable]);
 
+  // 긴 제목은 잘리지 않고 줄바꿈되도록 내용 높이에 맞춘다.
+  useLayoutEffect(() => {
+    const el = titleInput.current;
+    if (!el) return;
+    const fit = () => {
+      el.style.height = 'auto';
+      el.style.height = `${el.scrollHeight}px`;
+    };
+    fit();
+    let width = el.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (el.clientWidth === width) return;
+      width = el.clientWidth;
+      fit();
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [title, viewMode, selectedNote?.id]);
+
   const titleMissing = editorEditable && !title.trim();
 
   const handleTitleChange = (nextTitle: string) => {
@@ -3680,10 +3699,10 @@ export default function Editor({ me }: { me: Me }) {
         className="stack document-tray"
         aria-label="문서 탐색기"
       >
-        <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+        <div className="row tray-heading" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
           <strong style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
             <FileText size={16} aria-hidden="true" />
-            문서 ({me.display_name})
+            <span>문서 ({me.display_name})</span>
           </strong>
           <button
             type="button"
@@ -4791,12 +4810,12 @@ export default function Editor({ me }: { me: Me }) {
               )}
               {viewMode !== 'preview' && (
                 <div className="stack syna-enter" style={{ minWidth: 0, gap: '0.35rem' }}>
-                  <input
-                    type="text"
+                  <textarea
+                    rows={1}
                     ref={titleInput}
                     className="writing-title"
                     value={title}
-                    onChange={event => handleTitleChange(event.target.value)}
+                    onChange={event => handleTitleChange(event.target.value.replace(/[\r\n]+/g, ' '))}
                     onKeyDown={event => {
                       if (event.key === 'Enter' && !event.nativeEvent.isComposing && event.keyCode !== 229) {
                         event.preventDefault();

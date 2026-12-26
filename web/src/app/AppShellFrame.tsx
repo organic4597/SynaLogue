@@ -109,6 +109,7 @@ function serverInitials(name: string, allNames: string[]) {
 export function AppShellFrame({
   me,
   page,
+  title,
   routeKey,
   pageKeys,
   wsConnected,
@@ -119,6 +120,7 @@ export function AppShellFrame({
 }: {
   me: Me;
   page: string;
+  title?: string;
   routeKey: string;
   pageKeys: string[];
   wsConnected: boolean;
@@ -808,7 +810,7 @@ export function AppShellFrame({
               </button>
             )}
 
-            <h1>{page}</h1>
+            <h1>{title ?? page}</h1>
             <span
               className={`space-pill ${isServerSpace ? "is-server" : "is-personal"}`}
               data-space-badge={isServerSpace ? "server" : "personal"}
