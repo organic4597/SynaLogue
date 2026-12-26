@@ -43,8 +43,9 @@ pub(crate) async fn security_headers(r: Request, next: Next) -> Response {
             ),
             Err(_) => "connect-src 'self' ws: wss: https://cloudflareinsights.com".to_string(),
         };
+        // 문서함 viewers compile WebAssembly and start their parsers as blob workers.
         let csp = format!(
-            "frame-ancestors 'none'; base-uri 'self'; object-src 'none'; default-src 'self'; script-src 'self' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; {connect_src}; form-action 'self'"
+            "frame-ancestors 'none'; base-uri 'self'; object-src 'none'; default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://static.cloudflareinsights.com; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; {connect_src}; form-action 'self'"
         );
         h.insert("content-security-policy", csp.parse().unwrap());
     }

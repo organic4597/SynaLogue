@@ -1,0 +1,120 @@
+/* 문서함 파일 보기 전용 창 */
+.cat-viewer-backdrop {
+  z-index: 1350;
+}
+
+.cat-viewer {
+  width: min(100%, 960px);
+  max-height: 94dvh;
+  border: 1px solid var(--syna-border-strong);
+  border-radius: 14px;
+  background: var(--syna-bg-surface);
+  box-shadow: var(--syna-shadow-md);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.cat-viewer-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+
+.cat-viewer-head > div {
+  min-width: 0;
+}
+
+.cat-viewer h2 {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 680;
+  overflow-wrap: anywhere;
+}
+
+.cat-viewer-meta {
+  margin: 3px 0 0;
+  font-size: 0.78rem;
+  overflow-wrap: anywhere;
+}
+
+.cat-viewer-x {
+  opacity: 1 !important;
+  flex: 0 0 auto;
+}
+
+.cat-viewer-body {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 240px;
+  overflow: auto;
+  border: 1px solid var(--syna-border);
+  border-radius: 10px;
+  background: var(--syna-bg-subtle);
+  padding: 12px;
+}
+
+.cat-viewer-mount {
+  width: 100%;
+  min-height: 216px;
+}
+
+.cat-viewer-mount :is(img, canvas, svg, video) {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0 auto;
+}
+
+.cat-viewer-status,
+.cat-viewer-message {
+  margin: 0;
+  padding: 12px 4px;
+  font-size: 0.86rem;
+  color: var(--syna-ink-secondary);
+}
+
+.cat-viewer-body > .cat-viewer-status {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  text-align: center;
+  background: color-mix(in srgb, var(--syna-bg-surface) 82%, transparent);
+}
+
+.cat-viewer-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 740px) {
+  .cat-viewer-backdrop {
+    padding: 8px;
+  }
+
+  .cat-viewer {
+    width: 100%;
+    max-height: 96dvh;
+    padding: 12px;
+  }
+
+  .cat-viewer-body {
+    min-height: 180px;
+    padding: 8px;
+  }
+
+  .cat-viewer-actions button,
+  .cat-viewer-x {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}

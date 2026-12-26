@@ -42,7 +42,7 @@ struct NoteAccess {
     trashed: bool,
 }
 
-fn require_synalogue_header(h: &HeaderMap) -> Result<(), Error> {
+pub(super) fn require_synalogue_header(h: &HeaderMap) -> Result<(), Error> {
     match h.get("x-synalogue").and_then(|v| v.to_str().ok()) {
         Some("1") => Ok(()),
         _ => Err(bad(
@@ -75,7 +75,11 @@ async fn owned_note(tx: &mut Tx, note_id: Uuid, uid: Uuid) -> Result<NoteAccess,
     Ok(access)
 }
 
-async fn quota_row(tx: &mut Tx, uid: Uuid, lock: bool) -> Result<(i64, i64, i64), Error> {
+pub(super) async fn quota_row(
+    tx: &mut Tx,
+    uid: Uuid,
+    lock: bool,
+) -> Result<(i64, i64, i64), Error> {
     let sql = if lock {
         "SELECT quota_bytes, used_bytes, reserved_bytes FROM app.user_storage_quotas WHERE user_id = $1 FOR UPDATE"
     } else {
@@ -88,11 +92,11 @@ async fn quota_row(tx: &mut Tx, uid: Uuid, lock: bool) -> Result<(i64, i64, i64)
     row.ok_or_else(|| conflict("저장 용량 정보를 찾을 수 없습니다."))
 }
 
-fn over_quota(quota: (i64, i64, i64), extra: i64) -> bool {
+pub(super) fn over_quota(quota: (i64, i64, i64), extra: i64) -> bool {
     (quota.1 as i128) + (quota.2 as i128) + (extra as i128) > (quota.0 as i128)
 }
 
-async fn fetch_quota_json(tx: &mut Tx, user_id: Uuid) -> Result<Option<Value>, Error> {
+pub(super) async fn fetch_quota_json(tx: &mut Tx, user_id: Uuid) -> Result<Option<Value>, Error> {
     Ok(sqlx::query_scalar::<_, Value>(
         "SELECT jsonb_build_object('quota_bytes', q.quota_bytes, 'used_bytes', q.used_bytes, 'reserved_bytes', q.reserved_bytes, 'remaining_bytes', GREATEST(0, q.quota_bytes::numeric - q.used_bytes::numeric - q.reserved_bytes::numeric)::bigint, 'max_file_bytes', $2::bigint) FROM app.user_storage_quotas q WHERE q.user_id = $1",
     ).bind(user_id).bind(MAX_ATTACHMENT_BYTES_I64).fetch_optional(&mut **tx).await?)
@@ -217,7 +221,7 @@ pub(super) fn encode_rfc5987_utf8(name: &str) -> String {
     out
 }
 
-fn build_content_disposition(raw_filename: &str) -> HeaderValue {
+pub(super) fn build_content_disposition(raw_filename: &str) -> HeaderValue {
     let safe_name = sanitize_filename(raw_filename);
     let header_value = format!(
         "attachment; filename=\"{}\"; filename*=UTF-8''{}",

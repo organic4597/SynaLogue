@@ -5,6 +5,7 @@ import { StatusDot } from '@astryxdesign/core/StatusDot';
 import { api } from '../../lib/api';
 import { AgentConnectDialog } from './AgentConnect';
 import { connectionLabel, type AgentConnection } from './connection';
+import { FolderPicker } from './FolderPicker';
 import './agents.css';
 
 export interface AgentSettings {
@@ -30,6 +31,8 @@ export interface ServerAgent {
   scopes: string[];
   allowed_project_ids: string[] | null;
   allowed_note_ids: string[];
+  /** Only for your own agents. */
+  allowed_folders?: string[] | null;
   status: 'online' | 'busy' | 'offline';
   last_seen_at: string | null;
   pending_queue: number;
@@ -48,6 +51,8 @@ const ALL_SCOPES: Array<{ id: string; label: string }> = [
   { id: 'chat:write', label: '메시지 작성' },
   { id: 'handoff', label: '1:1 작업 인계' },
   { id: 'notes:write', label: '지정 문서 편집·제안' },
+  { id: 'files:read', label: '파일 목록·읽기' },
+  { id: 'files:write', label: '.md 파일 올리기' },
 ];
 
 const WAKE_LABELS: Record<ServerAgent['wake_policy'], string> = {
@@ -101,6 +106,7 @@ export function ServerAgentsPanel({
   const [editOrigin, setEditOrigin] = useState('');
   const [editWake, setEditWake] = useState<ServerAgent['wake_policy']>('handoff_only');
   const [editScopes, setEditScopes] = useState<string[]>([]);
+  const [editFolders, setEditFolders] = useState<string[]>([]);
 
   // null: closed. An id preselects that agent in the dialog.
   const [connecting, setConnecting] = useState<{ agentId?: string } | null>(null);
@@ -205,6 +211,7 @@ export function ServerAgentsPanel({
     setEditOrigin(ag.origin_label);
     setEditWake(ag.wake_policy);
     setEditScopes(ag.scopes);
+    setEditFolders(ag.allowed_folders ?? []);
     setError('');
   }
 
@@ -221,6 +228,8 @@ export function ServerAgentsPanel({
         origin_label: editOrigin.trim() || 'local',
         wake_policy: editWake,
         scopes: editScopes,
+        // Only the owner holds (and may change) the folder list.
+        ...(ag.allowed_folders ? { allowed_folders: editFolders } : {}),
       });
       setEditingId(null);
       setNotice(`@${ag.slug} 설정을 저장했습니다.`);
@@ -381,6 +390,9 @@ export function ServerAgentsPanel({
                       </label>
                     ))}
                   </div>
+                  {ag.allowed_folders && editScopes.some((s) => s.startsWith('files:')) && (
+                    <FolderPicker value={editFolders} onChange={setEditFolders} />
+                  )}
                   <div className="row" style={{ justifyContent: 'flex-end' }}>
                     <button type="button" className="ghost" onClick={() => setEditingId(null)}>
                       <X size={13} aria-hidden="true" /> 취소

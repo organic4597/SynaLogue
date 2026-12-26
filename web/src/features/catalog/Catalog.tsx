@@ -4,6 +4,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ChangeEvent,
   type DragEvent,
   type FormEvent,
   type MouseEvent,
@@ -14,7 +15,9 @@ import {
   ChevronRight,
   ChevronsDownUp,
   ChevronsUpDown,
+  Download,
   ExternalLink,
+  Eye,
   FilePlus,
   FileText,
   Folder,
@@ -30,11 +33,28 @@ import {
   Search,
   Tag,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react';
 import { api, type Me } from '../../lib/api';
 import { SkeletonList } from '../../app/Skeleton';
 import { confirmDialog } from '../../lib/confirmDialog';
+import {
+  downloadLibraryFile,
+  extensionOf,
+  fetchLibraryFiles,
+  formatBytes,
+  importNoteFromFile,
+  isNoteImportFile,
+  MAX_LIBRARY_FILE_BYTES,
+  normalizeFolder,
+  uploadLibraryFile,
+  validateUpload,
+  type FileQuota,
+  type LibraryFile,
+} from '../files/library';
+import UploadPanel, { type UploadItem } from '../files/UploadPanel';
+import FileViewerDialog from '../files/FileViewerDialog';
 import './catalog.css';
 
 type CatalogStatus = 'none' | 'todo' | 'in_progress' | 'done' | 'archived';
@@ -90,20 +110,25 @@ interface FolderNode {
   path: string;
   folders: FolderNode[];
   files: CatalogItem[];
+  libraryFiles: LibraryFile[];
   totalCount: number;
 }
 
 type DragPayload =
   | { kind: 'file'; id: string; title: string; currentFolder: string }
-  | { kind: 'folder'; path: string; name: string };
+  | { kind: 'folder'; path: string; name: string }
+  | { kind: 'library-file'; id: string; name: string; currentFolder: string };
 
 type ContextMenuState =
   | { kind: 'file'; x: number; y: number; item: CatalogItem }
+  | { kind: 'library-file'; x: number; y: number; file: LibraryFile }
   | { kind: 'folder'; x: number; y: number; folderPath: string; folderName: string };
 
 type ModalState =
   | { kind: 'rename-file'; item: CatalogItem; value: string }
   | { kind: 'move-file'; item: CatalogItem; value: string }
+  | { kind: 'rename-library-file'; file: LibraryFile; value: string }
+  | { kind: 'move-library-file'; file: LibraryFile; value: string }
   | { kind: 'new-file'; folder: string; value: string }
   | { kind: 'new-folder'; parentFolder: string; value: string }
   | { kind: 'rename-folder'; fromFolder: string; value: string };
@@ -194,14 +219,25 @@ function isValidIsoDate(value: string): boolean {
   );
 }
 
-function buildFolderTree(items: CatalogItem[], extraFolders: string[]): { root: FolderNode; allFolderPaths: string[] } {
+function buildFolderTree(
+  items: CatalogItem[],
+  extraFolders: string[],
+  libraryFiles: LibraryFile[] = [],
+): { root: FolderNode; allFolderPaths: string[] } {
   interface MutableFolder {
     name: string;
     path: string;
     children: Map<string, MutableFolder>;
     files: CatalogItem[];
+    libraryFiles: LibraryFile[];
   }
-  const rootMut: MutableFolder = { name: '', path: '', children: new Map(), files: [] };
+  const rootMut: MutableFolder = {
+    name: '',
+    path: '',
+    children: new Map(),
+    files: [],
+    libraryFiles: [],
+  };
 
   const ensureFolder = (folderPath: string): MutableFolder => {
     const clean = folderPath.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
@@ -213,7 +249,7 @@ function buildFolderTree(items: CatalogItem[], extraFolders: string[]): { root: 
       acc = acc ? `${acc}/${seg}` : seg;
       let next = cur.children.get(seg);
       if (!next) {
-        next = { name: seg, path: acc, children: new Map(), files: [] };
+        next = { name: seg, path: acc, children: new Map(), files: [], libraryFiles: [] };
         cur.children.set(seg, next);
       }
       cur = next;
@@ -228,6 +264,10 @@ function buildFolderTree(items: CatalogItem[], extraFolders: string[]): { root: 
     const folder = ensureFolder(noteFolderOf(it));
     folder.files.push(it);
   }
+  for (const file of libraryFiles) {
+    const folder = ensureFolder(file.folder);
+    folder.libraryFiles.push(file);
+  }
 
   const allFolderPaths: string[] = [];
   const finalize = (m: MutableFolder): FolderNode => {
@@ -235,9 +275,18 @@ function buildFolderTree(items: CatalogItem[], extraFolders: string[]): { root: 
       .map(finalize)
       .sort((a, b) => COLLATOR.compare(a.name, b.name));
     const files = [...m.files].sort((a, b) => COLLATOR.compare(a.title, b.title));
+    const folderFiles = [...m.libraryFiles].sort((a, b) => COLLATOR.compare(a.name, b.name));
     if (m.path) allFolderPaths.push(m.path);
-    const totalCount = files.length + folders.reduce((sum, f) => sum + f.totalCount, 0);
-    return { name: m.name, path: m.path, folders, files, totalCount };
+    const totalCount =
+      files.length + folderFiles.length + folders.reduce((sum, f) => sum + f.totalCount, 0);
+    return {
+      name: m.name,
+      path: m.path,
+      folders,
+      files,
+      libraryFiles: folderFiles,
+      totalCount,
+    };
   };
 
   const root = finalize(rootMut);
@@ -254,9 +303,20 @@ export default function Catalog({ me }: { me: Me }) {
   const [deletedView, setDeletedView] = useState<SavedView | null>(null);
   const [activeViewId, setActiveViewId] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedFileId, setSelectedFileId] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<Set<string>>(() => loadExpanded());
   const [extraFolders, setExtraFolders] = useState<string[]>([]);
   const [inspectorOpen, setInspectorOpen] = useState(true);
+  const [libraryFiles, setLibraryFiles] = useState<LibraryFile[]>([]);
+  const [fileQuota, setFileQuota] = useState<FileQuota | null>(null);
+  const [filesError, setFilesError] = useState<string | null>(null);
+  const [uploadItems, setUploadItems] = useState<UploadItem[]>([]);
+  const [uploadTarget, setUploadDropTarget] = useState<string | null>(null);
+  const [viewerFile, setViewerFile] = useState<LibraryFile | null>(null);
+  const [downloadingFileId, setDownloadingFileId] = useState<string | null>(null);
+  const uploadInputRef = useRef<HTMLInputElement | null>(null);
+  const uploadFolderRef = useRef('');
+  const uploadSeqRef = useRef(0);
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -325,6 +385,36 @@ export default function Catalog({ me }: { me: Me }) {
     void loadAll(filters);
   }, [filters, loadAll]);
 
+  const loadFiles = useCallback(async (includeTrashed: boolean) => {
+    try {
+      const res = await fetchLibraryFiles(includeTrashed);
+      setLibraryFiles(res.files);
+      setFileQuota(res.quota ?? null);
+      setFilesError(null);
+    } catch (e) {
+      setFilesError(e instanceof Error ? e.message : '파일 목록을 불러오지 못했습니다.');
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadFiles(filters.includeTrashed);
+  }, [filters.includeTrashed, loadFiles]);
+
+  // 놓을 자리를 벗어난 파일 끌어놓기가 브라우저에서 파일을 열어 화면을 떠나지 않게 한다.
+  useEffect(() => {
+    const guard = (e: globalThis.DragEvent) => {
+      if (!e.dataTransfer?.types.includes('Files')) return;
+      if (e.type === 'dragover' && !e.defaultPrevented) e.dataTransfer.dropEffect = 'none';
+      e.preventDefault();
+    };
+    window.addEventListener('dragover', guard);
+    window.addEventListener('drop', guard);
+    return () => {
+      window.removeEventListener('dragover', guard);
+      window.removeEventListener('drop', guard);
+    };
+  }, []);
+
   // Close context menu on outside click or Escape
   useEffect(() => {
     if (!ctxMenu) return;
@@ -390,15 +480,56 @@ export default function Catalog({ me }: { me: Me }) {
     });
   }, [items, filters.folderScope]);
 
+  const scopedFiles = useMemo(() => {
+    const q = filters.q.trim().toLowerCase();
+    return libraryFiles.filter((file) => {
+      if (filters.status || filters.tag || filters.due !== 'all') return false;
+      if (q && !`${file.name} ${file.folder}`.toLowerCase().includes(q)) return false;
+      if (filters.folderScope) {
+        if (filters.folderScope === '__root__') {
+          if (file.folder) return false;
+        } else if (
+          file.folder !== filters.folderScope &&
+          !file.folder.startsWith(`${filters.folderScope}/`)
+        ) {
+          return false;
+        }
+      }
+      return true;
+    });
+  }, [libraryFiles, filters.q, filters.folderScope, filters.status, filters.tag, filters.due]);
+
   const { root: treeRoot, allFolderPaths } = useMemo(
-    () => buildFolderTree(scopedItems, filters.q.trim() || filters.folderScope ? [] : extraFolders),
-    [scopedItems, extraFolders, filters.q, filters.folderScope],
+    () =>
+      buildFolderTree(
+        scopedItems,
+        filters.q.trim() || filters.folderScope ? [] : extraFolders,
+        scopedFiles,
+      ),
+    [scopedItems, scopedFiles, extraFolders, filters.q, filters.folderScope],
   );
 
   const selectedItem = useMemo(
     () => (selectedId ? items.find((i) => i.id === selectedId) ?? null : null),
     [selectedId, items],
   );
+
+  const selectedFile = useMemo(
+    () => (selectedFileId ? libraryFiles.find((f) => f.id === selectedFileId) ?? null : null),
+    [selectedFileId, libraryFiles],
+  );
+
+  useEffect(() => {
+    if (selectedFileId && !selectedFile) setSelectedFileId(null);
+  }, [selectedFileId, selectedFile]);
+
+  const quotaPercent = useMemo(() => {
+    if (!fileQuota || fileQuota.quota_bytes <= 0) return 0;
+    return Math.min(
+      100,
+      Math.max(0, Math.round((fileQuota.used_bytes / fileQuota.quota_bytes) * 100)),
+    );
+  }, [fileQuota]);
 
   useEffect(() => {
     if (!selectedItem) return;
@@ -497,6 +628,21 @@ export default function Catalog({ me }: { me: Me }) {
     saveExpanded(next);
   };
 
+  const expandFolderPath = (folder: string) => {
+    const clean = normalizeFolder(folder);
+    if (!clean) return;
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      let acc = '';
+      for (const seg of clean.split('/')) {
+        acc = acc ? `${acc}/${seg}` : seg;
+        next.add(acc);
+      }
+      saveExpanded(next);
+      return next;
+    });
+  };
+
   const openNoteInEditor = (noteId: string) => {
     location.hash = `#문서/${noteId}`;
   };
@@ -544,6 +690,113 @@ export default function Catalog({ me }: { me: Me }) {
     }
   };
 
+  const renameLibraryFile = async (file: LibraryFile, rawName: string) => {
+    const name = rawName.trim();
+    if (!name || name === file.name) return;
+    if (extensionOf(name) !== extensionOf(file.name)) {
+      setError('파일 확장자는 바꿀 수 없습니다.');
+      setNotice(null);
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await api<LibraryFile>(`/files/${encodeURIComponent(file.id)}`, 'PATCH', { name });
+      setNotice(`파일 이름을 "${name}"(으)로 변경했습니다.`);
+      await loadFiles(filters.includeTrashed);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '파일 이름을 변경하지 못했습니다.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const moveLibraryFile = async (file: LibraryFile, rawFolder: string) => {
+    const targetFolder = normalizeFolder(rawFolder);
+    if (targetFolder === file.folder) return;
+    setSaving(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await api<LibraryFile>(`/files/${encodeURIComponent(file.id)}`, 'PATCH', {
+        folder: targetFolder,
+      });
+      expandFolderPath(targetFolder);
+      setNotice(
+        `"${file.name}" 파일을 ${targetFolder ? `"${targetFolder}"` : '루트'}(으)로 이동했습니다.`,
+      );
+      await loadFiles(filters.includeTrashed);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '파일을 이동하지 못했습니다.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const toggleTrashLibraryFile = async (file: LibraryFile) => {
+    setSaving(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await api(`/files/${encodeURIComponent(file.id)}/${file.trashed ? 'restore' : 'trash'}`, 'POST');
+      setNotice(
+        file.trashed
+          ? `"${file.name}" 파일을 복원했습니다.`
+          : `"${file.name}" 파일을 휴지통으로 이동했습니다.`,
+      );
+      if (selectedFileId === file.id) setSelectedFileId(null);
+      await loadFiles(filters.includeTrashed);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '휴지통 상태를 변경하지 못했습니다.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const deleteLibraryFileForever = async (file: LibraryFile) => {
+    if (!file.trashed) return;
+    const ok = await confirmDialog({
+      title: '파일 영구 삭제',
+      message: `"${file.name}" 파일을 영구 삭제할까요? 되돌릴 수 없습니다.`,
+      confirmLabel: '영구 삭제',
+      danger: true,
+    });
+    if (!ok) return;
+    setSaving(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await api(`/files/${encodeURIComponent(file.id)}`, 'DELETE');
+      if (selectedFileId === file.id) setSelectedFileId(null);
+      setNotice(`"${file.name}" 파일을 영구 삭제했습니다.`);
+      await loadFiles(filters.includeTrashed);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '파일을 영구 삭제하지 못했습니다.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDownloadLibraryFile = async (file: LibraryFile) => {
+    setDownloadingFileId(file.id);
+    setError(null);
+    try {
+      await downloadLibraryFile(file);
+      setNotice(`"${file.name}" 파일을 내려받았습니다.`);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '파일을 내려받지 못했습니다.';
+      setError(message);
+      throw err instanceof Error ? err : new Error(message);
+    } finally {
+      setDownloadingFileId(null);
+    }
+  };
+
+  const openLibraryViewer = (file: LibraryFile) => {
+    setViewerFile(file);
+  };
+
   const renameOrMoveFolder = async (fromFolder: string, toFolder: string) => {
     const cleanFrom = fromFolder.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
     const cleanTo = toFolder.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
@@ -583,10 +836,10 @@ export default function Catalog({ me }: { me: Me }) {
       }
       setNotice(
         cleanTo
-          ? `폴더 "${cleanFrom}" → "${cleanTo}" (${res.moved_count}개 문서 이동)`
-          : `폴더 "${cleanFrom}"의 문서 ${res.moved_count}개를 루트로 이동했습니다.`,
+          ? `폴더 "${cleanFrom}" → "${cleanTo}" (${res.moved_count}개 항목 이동)`
+          : `폴더 "${cleanFrom}"의 항목 ${res.moved_count}개를 루트로 이동했습니다.`,
       );
-      await loadAll(filters);
+      await Promise.all([loadAll(filters), loadFiles(filters.includeTrashed)]);
     } catch (err) {
       setError(err instanceof Error ? err.message : '폴더를 이동/변경하지 못했습니다.');
     } finally {
@@ -875,6 +1128,11 @@ export default function Catalog({ me }: { me: Me }) {
       await moveNoteToFolder(current.item, noteFolderOf(current.item), val);
     } else if (current.kind === 'move-file') {
       await moveNoteToFolder(current.item, val);
+    } else if (current.kind === 'rename-library-file') {
+      if (!val || val === current.file.name) return;
+      await renameLibraryFile(current.file, val);
+    } else if (current.kind === 'move-library-file') {
+      await moveLibraryFile(current.file, val);
     } else if (current.kind === 'new-file') {
       if (!val) return;
       await createNoteInFolder(current.folder, val);
@@ -900,6 +1158,87 @@ export default function Catalog({ me }: { me: Me }) {
     }
   };
 
+  // 파일 업로드 (.md/.txt는 /files로 보내지 않고 노트로 가져온다)
+  const updateUploadItem = (id: string, patch: Partial<UploadItem>) => {
+    setUploadItems((prev) => prev.map((item) => (item.id === id ? { ...item, ...patch } : item)));
+  };
+
+  const handleUploadFiles = async (files: File[], rawFolder: string) => {
+    if (files.length === 0) return;
+    const folder = normalizeFolder(rawFolder);
+    if (folder) expandFolderPath(folder);
+    const entries = files.map((file) => {
+      uploadSeqRef.current += 1;
+      return { id: `upload-${uploadSeqRef.current}`, file };
+    });
+    setUploadItems((prev) => [
+      ...prev,
+      ...entries.map(({ id, file }) => ({
+        id,
+        name: file.name,
+        folder,
+        size: file.size,
+        status: 'queued' as const,
+        progress: 0,
+        isNote: isNoteImportFile(file.name),
+      })),
+    ]);
+    let currentQuota = fileQuota;
+    for (const { id, file } of entries) {
+      const validation = validateUpload(file, currentQuota);
+      if (validation) {
+        updateUploadItem(id, { status: 'error', error: validation, progress: 0 });
+        continue;
+      }
+      updateUploadItem(id, { status: 'uploading', progress: 0, error: undefined });
+      try {
+        if (isNoteImportFile(file.name)) {
+          updateUploadItem(id, { progress: 50 });
+          await importNoteFromFile(file, folder);
+          updateUploadItem(id, { progress: 100 });
+        } else {
+          const maxBytes = currentQuota?.max_file_bytes ?? MAX_LIBRARY_FILE_BYTES;
+          await uploadLibraryFile(
+            file,
+            folder,
+            (percent) => updateUploadItem(id, { progress: percent }),
+            maxBytes,
+          );
+          if (currentQuota) {
+            currentQuota = {
+              ...currentQuota,
+              used_bytes: Math.min(
+                currentQuota.quota_bytes,
+                currentQuota.used_bytes + file.size,
+              ),
+              remaining_bytes: Math.max(0, currentQuota.remaining_bytes - file.size),
+            };
+          }
+        }
+        updateUploadItem(id, { status: 'done', progress: 100 });
+      } catch (err) {
+        updateUploadItem(id, {
+          status: 'error',
+          error: err instanceof Error && err.message.trim() ? err.message : '업로드하지 못했습니다.',
+        });
+      }
+    }
+    await loadFiles(filters.includeTrashed);
+    if (entries.some(({ file }) => isNoteImportFile(file.name))) await loadAll(filters);
+  };
+
+  const openUploadPicker = (folder: string) => {
+    uploadFolderRef.current = normalizeFolder(folder);
+    uploadInputRef.current?.click();
+  };
+
+  const handleUploadInputChange = (e: ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files ? Array.from(e.target.files) : [];
+    const folder = uploadFolderRef.current;
+    e.target.value = '';
+    if (files.length > 0) void handleUploadFiles(files, folder);
+  };
+
   // Drag & Drop handlers
   const handleFileDragStart = (e: DragEvent, item: CatalogItem) => {
     const payload: DragPayload = {
@@ -920,15 +1259,35 @@ export default function Catalog({ me }: { me: Me }) {
     e.dataTransfer.setData('application/x-synalogue-drag', JSON.stringify(payload));
   };
 
+  const handleLibraryFileDragStart = (e: DragEvent, file: LibraryFile) => {
+    const payload: DragPayload = {
+      kind: 'library-file',
+      id: file.id,
+      name: file.name,
+      currentFolder: file.folder,
+    };
+    setDragging(payload);
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('application/x-synalogue-drag', JSON.stringify(payload));
+  };
+
   const handleDragEnd = () => {
     setDragging(null);
     setDropTarget(null);
+    setUploadDropTarget(null);
   };
 
   const handleDropOnFolder = async (e: DragEvent, targetFolder: string) => {
     e.preventDefault();
     e.stopPropagation();
     setDropTarget(null);
+    setUploadDropTarget(null);
+    const droppedFiles = Array.from(e.dataTransfer.files ?? []);
+    if (droppedFiles.length > 0) {
+      setDragging(null);
+      void handleUploadFiles(droppedFiles, targetFolder);
+      return;
+    }
     let payload = dragging;
     if (!payload) {
       try {
@@ -939,7 +1298,11 @@ export default function Catalog({ me }: { me: Me }) {
     setDragging(null);
     if (!payload) return;
 
-    if (payload.kind === 'file') {
+    if (payload.kind === 'library-file') {
+      if (payload.currentFolder === targetFolder) return;
+      const file = libraryFiles.find((f) => f.id === payload.id);
+      if (file) await moveLibraryFile(file, targetFolder);
+    } else if (payload.kind === 'file') {
       if (payload.currentFolder === targetFolder) return;
       const item = items.find((i) => i.id === payload.id);
       if (item) {
@@ -956,6 +1319,7 @@ export default function Catalog({ me }: { me: Me }) {
     e: MouseEvent,
     state:
       | { kind: 'file'; item: CatalogItem }
+      | { kind: 'library-file'; file: LibraryFile }
       | { kind: 'folder'; folderPath: string; folderName: string },
   ) => {
     e.preventDefault();
@@ -974,8 +1338,13 @@ export default function Catalog({ me }: { me: Me }) {
         !item.trashed &&
         (noteFolderOf(item) === folder || noteFolderOf(item).startsWith(`${folder}/`)),
     );
-    if (hasNotes) {
-      setError('문서가 남아 있는 폴더는 삭제할 수 없습니다. 문서를 먼저 이동하거나 삭제하세요.');
+    const hasFiles = libraryFiles.some(
+      (file) => file.folder === folder || file.folder.startsWith(`${folder}/`),
+    );
+    if (hasNotes || hasFiles) {
+      setError(
+        '문서나 파일이 남아 있는 폴더는 삭제할 수 없습니다. 문서나 파일을 먼저 이동하거나 삭제하세요.',
+      );
       return;
     }
     const ok = await confirmDialog({
@@ -997,13 +1366,14 @@ export default function Catalog({ me }: { me: Me }) {
   const renderFolder = (folder: FolderNode, depth: number) => {
     const isOpen = autoExpandSearch || expanded.has(folder.path);
     const isDrop = dropTarget === folder.path;
+    const isUploadDrop = uploadTarget === folder.path;
     const isDragSelf = dragging?.kind === 'folder' && dragging.path === folder.path;
     const indentPx = Math.min(depth, 7) * 18 + 8;
 
     return (
       <div key={`f:${folder.path}`} role="treeitem" aria-expanded={isOpen}>
         <div
-          className={`cat-tree-row is-folder${isDrop ? ' is-drop-target' : ''}${isDragSelf ? ' is-dragging' : ''}`}
+          className={`cat-tree-row is-folder${isDrop ? ' is-drop-target' : ''}${isUploadDrop ? ' is-upload-target' : ''}${isDragSelf ? ' is-dragging' : ''}`}
           data-cat-folder-path={folder.path}
           style={{ paddingLeft: `${indentPx}px` }}
           draggable
@@ -1011,11 +1381,18 @@ export default function Catalog({ me }: { me: Me }) {
           onDragEnd={handleDragEnd}
           onDragOver={(e) => {
             e.preventDefault();
-            e.dataTransfer.dropEffect = 'move';
-            if (dropTarget !== folder.path) setDropTarget(folder.path);
+            e.stopPropagation();
+            const isFiles = Array.from(e.dataTransfer.types ?? []).includes('Files');
+            e.dataTransfer.dropEffect = isFiles ? 'copy' : 'move';
+            if (isFiles) {
+              if (uploadTarget !== folder.path) setUploadDropTarget(folder.path);
+            } else if (dropTarget !== folder.path) {
+              setDropTarget(folder.path);
+            }
           }}
           onDragLeave={() => {
             if (dropTarget === folder.path) setDropTarget(null);
+            if (uploadTarget === folder.path) setUploadDropTarget(null);
           }}
           onDrop={(e) => void handleDropOnFolder(e, folder.path)}
           onClick={() => toggleFolder(folder.path)}
@@ -1071,6 +1448,7 @@ export default function Catalog({ me }: { me: Me }) {
           <div role="group">
             {folder.folders.map((sub) => renderFolder(sub, depth + 1))}
             {folder.files.map((item) => renderFile(item, depth + 1))}
+            {folder.libraryFiles.map((file) => renderLibraryFile(file, depth + 1))}
           </div>
         )}
       </div>
@@ -1093,8 +1471,15 @@ export default function Catalog({ me }: { me: Me }) {
         draggable
         onDragStart={(e) => handleFileDragStart(e, item)}
         onDragEnd={handleDragEnd}
-        onClick={() => setSelectedId(item.id)}
-        onDoubleClick={() => openNoteInEditor(item.id)}
+        onClick={() => {
+          setSelectedFileId(null);
+          setSelectedId(item.id);
+        }}
+        onDoubleClick={() => {
+          setSelectedFileId(null);
+          setSelectedId(item.id);
+          openNoteInEditor(item.id);
+        }}
         onContextMenu={(e) => openContextMenu(e, { kind: 'file', item })}
         title={`${item.vault_path ?? item.title} · 더블클릭 문서 열기 · 우클릭 수정 · 드래그 폴더 이동`}
       >
@@ -1130,17 +1515,98 @@ export default function Catalog({ me }: { me: Me }) {
     );
   };
 
+  const renderLibraryFile = (file: LibraryFile, depth: number) => {
+    const isSelected = selectedFileId === file.id;
+    const isDragSelf = dragging?.kind === 'library-file' && dragging.id === file.id;
+    const indentPx = Math.min(depth, 7) * 18 + 26;
+    return (
+      <div
+        key={`lf:${file.id}`}
+        role="treeitem"
+        aria-selected={isSelected}
+        data-cat-file-id={file.id}
+        className={`cat-tree-row is-file is-library-file${isSelected ? ' is-selected' : ''}${isDragSelf ? ' is-dragging' : ''}`}
+        style={{ paddingLeft: `${indentPx}px` }}
+        draggable
+        tabIndex={0}
+        onDragStart={(e) => handleLibraryFileDragStart(e, file)}
+        onDragEnd={handleDragEnd}
+        onClick={() => {
+          setSelectedId(null);
+          setSelectedFileId(file.id);
+        }}
+        onDoubleClick={() => {
+          setSelectedId(null);
+          setSelectedFileId(file.id);
+          openLibraryViewer(file);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            setSelectedId(null);
+            setSelectedFileId(file.id);
+            openLibraryViewer(file);
+          } else if (e.key === ' ') {
+            e.preventDefault();
+            setSelectedId(null);
+            setSelectedFileId(file.id);
+          }
+        }}
+        onContextMenu={(e) => openContextMenu(e, { kind: 'library-file', file })}
+        title={`${file.folder ? `${file.folder}/` : ''}${file.name} · 더블클릭 보기 · 우클릭 파일 작업 · 드래그 폴더 이동`}
+      >
+        <FileText size={14} className="cat-tree-icon cat-tree-file-icon" aria-hidden="true" />
+        <span className="cat-tree-name">
+          {file.name}
+          {file.trashed ? ' (휴지통)' : ''}
+        </span>
+        <span className="cat-tree-meta">
+          <span className="cat-file-size">{formatBytes(file.size)}</span>
+          <span className="cat-tree-date">{formatShortDate(file.updated_at)}</span>
+          <button
+            type="button"
+            className="cat-row-quick-btn"
+            aria-label={`${file.name} 작업 메뉴`}
+            title="파일 작업 메뉴"
+            onClick={(e) => openContextMenu(e, { kind: 'library-file', file })}
+          >
+            <MoreHorizontal size={14} aria-hidden="true" />
+          </button>
+        </span>
+      </div>
+    );
+  };
+
   return (
     <div className="cat-workspace">
       <header className="cat-header">
         <div className="cat-header-left">
           <h1>정리</h1>
           <span className="cat-header-stats">
-            폴더 {allFolderPaths.length}개 · 문서 {scopedItems.length}개
+            폴더 {allFolderPaths.length}개 · 문서 {scopedItems.length}개 · 파일{' '}
+            {scopedFiles.length}개
           </span>
         </div>
 
         <div className="cat-header-actions">
+          <button
+            type="button"
+            className="cat-toolbar-btn"
+            aria-label="파일 업로드"
+            title={`파일 업로드 대상: ${
+              filters.folderScope && filters.folderScope !== '__root__'
+                ? filters.folderScope
+                : '루트'
+            }`}
+            onClick={() =>
+              openUploadPicker(
+                filters.folderScope && filters.folderScope !== '__root__' ? filters.folderScope : '',
+              )
+            }
+          >
+            <Upload size={14} aria-hidden="true" />
+            파일 업로드
+          </button>
           <button
             type="button"
             className="cat-toolbar-btn"
@@ -1181,7 +1647,10 @@ export default function Catalog({ me }: { me: Me }) {
           <button
             type="button"
             className="cat-toolbar-btn"
-            onClick={() => void loadAll(filters)}
+            onClick={() => {
+              void loadAll(filters);
+              void loadFiles(filters.includeTrashed);
+            }}
             disabled={loading}
             title="새로고침"
           >
@@ -1202,7 +1671,38 @@ export default function Catalog({ me }: { me: Me }) {
             속성
           </button>
         </div>
+        <input
+          ref={uploadInputRef}
+          type="file"
+          multiple
+          className="sr-only"
+          aria-label="업로드할 파일 선택"
+          accept=".pdf,.png,.jpg,.jpeg,.gif,.webp,.hwp,.hwpx,.docx,.xlsx,.pptx,.md,.markdown,.txt"
+          onChange={handleUploadInputChange}
+        />
       </header>
+
+      {fileQuota && (
+        <div className="cat-quota-row" aria-label="파일 저장 용량">
+          <span className="cat-quota-label">파일 저장 용량</span>
+          <div
+            className="cat-quota-bar"
+            role="progressbar"
+            aria-label="파일 저장 용량 사용률"
+            aria-valuemin={0}
+            aria-valuemax={fileQuota.quota_bytes}
+            aria-valuenow={fileQuota.used_bytes}
+            aria-valuetext={`${formatBytes(fileQuota.used_bytes)} / ${formatBytes(fileQuota.quota_bytes)} (${quotaPercent}%)`}
+          >
+            <span style={{ width: `${quotaPercent}%` }} />
+          </div>
+          <span className="cat-quota-text">
+            {formatBytes(fileQuota.used_bytes)} / {formatBytes(fileQuota.quota_bytes)} (
+            {quotaPercent}%) · 남은 용량 {formatBytes(fileQuota.remaining_bytes)} · 파일당 최대{' '}
+            {formatBytes(fileQuota.max_file_bytes)}
+          </span>
+        </div>
+      )}
 
       <div className="cat-toolbar">
         <div className="cat-search-box">
@@ -1326,40 +1826,92 @@ export default function Catalog({ me }: { me: Me }) {
         </div>
       )}
 
+      <UploadPanel items={uploadItems} onClear={() => setUploadItems([])} />
+
       <div className={`cat-layout${inspectorOpen ? '' : ' is-inspector-hidden'}`}>
         <section className="cat-tree-panel" aria-label="폴더 및 문서 트리">
           <div className="cat-tree-head">
-            <span>드래그로 파일/폴더 이동 · 우클릭으로 수정 · 더블클릭으로 문서 열기</span>
-            <span>{loading ? '불러오는 중…' : `${scopedItems.length}건`}</span>
+            <span>
+              드래그로 이동 · 폴더에 파일을 놓으면 업로드 · 우클릭으로 수정 · 더블클릭으로 열기
+            </span>
+            <span>
+              {loading ? '불러오는 중…' : `${scopedItems.length + scopedFiles.length}건`}
+            </span>
           </div>
 
+          {filesError && (
+            <p className="cat-files-error muted" role="status">
+              파일 목록을 불러오지 못했습니다: {filesError}
+            </p>
+          )}
+
           <div
-            className={`cat-root-drop${dropTarget === '' ? ' is-drop-target' : ''}`}
+            className={`cat-root-drop${dropTarget === '' ? ' is-drop-target' : ''}${uploadTarget === '' ? ' is-upload-target' : ''}`}
             data-cat-folder-path=""
             onDragOver={(e) => {
               e.preventDefault();
-              e.dataTransfer.dropEffect = 'move';
-              if (dropTarget !== '') setDropTarget('');
+              e.stopPropagation();
+              const isFiles = Array.from(e.dataTransfer.types ?? []).includes('Files');
+              e.dataTransfer.dropEffect = isFiles ? 'copy' : 'move';
+              if (isFiles) {
+                if (uploadTarget !== '') setUploadDropTarget('');
+              } else if (dropTarget !== '') {
+                setDropTarget('');
+              }
             }}
             onDragLeave={() => {
               if (dropTarget === '') setDropTarget(null);
+              if (uploadTarget === '') setUploadDropTarget(null);
             }}
             onDrop={(e) => void handleDropOnFolder(e, '')}
           >
-            <span>루트 (최상위 보관함) — 여기로 드래그하면 최상위로 이동</span>
+            <span>
+              루트 (최상위 보관함) — 여기로 드래그하면 최상위로 이동 · 파일을 놓으면 업로드
+            </span>
             {dragging && (
               <strong>
-                이동 중: {dragging.kind === 'file' ? dragging.title : dragging.path}
+                이동 중:{' '}
+                {dragging.kind === 'folder'
+                  ? dragging.path
+                  : dragging.kind === 'library-file'
+                    ? dragging.name
+                    : dragging.title}
               </strong>
             )}
           </div>
 
-          <div className="cat-tree-body syna-enter" role="tree" aria-label="노트 폴더 계층">
-            {loading && scopedItems.length === 0 ? (
+          <div
+            className={`cat-tree-body syna-enter${uploadTarget === '__body__' ? ' is-upload-target' : ''}`}
+            role="tree"
+            aria-label="노트 폴더 계층"
+            onDragOver={(e) => {
+              if (!Array.from(e.dataTransfer.types ?? []).includes('Files')) return;
+              e.preventDefault();
+              e.dataTransfer.dropEffect = 'copy';
+              if (uploadTarget !== '__body__') setUploadDropTarget('__body__');
+            }}
+            onDragLeave={() => {
+              if (uploadTarget === '__body__') setUploadDropTarget(null);
+            }}
+            onDrop={(e) => {
+              if (!e.dataTransfer.files || e.dataTransfer.files.length === 0) return;
+              e.preventDefault();
+              e.stopPropagation();
+              setUploadDropTarget(null);
+              const target =
+                filters.folderScope && filters.folderScope !== '__root__'
+                  ? filters.folderScope
+                  : '';
+              void handleUploadFiles(Array.from(e.dataTransfer.files), target);
+            }}
+          >
+            {loading && scopedItems.length === 0 && scopedFiles.length === 0 ? (
               <div style={{ padding: '8px 12px' }}>
                 <SkeletonList rows={6} label="문서 트리를 불러오는 중…" />
               </div>
-            ) : treeRoot.folders.length === 0 && treeRoot.files.length === 0 ? (
+            ) : treeRoot.folders.length === 0 &&
+              treeRoot.files.length === 0 &&
+              treeRoot.libraryFiles.length === 0 ? (
               <p className="muted" style={{ padding: '16px 12px' }}>
                 조건에 맞는 문서나 폴더가 없습니다.
               </p>
@@ -1367,6 +1919,7 @@ export default function Catalog({ me }: { me: Me }) {
               <>
                 {treeRoot.folders.map((f) => renderFolder(f, 0))}
                 {treeRoot.files.map((n) => renderFile(n, 0))}
+                {treeRoot.libraryFiles.map((f) => renderLibraryFile(f, 0))}
               </>
             )}
           </div>
@@ -1376,7 +1929,9 @@ export default function Catalog({ me }: { me: Me }) {
           <aside className="cat-inspector" aria-label="문서 속성 및 저장된 보기">
             <div className="cat-inspector-section">
               <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
-                <strong style={{ fontSize: '0.9rem' }}>선택한 문서</strong>
+                <strong style={{ fontSize: '0.9rem' }}>
+                  {selectedFile ? '선택한 파일' : '선택한 문서'}
+                </strong>
                 {selectedItem && (
                   <button
                     type="button"
@@ -1386,11 +1941,109 @@ export default function Catalog({ me }: { me: Me }) {
                     <ExternalLink size={13} aria-hidden="true" /> 열기
                   </button>
                 )}
+                {selectedFile && (
+                  <button
+                    type="button"
+                    className="cat-toolbar-btn"
+                    onClick={() => openLibraryViewer(selectedFile)}
+                  >
+                    <Eye size={13} aria-hidden="true" /> 보기
+                  </button>
+                )}
               </div>
 
-              {!selectedItem ? (
+              {selectedFile ? (
+                <div className="stack" style={{ gap: 10 }}>
+                  <div className="cat-path-badge">
+                    {selectedFile.folder
+                      ? `${selectedFile.folder}/${selectedFile.name}`
+                      : `(루트) ${selectedFile.name}`}
+                  </div>
+                  <div className="cat-file-facts">
+                    <span>크기</span>
+                    <strong>{formatBytes(selectedFile.size)}</strong>
+                    <span>형식</span>
+                    <strong>{selectedFile.content_type || '파일'}</strong>
+                    <span>수정</span>
+                    <strong>{formatShortDate(selectedFile.updated_at)}</strong>
+                  </div>
+                  <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="cat-toolbar-btn"
+                      disabled={downloadingFileId === selectedFile.id}
+                      onClick={() => void handleDownloadLibraryFile(selectedFile).catch(() => {})}
+                    >
+                      <Download size={13} aria-hidden="true" />{' '}
+                      {downloadingFileId === selectedFile.id ? '내려받는 중…' : '다운로드'}
+                    </button>
+                    {!selectedFile.trashed && (
+                      <>
+                      <button
+                        type="button"
+                        className="cat-toolbar-btn"
+                        onClick={() => {
+                          modalReturnFocusRef.current = null;
+                          setModal({
+                            kind: 'rename-library-file',
+                            file: selectedFile,
+                            value: selectedFile.name,
+                          });
+                        }}
+                      >
+                        <Pencil size={13} aria-hidden="true" /> 이름 변경
+                      </button>
+                      <button
+                        type="button"
+                        className="cat-toolbar-btn"
+                        onClick={() => {
+                          modalReturnFocusRef.current = null;
+                          setModal({
+                            kind: 'move-library-file',
+                            file: selectedFile,
+                            value: selectedFile.folder,
+                          });
+                        }}
+                      >
+                        <FolderInput size={13} aria-hidden="true" /> 폴더 이동
+                      </button>
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      className="cat-toolbar-btn"
+                      disabled={saving}
+                      onClick={() => void toggleTrashLibraryFile(selectedFile)}
+                    >
+                      {selectedFile.trashed ? (
+                        <>
+                          <RotateCcw size={13} aria-hidden="true" /> 복원
+                        </>
+                      ) : (
+                        <>
+                          <Trash2 size={13} aria-hidden="true" /> 휴지통
+                        </>
+                      )}
+                    </button>
+                    {selectedFile.trashed && (
+                      <button
+                        type="button"
+                        className="danger cat-toolbar-btn"
+                        disabled={saving}
+                        onClick={() => void deleteLibraryFileForever(selectedFile)}
+                      >
+                        <Trash2 size={13} aria-hidden="true" /> 영구 삭제
+                      </button>
+                    )}
+                  </div>
+                  <p className="muted" style={{ fontSize: '0.78rem', margin: 0 }}>
+                    파일은 보기와 내려받기만 할 수 있으며 내용은 편집할 수 없습니다.
+                  </p>
+                </div>
+              ) : !selectedItem ? (
                 <p className="muted" style={{ fontSize: '0.82rem', margin: 0 }}>
-                  왼쪽 트리에서 문서를 선택하면 경로·상태·태그·마감일을 편집할 수 있습니다.
+                  왼쪽 트리에서 문서나 파일을 선택하면 경로·상태·태그·마감일을 편집하거나 파일을
+                  관리할 수 있습니다.
                 </p>
               ) : (
                 <form onSubmit={(e) => void handleSaveInspector(e)} className="stack" style={{ gap: 10 }}>
@@ -1601,7 +2254,107 @@ export default function Catalog({ me }: { me: Me }) {
           role="menu"
           style={{ left: `${ctxMenu.x}px`, top: `${ctxMenu.y}px` }}
         >
-          {ctxMenu.kind === 'file' ? (
+          {ctxMenu.kind === 'library-file' ? (
+            <>
+              <div className="cat-ctx-header">{ctxMenu.file.name}</div>
+              <button
+                type="button"
+                role="menuitem"
+                className="cat-ctx-item"
+                onClick={() => {
+                  const file = ctxMenu.file;
+                  setCtxMenu(null);
+                  openLibraryViewer(file);
+                }}
+              >
+                <Eye size={14} aria-hidden="true" /> 보기
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="cat-ctx-item"
+                onClick={() => {
+                  const file = ctxMenu.file;
+                  setCtxMenu(null);
+                  void handleDownloadLibraryFile(file).catch(() => {});
+                }}
+              >
+                <Download size={14} aria-hidden="true" /> 다운로드
+              </button>
+              {!ctxMenu.file.trashed && (
+                <>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="cat-ctx-item"
+                  onClick={() => {
+                    const file = ctxMenu.file;
+                    setCtxMenu(null);
+                    modalReturnFocusRef.current = ctxMenuReturnFocusRef.current;
+                    setModal({ kind: 'rename-library-file', file, value: file.name });
+                  }}
+                >
+                  <Pencil size={14} aria-hidden="true" /> 이름 변경
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="cat-ctx-item"
+                  onClick={() => {
+                    const file = ctxMenu.file;
+                    setCtxMenu(null);
+                    modalReturnFocusRef.current = ctxMenuReturnFocusRef.current;
+                    setModal({ kind: 'move-library-file', file, value: file.folder });
+                  }}
+                >
+                  <FolderInput size={14} aria-hidden="true" /> 폴더 이동
+                </button>
+                </>
+              )}
+              <div className="cat-ctx-sep" />
+              {ctxMenu.file.trashed ? (
+                <>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="cat-ctx-item"
+                    onClick={() => {
+                      const file = ctxMenu.file;
+                      setCtxMenu(null);
+                      void toggleTrashLibraryFile(file);
+                    }}
+                  >
+                    <RotateCcw size={14} aria-hidden="true" /> 휴지통에서 복원
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="cat-ctx-item is-danger"
+                    onClick={() => {
+                      const file = ctxMenu.file;
+                      setCtxMenu(null);
+                      void deleteLibraryFileForever(file);
+                    }}
+                  >
+                    <Trash2 size={14} aria-hidden="true" /> 영구 삭제
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="cat-ctx-item is-danger"
+                  onClick={() => {
+                    const file = ctxMenu.file;
+                    setCtxMenu(null);
+                    void toggleTrashLibraryFile(file);
+                  }}
+                >
+                  <Trash2 size={14} aria-hidden="true" /> 휴지통으로 이동
+                </button>
+              )}
+            </>
+          ) : ctxMenu.kind === 'file' ? (
             <>
               <div className="cat-ctx-header">{ctxMenu.item.title}</div>
               <button
@@ -1715,6 +2468,18 @@ export default function Catalog({ me }: { me: Me }) {
                 role="menuitem"
                 className="cat-ctx-item"
                 onClick={() => {
+                  const folder = ctxMenu.folderPath;
+                  setCtxMenu(null);
+                  openUploadPicker(folder);
+                }}
+              >
+                <Upload size={14} aria-hidden="true" /> 이 폴더에 파일 업로드
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="cat-ctx-item"
+                onClick={() => {
                   const parentFolder = ctxMenu.folderPath;
                   setCtxMenu(null);
                   modalReturnFocusRef.current = ctxMenuReturnFocusRef.current;
@@ -1790,6 +2555,14 @@ export default function Catalog({ me }: { me: Me }) {
         </div>
       )}
 
+      {viewerFile && (
+        <FileViewerDialog
+          file={viewerFile}
+          onClose={() => setViewerFile(null)}
+          onDownload={handleDownloadLibraryFile}
+        />
+      )}
+
       {/* Rename / Move / Create Modal */}
       {modal && (
         <div
@@ -1833,11 +2606,15 @@ export default function Catalog({ me }: { me: Me }) {
                 ? '문서 이름 변경'
                 : modal.kind === 'move-file'
                   ? '문서 폴더 이동'
-                  : modal.kind === 'new-file'
-                    ? `새 노트 만들기${modal.folder ? ` (${modal.folder})` : ''}`
-                    : modal.kind === 'new-folder'
-                      ? `새 폴더 만들기${modal.parentFolder ? ` (${modal.parentFolder})` : ''}`
-                      : '폴더 이름 / 경로 변경'}
+                  : modal.kind === 'rename-library-file'
+                    ? '파일 이름 변경'
+                    : modal.kind === 'move-library-file'
+                      ? '파일 폴더 이동'
+                      : modal.kind === 'new-file'
+                        ? `새 노트 만들기${modal.folder ? ` (${modal.folder})` : ''}`
+                        : modal.kind === 'new-folder'
+                          ? `새 폴더 만들기${modal.parentFolder ? ` (${modal.parentFolder})` : ''}`
+                          : '폴더 이름 / 경로 변경'}
             </h3>
             <input
               ref={modalInputRef}
@@ -1845,13 +2622,21 @@ export default function Catalog({ me }: { me: Me }) {
               value={modal.value}
               onChange={(e) => setModal({ ...modal, value: e.target.value })}
               placeholder={
-                modal.kind === 'move-file' || modal.kind === 'rename-folder'
+                modal.kind === 'move-file' ||
+                modal.kind === 'move-library-file' ||
+                modal.kind === 'rename-folder'
                   ? '예: 01-프로젝트/기획 (비우면 루트)'
                   : modal.kind === 'new-folder'
                     ? '새 폴더 이름'
-                    : '노트 제목'
+                    : modal.kind === 'rename-library-file'
+                      ? '파일 이름 (확장자 포함)'
+                      : '노트 제목'
               }
-              list={modal.kind === 'move-file' ? 'cat-folder-suggestions' : undefined}
+              list={
+                modal.kind === 'move-file' || modal.kind === 'move-library-file'
+                  ? 'cat-folder-suggestions'
+                  : undefined
+              }
             />
             <div className="cat-modal-actions">
               <button type="button" onClick={() => setModal(null)}>

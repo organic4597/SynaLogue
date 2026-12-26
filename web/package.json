@@ -15,6 +15,8 @@
     "@codemirror/view": "^6.44.3",
     "@fontsource-variable/jetbrains-mono": "^5.3.1",
     "@lezer/highlight": "^1.2.5",
+    "@rhwp/core": "0.9.3",
+    "@silurus/ooxml": "0.91.2",
     "@stylexjs/stylex": "0.19.2",
     "codemirror": "^6.0.2",
     "katex": "^0.19.1",

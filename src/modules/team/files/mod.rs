@@ -14,6 +14,8 @@ mod download;
 mod multipart;
 mod upload;
 
+pub(crate) use upload::attach_channel_file;
+
 pub(crate) fn routes() -> Router<App> {
     let upload_route = Router::new()
         .route(
