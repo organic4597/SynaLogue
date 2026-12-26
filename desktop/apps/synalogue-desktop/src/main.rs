@@ -5,10 +5,12 @@
 //! Obsidian LiveSync-style local Markdown folder sync, and hosts the local Agent Runner.
 
 use gpui::{
-    App, Context, SharedString, Window, WindowBounds, WindowOptions, div, prelude::*, px, rgb, size,
+    App, Context, Image, ImageFormat, SharedString, Window, WindowBounds, WindowOptions, div, img,
+    prelude::*, px, rgb, size,
 };
 use gpui_platform::application;
 use std::path::PathBuf;
+use std::sync::Arc;
 use synalogue_client_core::{
     CacheStore, CachedChannel, CachedFile, CachedMessage, CachedNote, CachedServer, ProfileStore,
     ServerKind, SynaClient, SyncStatus, pull_notes_to_folder,
@@ -38,6 +40,7 @@ struct SynaDesktopApp {
     selected_note_id: Option<String>,
     files: Vec<CachedFile>,
     vault_dir: PathBuf,
+    logo: Arc<Image>,
 }
 
 impl SynaDesktopApp {
@@ -78,6 +81,10 @@ impl SynaDesktopApp {
             selected_note_id: None,
             files: Vec::new(),
             vault_dir,
+            logo: Arc::new(Image::from_bytes(
+                ImageFormat::Png,
+                include_bytes!("../assets/synalogue-256.png").to_vec(),
+            )),
         };
         app.reload_from_cache();
         app
@@ -295,9 +302,16 @@ impl Render for SynaDesktopApp {
             .border_color(rgb(0x273244))
             .child(
                 div()
-                    .text_color(rgb(0xf8fafc))
-                    .text_lg()
-                    .child("SynaLogue Beta"),
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(img(self.logo.clone()).w(px(28.0)).h(px(28.0)))
+                    .child(
+                        div()
+                            .text_color(rgb(0xf8fafc))
+                            .text_lg()
+                            .child("SynaLogue Beta"),
+                    ),
             )
             .child(
                 div()
