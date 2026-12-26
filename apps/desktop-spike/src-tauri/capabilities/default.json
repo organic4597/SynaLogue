@@ -1,0 +1,6 @@
+{
+  "identifier": "default",
+  "description": "Only the app's own commands; no Tauri core or plugin permissions.",
+  "windows": ["main"],
+  "permissions": []
+}

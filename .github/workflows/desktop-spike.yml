@@ -1,0 +1,90 @@
+name: Desktop Spike
+
+on:
+  push:
+    branches: [spike/desktop-tauri]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-spike-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  core-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out triggering commit (SHA-256 Git compatible)
+        run: |
+          git clone --no-tags "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$GITHUB_WORKSPACE"
+          cd "$GITHUB_WORKSPACE"
+          git fetch --no-tags origin "$GITHUB_REF"
+          git checkout --detach "$GITHUB_SHA"
+      - uses: dtolnay/rust-toolchain@1.100.1
+        with:
+          components: rustfmt, clippy
+      - name: Test spike-core
+        working-directory: apps/desktop-spike/core
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+
+  bundle:
+    needs: core-test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows-x64
+            os: windows-latest
+            targets: x86_64-pc-windows-msvc
+            build: --bundles nsis
+            files: target/release/bundle/nsis/*.exe
+          - name: macos-universal
+            os: macos-latest
+            targets: aarch64-apple-darwin,x86_64-apple-darwin
+            build: --bundles dmg --target universal-apple-darwin
+            files: target/universal-apple-darwin/release/bundle/dmg/*.dmg
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out triggering commit (SHA-256 Git compatible)
+        run: |
+          git clone --no-tags "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$GITHUB_WORKSPACE"
+          cd "$GITHUB_WORKSPACE"
+          git fetch --no-tags origin "$GITHUB_REF"
+          git checkout --detach "$GITHUB_SHA"
+      - uses: dtolnay/rust-toolchain@1.100.1
+        with:
+          targets: ${{ matrix.targets }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build web
+        run: |
+          (cd web && npm ci)
+          (cd apps/desktop-spike/web && npm ci && npm run build)
+      - name: Build installer
+        working-directory: apps/desktop-spike
+        run: npx --yes @tauri-apps/cli@2.13.1 build ${{ matrix.build }}
+      - name: Collect installer and checksum
+        working-directory: apps/desktop-spike
+        run: |
+          mkdir out
+          cp src-tauri/${{ matrix.files }} out/
+          cd out
+          if command -v sha256sum >/dev/null; then sha256sum -- * > ../SHA256SUMS; else shasum -a 256 -- * > ../SHA256SUMS; fi
+          mv ../SHA256SUMS .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: synalogue-spike-${{ matrix.name }}
+          path: apps/desktop-spike/out/
+          if-no-files-found: error
+          retention-days: 14
