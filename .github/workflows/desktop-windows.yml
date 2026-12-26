@@ -59,6 +59,30 @@ jobs:
         run: |
           cargo test -p synalogue-client-core
           cargo build --release -p synalogue-desktop
+      - name: Check the exe carries the app icon
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path desktop/target/release/synalogue-desktop.exe).Path
+          Add-Type -Namespace Win -Name Res -MemberDefinition @'
+          [DllImport("kernel32", SetLastError=true, CharSet=CharSet.Unicode)] public static extern IntPtr LoadLibraryEx(string f, IntPtr h, uint flags);
+          [DllImport("kernel32")] public static extern IntPtr FindResource(IntPtr h, IntPtr name, IntPtr type);
+          [DllImport("kernel32")] public static extern IntPtr LoadResource(IntPtr h, IntPtr res);
+          [DllImport("kernel32")] public static extern IntPtr LockResource(IntPtr data);
+          '@
+          $module = [Win.Res]::LoadLibraryEx($exe, [IntPtr]::Zero, 2)
+          # RT_GROUP_ICON (14), resource id 1: the one gpui loads for its windows.
+          $group = [Win.Res]::FindResource($module, [IntPtr]1, [IntPtr]14)
+          if ($group -eq [IntPtr]::Zero) { throw 'icon resource 1 is missing from the exe' }
+          $data = [Win.Res]::LockResource([Win.Res]::LoadResource($module, $group))
+          $count = [Runtime.InteropServices.Marshal]::ReadInt16($data, 4)
+          "icon images in exe: $count"
+          if ($count -ne 9) { throw "expected 9 icon sizes, found $count" }
+          Add-Type -AssemblyName System.Drawing
+          [System.Drawing.Icon]::ExtractAssociatedIcon($exe).ToBitmap().Save("$PWD/exe-icon.png")
+      - uses: actions/upload-artifact@v4
+        with:
+          name: exe-icon-check
+          path: exe-icon.png
       - name: Package Windows Beta portable zip
         shell: pwsh
         run: |

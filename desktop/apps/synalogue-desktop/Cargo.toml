@@ -4,6 +4,9 @@ version = "0.7.0-beta.1"
 edition = "2024"
 description = "SynaLogue Native Desktop Beta (Pure Rust + GPUI, Discord Phoenix architecture)"
 
+[build-dependencies]
+embed-resource = "3"
+
 [dependencies]
 gpui = "0.3"
 gpui_platform = "0.3"
