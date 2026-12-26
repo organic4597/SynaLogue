@@ -2,23 +2,12 @@ import { useEffect, useState } from "react";
 import { Moon, Sun } from "lucide-react";
 import { api } from "../lib/api";
 import { useColorMode } from "./ThemeContext";
+import { BrandMark } from "./brandMark";
 
 export function Brand({ compact = false }: { compact?: boolean }) {
   return (
     <div className="brand">
-      <svg
-        width="26"
-        height="26"
-        viewBox="0 0 32 32"
-        aria-hidden="true"
-        className="brand-logo"
-      >
-        <path
-          fill="currentColor"
-          stroke="none"
-          d="M15 1h16l-6.4 7H15l-3.5 4h10L15 19H6l-5-5.4L10 3.5Q12 1 15 1ZM17 31H1l6.4-7H17l3.5-4h-10l6.5-7h9l5 5.4-9 10.1Q20 31 17 31Z"
-        />
-      </svg>
+      <BrandMark className="brand-logo" />
       {!compact && <span>SynaLogue</span>}
     </div>
   );

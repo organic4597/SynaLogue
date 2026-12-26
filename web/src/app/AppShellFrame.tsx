@@ -34,6 +34,7 @@ import {
 import { StatusDot } from "@astryxdesign/core/StatusDot";
 import { api, type Me } from "../lib/api";
 import { Brand } from "./LoginView";
+import { BrandMark } from "./brandMark";
 import { CommandPalette } from "./CommandPalette";
 import { useSoftEnter } from "./useSoftEnter";
 import { SkeletonList } from "./Skeleton";
@@ -518,7 +519,7 @@ export function AppShellFrame({
             aria-label="홈"
             title="개인 홈"
           >
-            <Home size={19} aria-hidden="true" />
+            <BrandMark size={24} />
           </a>
 
           <a
