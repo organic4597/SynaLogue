@@ -263,12 +263,13 @@ def docbe02_approved_proposal_is_published():
     assert owner.text("p1.md") == BASE + "proposed\n", owner.text("p1.md")
 
 
-def mcp_agent(u, note_ids):
+def mcp_agent(u, note_ids, folder=None):
     st, server = u.web("POST", "/api/v1/servers", {"name": "docs"})
     assert st == 200, (st, server)
     st, agent = u.web("POST", f"/api/v1/servers/{server['id']}/agents",
-                      {"name": "w", "slug": "writer", "scopes": ["notes:write"],
-                       "allowed_note_ids": note_ids})
+                      {"name": "w", "slug": "writer", "scopes": ["notes:write", "files:write"],
+                       "allowed_note_ids": note_ids,
+                       "allowed_folders": [folder] if folder else []})
     assert st == 200, (st, agent)
     aid = next(x["id"] for x in (agent.get("agent"), agent.get("session"), agent)
                if isinstance(x, dict) and "id" in x)
@@ -297,13 +298,14 @@ def mcp_agent(u, note_ids):
 def docbe02_mcp_create_and_edit_are_published():
     u = User()
     nid = u.create("g1", "A\nB\nC\n")
-    call = mcp_agent(u, [nid])
+    u.replicate("work/seed.md", "seed\n", [A])
+    call = mcp_agent(u, [nid], "work")
     call("edit_note", {"note_id": nid, "expected_version": 1, "title": "g1", "body": "A\nB\nC\nAGENT\n"})
     assert u.text("g1.md") == "A\nB\nC\nAGENT\n", u.text("g1.md")
     u.push("g1.md", "A-device\nB\nC\nAGENT\n", u.rev("g1.md"))
     assert u.note(nid)["body"] == "A-device\nB\nC\nAGENT\n", u.note(nid)["body"]
-    call("create_note", {"title": "agent-made", "body": "hello\n"})
-    assert u.text("agent-made.md") == "hello\n", u.text("agent-made.md")
+    call("create_note", {"folder": "work", "title": "agent-made", "body": "hello\n"})
+    assert u.text("work/agent-made.md") == "hello\n", u.text("work/agent-made.md")
 
 
 # -- SYNC-02 / SYNC-04 -------------------------------------------------------
@@ -835,13 +837,16 @@ def concurrently(*workers):
 
 def creators(u):
     """Two web tabs and two agents, each creating notes."""
-    agents = [mcp_agent(u, []), mcp_agent(u, [])]
+    seed = u.create("seed", BASE)
+    st, out = u.web("POST", f"/api/v1/catalog/notes/{seed}/move", {"vault_path": "work/seed.md"})
+    assert st == 200, (st, out)
+    agents = [mcp_agent(u, [], "work"), mcp_agent(u, [], "work")]
 
     def web(n):
         return lambda: [u.create(f"web{n}-{i}", BASE) for i in range(12)]
 
     def agent(n):
-        return lambda: [agents[n]("create_note", {"title": f"agent{n}-{i}", "body": BASE}) for i in range(12)]
+        return lambda: [agents[n]("create_note", {"folder": "work", "title": f"agent{n}-{i}", "body": BASE}) for i in range(12)]
 
     return [web(0), web(1), agent(0), agent(1)]
 
@@ -850,7 +855,7 @@ def sync_concurrent_creators_with_livesync_off_do_not_deadlock():
     u = User(sync=False)
     errors = concurrently(*creators(u))
     assert not errors, errors[:3]
-    assert len(u.notes()) == 48, len(u.notes())
+    assert len(u.notes()) == 49, len(u.notes())
 
 
 def sync_concurrent_creators_with_livesync_on_do_not_deadlock():
@@ -862,7 +867,7 @@ def sync_concurrent_creators_with_livesync_on_do_not_deadlock():
 
     errors = concurrently(*creators(u), device)
     assert not errors, errors[:3]
-    assert len(u.notes()) == 78 and len(u.doc_ids()) == 78, (len(u.notes()), len(u.doc_ids()))
+    assert len(u.notes()) == 79 and len(u.doc_ids()) == 79, (len(u.notes()), len(u.doc_ids()))
 
 
 def sync_concurrent_vault_entries_and_note_saves_do_not_deadlock():

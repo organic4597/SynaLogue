@@ -25,6 +25,7 @@ pub(crate) fn router(a: App) -> Router {
         .merge(documents::notes_routes())
         .merge(social::routes())
         .merge(documents::attachments::routes())
+        .merge(documents::files::routes())
         .merge(delivery::events::routes())
         .merge(agents::api_routes())
         .merge(couchdb::auth::management_routes())

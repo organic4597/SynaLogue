@@ -583,3 +583,190 @@
   gap: 8px;
   margin-top: 4px;
 }
+
+/* 문서함 파일 업로드·저장 용량 */
+.cat-files-error {
+  margin: 0;
+  padding: 7px 14px;
+  border-bottom: 1px solid var(--syna-border);
+  font-size: 0.78rem;
+}
+
+.cat-quota-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px 12px;
+  border: 1px solid var(--syna-border);
+  border-radius: var(--syna-radius-md);
+  background: var(--syna-bg-surface);
+  font-size: 0.8rem;
+  color: var(--syna-ink-secondary);
+}
+
+.cat-quota-label {
+  font-weight: 600;
+  color: var(--syna-ink);
+  white-space: nowrap;
+}
+
+.cat-quota-bar {
+  flex: 0 1 160px;
+  min-width: 90px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--syna-bg-muted);
+  overflow: hidden;
+}
+
+.cat-quota-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--syna-accent);
+}
+
+.cat-quota-text {
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.cat-upload-panel {
+  border: 1px solid var(--syna-border);
+  border-radius: var(--syna-radius-md);
+  background: var(--syna-bg-surface);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cat-upload-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 0.84rem;
+}
+
+.cat-upload-head > .muted {
+  flex: 1 1 auto;
+  font-size: 0.78rem;
+}
+
+.cat-upload-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cat-upload-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 3px 10px;
+  align-items: center;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--syna-bg-subtle);
+  font-size: 0.8rem;
+}
+
+.cat-upload-name {
+  min-width: 0;
+  font-weight: 560;
+  overflow-wrap: anywhere;
+}
+
+.cat-upload-meta {
+  color: var(--syna-ink-muted);
+  font-size: 0.74rem;
+  white-space: nowrap;
+}
+
+.cat-upload-bar {
+  grid-column: 1 / -1;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--syna-bg-muted);
+  overflow: hidden;
+}
+
+.cat-upload-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--syna-accent);
+  transition: width 120ms ease;
+}
+
+.cat-upload-state {
+  grid-column: 1 / -1;
+  font-size: 0.76rem;
+  color: var(--syna-ink-secondary);
+}
+
+.cat-upload-item.is-done .cat-upload-state {
+  color: var(--syna-success);
+}
+
+.cat-upload-item.is-error .cat-upload-state {
+  color: var(--syna-danger);
+}
+
+.cat-upload-error {
+  font-weight: 560;
+}
+
+.cat-tree-row.is-upload-target,
+.cat-root-drop.is-upload-target {
+  background: color-mix(in srgb, var(--syna-accent) 12%, transparent) !important;
+  box-shadow: inset 0 0 0 1.5px var(--syna-accent) !important;
+  color: var(--syna-ink);
+}
+
+.cat-tree-body.is-upload-target {
+  background: color-mix(in srgb, var(--syna-accent) 6%, transparent);
+  box-shadow: inset 0 0 0 1.5px var(--syna-accent);
+}
+
+.cat-tree-row.is-library-file .cat-file-size {
+  font-size: 0.72rem;
+  color: var(--syna-ink-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.cat-file-facts {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 10px;
+  align-items: baseline;
+  font-size: 0.79rem;
+}
+
+.cat-file-facts span {
+  color: var(--syna-ink-muted);
+}
+
+.cat-file-facts strong {
+  font-weight: 560;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 740px) {
+  .cat-upload-item {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .cat-upload-meta {
+    white-space: normal;
+  }
+
+  .cat-quota-bar {
+    flex-basis: 100%;
+  }
+}

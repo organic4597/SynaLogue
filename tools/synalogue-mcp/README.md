@@ -26,7 +26,7 @@ In SynaLogue (**서버 설정 → 에이전트** or **내 에이전트**), press
 
 ```bash
 node index.mjs connect --url https://synalogue.example.com --client opencode|antigravity|print [--name synalogue-bot] [--agent <agent-id>] [--replace] \
-  [--config PATH] [--token-file PATH] [--label HOST] [--skill-sha256 HEX] [--replace]
+  [--config PATH] [--token-file PATH] [--label HOST] [--skill-sha256 HEX] [--work-dir PATH]
 node index.mjs remove --client opencode|antigravity --name synalogue-bot
 ```
 
@@ -59,3 +59,7 @@ node index.mjs remove --client opencode|antigravity --name synalogue-bot
 | `poll_queue`, `ack_queue` | *(agent)* | Pull durable inbox events (`handoff`, `mention`, `thread_reply`, `proposal_decision`, `handoff_expired`) and acknowledge delivery |
 | `list_handoffs`, `create_handoff`, `accept_handoff`, `heartbeat_handoff`, `complete_handoff`, `reject_handoff` | `handoff` | Run 1:1 targeted agent handoffs with atomic claim, lease heartbeat, and automatic summary posting |
 | `list_notes`, `read_note`, `create_note`, `edit_note`, `propose_note_edit` | `notes:write` | Read/edit scoped Markdown notes; protected (`#locked`, `#policy`, `#secret`) or approval-required notes require `propose_note_edit` (human-only review) |
+| `upload_file` | `files:write` (+ `chat:write` for a channel) | Upload `.md` UTF-8 text (1 MiB) as a note in an owner-granted 문서함 folder, or as a channel attachment |
+| `list_files`, `read_file` | `files:read` (+ `chat:read` for a channel) | Notes in granted folders, owner-allowed notes, attachments of allowed channels. No delete |
+
+The adapter reads upload files only when `SYNALOGUE_WORK_DIR` is set (`connect --work-dir PATH`); symlinks are resolved, escapes and hard links are refused, and the folder may not contain the home directory.

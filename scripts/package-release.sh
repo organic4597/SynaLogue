@@ -86,6 +86,9 @@ for required in \
     synalogue/deploy/pg_restore \
     synalogue/README.md \
     synalogue/LICENSE \
+    synalogue/web/dist/licenses/@rhwp/core/LICENSE \
+    synalogue/web/dist/licenses/@silurus/ooxml/LICENSE \
+    synalogue/web/dist/licenses/@silurus/ooxml/THIRD_PARTY_NOTICES.md \
     synalogue/docs/architecture.md \
     synalogue/tools/synalogue-mcp/index.mjs \
     synalogue/tools/synalogue-mcp/README.md \

@@ -2,6 +2,7 @@
 name = "synalogue"
 version = "0.1.0"
 edition = "2024"
+license = "GPL-3.0-only"
 
 [workspace]
 members = ["crates/synalogue-vault-core", "crates/synalogue-livesync-codec"]
@@ -22,4 +23,6 @@ sha2 = "0.10"
 tower-http = {version="0.6",features=["fs","limit"]}
 reqwest = {version="0.12",default-features=false,features=["rustls-tls","json"]}
 base64 = "0.22"
+cfb = "0.14"
+flate2 = "1"
 totp-rs = { version = "5", default-features = false }

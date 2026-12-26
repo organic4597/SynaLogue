@@ -1,7 +1,8 @@
 //! Documents domain: notes CRUD/versions/trash, edit leases, shares, proposals, drafts,
-//! catalog views/hierarchy, and personal attachments.
+//! catalog views/hierarchy, personal attachments, and
+//! static library files.
 //!
-//! Public entry points: `notes_routes`, `catalog::routes`, and `attachments::routes`.
+//! Public entry points: `notes_routes`, `catalog::routes`, and `attachments::routes`, and `files::routes`.
 //! Invariant: note ETag/lease/idempotency checks and personal attachment quota + `X-SynaLogue`
 //! checks execute inside the caller's authenticated RLS transaction.
 
@@ -15,6 +16,7 @@ pub(crate) mod attachments;
 pub(crate) mod catalog;
 mod drafts;
 pub(crate) mod entries;
+pub(crate) mod files;
 mod leases;
 mod notes;
 mod proposals;

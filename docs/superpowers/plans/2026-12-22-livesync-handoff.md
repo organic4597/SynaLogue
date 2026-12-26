@@ -89,7 +89,7 @@ No CouchDB-compatible server is implemented in the baseline.
 
 Upstream: https://github.com/vrtmrz/obsidian-livesync
 Commonlib: https://github.com/vrtmrz/livesync-commonlib
-Both are MIT; retain notices for reused code. SynaLogue is GPL v2.
+Both are MIT; retain notices for reused code. SynaLogue is GPL-3.0-only.
 
 | Plugin | Locked Commonlib |
 | --- | --- |

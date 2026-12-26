@@ -4,6 +4,7 @@ use axum::routing::{get, post, put};
 use crate::platform::App;
 
 mod items;
+pub(crate) use items::validate_vault_rel_path;
 mod views;
 
 pub(crate) fn routes() -> Router<App> {

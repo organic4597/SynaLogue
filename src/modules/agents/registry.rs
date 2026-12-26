@@ -7,12 +7,21 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use crate::modules::documents::catalog::validate_vault_rel_path;
 use crate::platform::{
-    Actor, AgentContext, App, Error, Tx, auth, auth_actor, bad, conflict, digest, forbidden,
-    missing, too_many,
+    Actor, App, Error, Tx, auth, auth_actor, bad, conflict, digest, forbidden, missing, too_many,
 };
 
-pub(crate) const ALLOWED_SCOPES: &[&str] = &["chat:read", "chat:write", "handoff", "notes:write"];
+/// What an agent gets when registration names no scopes. File access is opt-in.
+const DEFAULT_SCOPES: &[&str] = &["chat:read", "chat:write", "handoff", "notes:write"];
+pub(crate) const ALLOWED_SCOPES: &[&str] = &[
+    "chat:read",
+    "chat:write",
+    "handoff",
+    "notes:write",
+    "files:read",
+    "files:write",
+];
 pub(crate) const PROTECTED_TAGS: &[&str] = &["locked", "policy", "secret"];
 
 #[derive(Deserialize)]
@@ -47,6 +56,8 @@ pub(super) struct CreateAgentIn {
     allowed_project_ids: Option<Vec<Uuid>>,
     #[serde(default)]
     allowed_note_ids: Option<Vec<Uuid>>,
+    #[serde(default)]
+    allowed_folders: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -65,6 +76,8 @@ pub(super) struct UpdateAgentIn {
     allowed_project_ids: Option<Option<Vec<Uuid>>>,
     #[serde(default)]
     allowed_note_ids: Option<Vec<Uuid>>,
+    #[serde(default)]
+    allowed_folders: Option<Vec<String>>,
     #[serde(default)]
     status: Option<String>,
 }
@@ -344,6 +357,7 @@ pub(super) async fn list_server_agents(
                'scopes', s.scopes,
                'allowed_project_ids', s.allowed_project_ids,
                'allowed_note_ids', s.allowed_note_ids,
+               'allowed_folders', CASE WHEN s.owner_user_id = $2 THEN s.allowed_folders END,
                'status', s.status,
                'last_seen_at', s.last_seen_at,
                'created_at', s.created_at,
@@ -418,7 +432,7 @@ pub(super) async fn create_agent(
     let wake_policy = validate_wake_policy(x.wake_policy.as_deref().unwrap_or("handoff_only"))?;
     let scopes = match x.scopes {
         Some(sc) => validate_scopes(&sc)?,
-        None => ALLOWED_SCOPES.iter().map(|s| (*s).to_string()).collect(),
+        None => DEFAULT_SCOPES.iter().map(|s| (*s).to_string()).collect(),
     };
 
     let lifetime = connection_lifetime(x.connection_lifetime_days)?;
@@ -479,11 +493,18 @@ pub(super) async fn create_agent(
         }
     }
 
+    let allowed_folders = checked_folders(
+        &mut tx,
+        uid,
+        x.allowed_folders.as_deref().unwrap_or_default(),
+    )
+    .await?;
+
     let agent_id: Uuid = sqlx::query_scalar(
         "INSERT INTO app.agent_sessions
            (server_id, owner_user_id, name, slug, role, origin_label, wake_policy,
-            scopes, allowed_project_ids, allowed_note_ids)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+            scopes, allowed_project_ids, allowed_note_ids, allowed_folders)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
          RETURNING id",
     )
     .bind(sid)
@@ -496,6 +517,7 @@ pub(super) async fn create_agent(
     .bind(&scopes)
     .bind(&x.allowed_project_ids)
     .bind(&allowed_note_ids)
+    .bind(&allowed_folders)
     .fetch_one(&mut *tx)
     .await?;
 
@@ -525,6 +547,7 @@ pub(super) async fn create_agent(
             "scopes": scopes,
             "allowed_project_ids": x.allowed_project_ids,
             "allowed_note_ids": allowed_note_ids,
+            "allowed_folders": allowed_folders,
             "status": "offline",
         },
         "enrollment_code": enrollment_code,
@@ -626,9 +649,20 @@ pub(super) async fn update_agent(
     };
     let next_scopes = match x.scopes {
         Some(sc) => validate_scopes(&sc)?,
-        None => cur_scopes,
+        None => cur_scopes.clone(),
     };
     let next_projects = x.allowed_project_ids.unwrap_or(cur_projects);
+    // Files and notes are the agent owner's own data: a server owner cannot grant them.
+    let adds_files = next_scopes
+        .iter()
+        .any(|s| s.starts_with("files:") && !cur_scopes.contains(s));
+    let adds_notes = x
+        .allowed_note_ids
+        .as_ref()
+        .is_some_and(|ids| ids.iter().any(|id| !cur_notes.contains(id)));
+    if owner_user_id != uid && (adds_files || adds_notes) {
+        return Err(forbidden());
+    }
     let next_notes = x.allowed_note_ids.unwrap_or(cur_notes);
     let next_status = match x.status {
         Some(st) => match st.trim() {
@@ -637,6 +671,27 @@ pub(super) async fn update_agent(
         },
         None => cur_status,
     };
+
+    if let Some(ref wanted) = x.allowed_folders {
+        let current: Vec<String> =
+            sqlx::query_scalar("SELECT allowed_folders FROM app.agent_sessions WHERE id = $1")
+                .bind(aid)
+                .fetch_one(&mut *tx)
+                .await?;
+        // A server owner may only take folders away from someone else's agent.
+        let next = if owner_user_id == uid {
+            checked_folders(&mut tx, uid, wanted).await?
+        } else if wanted.iter().all(|f| current.contains(f)) {
+            wanted.clone()
+        } else {
+            return Err(forbidden());
+        };
+        sqlx::query("UPDATE app.agent_sessions SET allowed_folders = $2 WHERE id = $1")
+            .bind(aid)
+            .bind(next)
+            .execute(&mut *tx)
+            .await?;
+    }
 
     sqlx::query(
         "UPDATE app.agent_sessions
@@ -904,6 +959,7 @@ pub(super) async fn list_my_agents(
                'scopes', s.scopes,
                'allowed_project_ids', s.allowed_project_ids,
                'allowed_note_ids', s.allowed_note_ids,
+               'allowed_folders', s.allowed_folders,
                'status', s.status,
                'last_seen_at', s.last_seen_at,
                'created_at', s.created_at,
@@ -1041,51 +1097,124 @@ pub(crate) async fn enforce_agent_turn_limit(
     Ok(())
 }
 
-/// There is no separate read scope: without `notes:write` an agent sees no notes.
-pub(crate) fn require_note_scope(agent: &AgentContext) -> Result<(), Error> {
-    if !agent.has_scope("notes:write") {
-        return Err(forbidden());
-    }
-    Ok(())
+/// Which notes an agent may reach. `$1` allowed IDs, `$2` notes:write (allowed
+/// IDs and notes shared to the owner), `$3` files scope (allowed IDs and granted
+/// folders), `$4` owner, `$5` agent. Writing or having written a note grants nothing.
+macro_rules! agent_note_predicate {
+    () => {
+        "(($2 AND (n.id = ANY($1::uuid[]) OR n.owner_id <> $4)) \
+          OR ($3 AND (n.id = ANY($1::uuid[]) OR app.agent_folder_note($5, n.id))))"
+    };
 }
+pub(crate) use agent_note_predicate;
 
 pub(crate) async fn enforce_agent_note_scope(
     tx: &mut Tx,
     actor: &Actor,
     note_id: Uuid,
-    _require_write: bool,
+    write: bool,
 ) -> Result<(), Error> {
     let Some(agent) = &actor.agent else {
         return Ok(());
     };
-    require_note_scope(agent)?;
-    if agent.allowed_note_ids.contains(&note_id) {
-        return Ok(());
-    }
-    // Allow notes created by this agent (recorded in note_versions.agent_session_id)
-    // or explicitly shared to owner (owner_id <> actor.user_id)
-    let allowed: bool = sqlx::query_scalar(
-        "SELECT EXISTS (
-           SELECT 1 FROM app.notes n
-           WHERE n.id = $1
-             AND (
-               n.owner_id <> $2
-               OR EXISTS (
-                 SELECT 1 FROM app.note_versions v
-                 WHERE v.note_id = n.id AND v.agent_session_id = $3
-               )
-             )
-         )",
-    )
-    .bind(note_id)
+    let by_folder = agent.has_scope(if write { "files:write" } else { "files:read" });
+    let allowed: bool = sqlx::query_scalar(concat!(
+        "SELECT EXISTS (SELECT 1 FROM app.notes n WHERE n.id = $6 AND ",
+        agent_note_predicate!(),
+        ")"
+    ))
+    .bind(&agent.allowed_note_ids)
+    .bind(agent.has_scope("notes:write"))
+    .bind(by_folder)
     .bind(actor.user_id)
     .bind(agent.session_id)
+    .bind(note_id)
     .fetch_one(&mut **tx)
     .await?;
     if !allowed {
         return Err(forbidden());
     }
     Ok(())
+}
+
+const MAX_AGENT_FOLDERS: usize = 20;
+
+/// Normalize folders an owner is granting; each must already exist in their 문서함.
+async fn checked_folders(tx: &mut Tx, owner: Uuid, raw: &[String]) -> Result<Vec<String>, Error> {
+    if raw.len() > MAX_AGENT_FOLDERS {
+        return Err(bad("에이전트당 폴더는 20개까지 지정할 수 있습니다."));
+    }
+    let mut out: Vec<String> = Vec::with_capacity(raw.len());
+    for folder in raw {
+        let folder = validate_vault_rel_path(folder, false)?;
+        let exists: bool = sqlx::query_scalar("SELECT app.library_folder_has_content($1, $2, '')")
+            .bind(owner)
+            .bind(&folder)
+            .fetch_one(&mut **tx)
+            .await?;
+        if !exists {
+            return Err(bad("문서함에 없는 폴더는 지정할 수 없습니다."));
+        }
+        if !out.contains(&folder) {
+            out.push(folder);
+        }
+    }
+    Ok(out)
+}
+
+/// Carry grants along with a catalog folder rename. Call before the rows move.
+/// A grant is dropped instead when it would land at the root or merge into a
+/// folder that already has other content, since that would widen it.
+pub(crate) async fn rename_folder_grants(
+    tx: &mut Tx,
+    owner: Uuid,
+    from: &str,
+    to: &str,
+) -> Result<(), Error> {
+    sqlx::query(
+        "UPDATE app.agent_sessions s
+         SET allowed_folders = ARRAY(
+           SELECT DISTINCT v.next
+             FROM unnest(s.allowed_folders) g
+             CROSS JOIN LATERAL (SELECT g = $2 OR starts_with(g, $2 || '/') AS moving) m
+             CROSS JOIN LATERAL (SELECT CASE WHEN m.moving
+                    THEN btrim($3 || substr(g, char_length($2) + 1), '/') ELSE g END AS next) v
+            WHERE NOT m.moving
+               OR (v.next <> '' AND NOT app.library_folder_has_content($1, v.next, $2)))
+         WHERE s.owner_user_id = $1 AND cardinality(s.allowed_folders) > 0",
+    )
+    .bind(owner)
+    .bind(from)
+    .bind(to)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+/// Every folder of the signed-in owner's 문서함, for the folder picker.
+pub(super) async fn list_library_folders(
+    State(a): State<App>,
+    h: HeaderMap,
+) -> Result<Json<Value>, Error> {
+    let (mut tx, uid) = auth(&a, &h).await?;
+    let folders: Vec<String> = sqlx::query_scalar(
+        "SELECT DISTINCT array_to_string(x.parts[1:i], '/') COLLATE \"C\"
+         FROM (
+           SELECT string_to_array(regexp_replace(l.path, '(^|/)[^/]*$', ''), '/') AS parts
+             FROM app.couch_note_links l
+             JOIN app.notes n ON n.id = l.note_id AND n.trashed_at IS NULL
+            WHERE l.owner_id = $1
+           UNION
+           SELECT string_to_array(folder, '/') FROM app.library_files
+            WHERE owner_id = $1 AND trashed_at IS NULL
+         ) x, generate_series(1, cardinality(x.parts)) i
+         ORDER BY 1",
+    )
+    .bind(uid)
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(Json(json!({ "folders": folders })))
 }
 
 /// Detect protected tags (`locked`, `policy`, `secret`) in YAML front matter or inline #tags.

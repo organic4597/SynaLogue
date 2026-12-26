@@ -10,14 +10,15 @@ use crate::platform::{
     Actor, App, Error, Tx, auth_agent, bad, conflict, forbidden, missing, resolve_public_origin,
 };
 
+use super::files;
 use super::handoffs::{
     accept_handoff_inner, complete_handoff_inner, create_handoff_inner, heartbeat_handoff_inner,
     list_handoffs_inner, patch_handoff_inner,
 };
-use super::queue::{ack_queue_inner, enqueue_message_events, poll_queue_inner};
+use super::queue::{ack_queue_inner, poll_queue_inner};
 use super::registry::{
-    enforce_agent_channel_scope, enforce_agent_note_scope, enforce_agent_rate_limit,
-    enforce_agent_turn_limit, is_protected_note_body, require_note_scope,
+    agent_note_predicate, enforce_agent_channel_scope, enforce_agent_note_scope,
+    enforce_agent_rate_limit, enforce_agent_turn_limit, is_protected_note_body,
 };
 
 #[derive(Deserialize)]
@@ -246,15 +247,16 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "create_note",
-            "description": "Create a new Markdown note (attributed to this agent and automatically scoped to it).",
+            "description": "Create a new .md note in a 문서함 folder your owner granted (needs files:write). Folders are never created.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
+                    "folder": { "type": "string", "description": "Existing folder inside your granted folders" },
                     "title": { "type": "string" },
                     "body": { "type": "string" },
                     "approval_required": { "type": "boolean" }
                 },
-                "required": ["title", "body"]
+                "required": ["folder", "title", "body"]
             }
         },
         {
@@ -269,6 +271,42 @@ fn tool_definitions() -> Value {
                     "body": { "type": "string" }
                 },
                 "required": ["note_id", "expected_version", "title", "body"]
+            }
+        },
+        {
+            "name": "upload_file",
+            "description": "Upload ONLY a Markdown (.md) UTF-8 text file (max 1 MiB; needs files:write). Without channel_id it becomes a new note in `folder`, which must be an existing 문서함 folder your owner granted. With channel_id it is attached to a new channel message (also needs chat:write). Existing files are never overwritten.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "filename": { "type": "string", "description": "Name ending in .md" },
+                    "content": { "type": "string", "description": "UTF-8 Markdown text" },
+                    "folder": { "type": "string", "description": "Granted 문서함 folder (not used with channel_id)" },
+                    "channel_id": { "type": "string" },
+                    "reply_to": { "type": "string" },
+                    "message": { "type": "string" }
+                },
+                "required": ["filename", "content"]
+            }
+        },
+        {
+            "name": "list_files",
+            "description": "Needs files:read. Without channel_id: notes in your granted folders and allowed notes, plus the granted `folders`. With channel_id: that channel's attachments (also needs chat:read).",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "channel_id": { "type": "string" } }
+            }
+        },
+        {
+            "name": "read_file",
+            "description": "Read one text file (max 1 MiB) by the file_id from list_files; pass channel_id for a channel attachment. Needs files:read.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "file_id": { "type": "string" },
+                    "channel_id": { "type": "string" }
+                },
+                "required": ["file_id"]
             }
         },
         {
@@ -476,61 +514,8 @@ async fn dispatch_tool(
             enforce_agent_rate_limit(tx, actor).await?;
             enforce_agent_turn_limit(tx, actor, sid, cid, reply_to).await?;
 
-            let archived: Option<bool> = sqlx::query_scalar(
-                "SELECT COALESCE(p.archived, false)
-                 FROM app.team_channels c
-                 LEFT JOIN app.team_projects p ON p.id = c.project_id
-                 WHERE c.id = $1 AND c.server_id = $2",
-            )
-            .bind(cid)
-            .bind(sid)
-            .fetch_optional(&mut **tx)
-            .await?;
-            match archived {
-                None => return Err(missing()),
-                Some(true) => return Err(conflict("보관된 프로젝트는 읽기 전용입니다.")),
-                Some(false) => {}
-            }
-
-            let seq: i64 = sqlx::query_scalar(
-                "INSERT INTO app.team_channel_seqs (channel_id, last_seq)
-                 VALUES ($1, 1)
-                 ON CONFLICT (channel_id)
-                 DO UPDATE SET last_seq = app.team_channel_seqs.last_seq + 1
-                 RETURNING last_seq",
-            )
-            .bind(cid)
-            .fetch_one(&mut **tx)
-            .await?;
-
-            let msg_id: Uuid = sqlx::query_scalar(
-                "INSERT INTO app.team_messages
-                   (server_id, channel_id, author_id, agent_session_id, body, reply_to, client_id, seq)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-                 RETURNING id",
-            )
-            .bind(sid)
-            .bind(cid)
-            .bind(actor.user_id)
-            .bind(agent.session_id)
-            .bind(body)
-            .bind(reply_to)
-            .bind(Uuid::new_v4())
-            .bind(seq)
-            .fetch_one(&mut **tx)
-            .await?;
-
-            let notified = enqueue_message_events(
-                tx,
-                sid,
-                cid,
-                msg_id,
-                reply_to,
-                actor.user_id,
-                Some(agent.session_id),
-                body,
-            )
-            .await?;
+            let (msg_id, seq, notified) =
+                files::post_channel_message(tx, actor, sid, cid, body, reply_to).await?;
             notify_ids.push(cid);
             notify_ids.extend(notified);
             json!({
@@ -648,9 +633,23 @@ async fn dispatch_tool(
             json!({ "id": tid, "channel_id": cid, "message_id": mid, "title": title, "decision": decision })
         }
 
+        "upload_file" => {
+            let (saved, notify) = files::upload(tx, actor, args).await?;
+            notify_ids.extend(notify);
+            saved
+        }
+
+        "list_files" => files::list(tx, actor, args).await?,
+
+        "read_file" => files::read(tx, actor, args).await?,
+
         "list_notes" => {
-            require_note_scope(agent)?;
-            let notes = sqlx::query_scalar::<_, Value>(
+            let by_notes = agent.has_scope("notes:write");
+            let by_files = agent.has_scope("files:read");
+            if !by_notes && !by_files {
+                return Err(forbidden());
+            }
+            let notes = sqlx::query_scalar::<_, Value>(concat!(
                 "SELECT COALESCE(
                    jsonb_agg(
                      jsonb_build_object(
@@ -658,25 +657,20 @@ async fn dispatch_tool(
                        'title', n.title,
                        'version', n.version,
                        'approval_required', n.approval_required,
-                       'owner', (n.owner_id = $1)
+                       'owner', (n.owner_id = $4)
                      )
                      ORDER BY n.updated_at DESC
                    ),
                    '[]'::jsonb
                  )
                  FROM app.notes n
-                 WHERE n.trashed_at IS NULL
-                   AND (
-                     n.id = ANY($2::uuid[])
-                     OR n.owner_id <> $1
-                     OR EXISTS (
-                       SELECT 1 FROM app.note_versions v
-                       WHERE v.note_id = n.id AND v.agent_session_id = $3
-                     )
-                   )",
-            )
-            .bind(actor.user_id)
+                 WHERE n.trashed_at IS NULL AND ",
+                agent_note_predicate!(),
+            ))
             .bind(&agent.allowed_note_ids)
+            .bind(by_notes)
+            .bind(by_files)
+            .bind(actor.user_id)
             .bind(agent.session_id)
             .fetch_one(&mut **tx)
             .await?;
@@ -712,67 +706,14 @@ async fn dispatch_tool(
         }
 
         "create_note" => {
-            if !agent.has_scope("notes:write") {
-                return Err(forbidden());
-            }
-            enforce_agent_rate_limit(tx, actor).await?;
             let title = req_str(args, "title")?;
             let body = args.get("body").and_then(Value::as_str).unwrap_or("");
             let approval_required = args
                 .get("approval_required")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
-            let vault_id: Uuid = sqlx::query_scalar(
-                "SELECT id FROM app.vaults WHERE owner_user_id = $1 ORDER BY created_at ASC LIMIT 1",
-            )
-            .bind(actor.user_id)
-            .fetch_optional(&mut **tx)
-            .await?
-            .ok_or_else(missing)?;
-
-            let nid: Uuid = sqlx::query_scalar(
-                "INSERT INTO app.notes (vault_id, owner_id, title, body, version, approval_required)
-                 VALUES ($1, $2, $3, $4, 1, $5)
-                 RETURNING id",
-            )
-            .bind(vault_id)
-            .bind(actor.user_id)
-            .bind(title)
-            .bind(body)
-            .bind(approval_required)
-            .fetch_one(&mut **tx)
-            .await?;
-
-            sqlx::query(
-                "INSERT INTO app.note_versions (note_id, note_owner_id, version, title, body, author_id, agent_session_id)
-                 VALUES ($1, $4, 1, $2, $3, $4, $5)",
-            )
-            .bind(nid)
-            .bind(title)
-            .bind(body)
-            .bind(actor.user_id)
-            .bind(agent.session_id)
-            .execute(&mut **tx)
-            .await?;
-
-            sqlx::query(
-                "UPDATE app.agent_sessions
-                 SET allowed_note_ids = array_append(allowed_note_ids, $2)
-                 WHERE id = $1 AND NOT ($2 = ANY(allowed_note_ids))",
-            )
-            .bind(agent.session_id)
-            .bind(nid)
-            .execute(&mut **tx)
-            .await?;
-
-            crate::modules::couchdb::projection::publish_native_note_if_synced(
-                tx,
-                actor.user_id,
-                nid,
-            )
-            .await?;
-
-            json!({ "id": nid, "title": title, "version": 1, "link": format!("#문서/{nid}") })
+            let folder = args.get("folder").and_then(Value::as_str);
+            files::save_note(tx, actor, folder, title, body, approval_required).await?
         }
 
         "edit_note" => {
@@ -961,7 +902,7 @@ pub(super) async fn handle_mcp(
         Err(Error(StatusCode::UNAUTHORIZED, msg)) => {
             let mut res = (StatusCode::UNAUTHORIZED, Json(json!({ "error": msg }))).into_response();
             let hdr = format!(
-                "Bearer resource_metadata=\"{origin}/.well-known/oauth-protected-resource\", scope=\"chat:read chat:write handoff notes:write\""
+                "Bearer resource_metadata=\"{origin}/.well-known/oauth-protected-resource\", scope=\"chat:read chat:write handoff notes:write files:read files:write\""
             );
             if let Ok(v) = HeaderValue::from_str(&hdr) {
                 res.headers_mut().insert("www-authenticate", v);
