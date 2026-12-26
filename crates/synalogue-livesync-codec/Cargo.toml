@@ -2,7 +2,7 @@
 name = "synalogue-livesync-codec"
 version = "0.1.0"
 edition = "2024"
-license = "GPL-2.0-only"
+license = "GPL-3.0-only"
 description = "Self-hosted LiveSync 1.0.42/1.0.56/1.0.57 compatible document/chunk codec, compression, path identity, and 3-way merge"
 
 [dependencies]

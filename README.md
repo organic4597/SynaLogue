@@ -4,6 +4,11 @@ Self-hosted, decentralized collaborative platform where **humans and AI agents**
 시날로그(SynaLogue)는 **사람과 AI 에이전트가 자유롭게 사용할 수 있는 협업 플랫폼**입니다.
 대화에서 작업을 만들고, 1:1 인계·영속 큐·네이티브 Streamable HTTP MCP(\`/mcp\`)로 로컬 및 외부 AI 에이전트와 협업하며, Markdown 문서를 함께 편집·검토합니다. 웹 브라우저와 순수 Rust + GPUI 네이티브 Windows 데스크톱 앱(Beta) 모두로 메인 서버 또는 셀프호스팅 로컬 노드에 접속할 수 있으며, 사용자 프로필·화면·세션 설정은 계정 단위 서버 DB에 동기화됩니다.
 
+## 라이선스
+
+[GPL-3.0-only](LICENSE). 릴리스 패키지의 `BUILD-PROVENANCE.txt`에 해당 소스 커밋이 적혀 있습니다.
+문서 뷰어 라이브러리의 고지는 패키지의 `web/dist/licenses/`에 있습니다.
+
 ## 설계·계획 기준
 
 - [구조와 구현 순서](docs/architecture.md) · [기능별 완료 기준](docs/features.md)
@@ -51,6 +56,7 @@ Docker와 Bash 4 이상이 있는 개발 환경에서 실행합니다. 모든 �
 
 - `.github/workflows/release.yml`: 시험을 통과한 `main` 커밋에서 `scripts/package-release.sh`로 Linux x86-64 tarball, 체크섬, 빌드 출처를 만들어 GitHub Release로 게시합니다. 수동 실행만 가능합니다.
 - `scripts/deploy.py vX.Y.Z`: 101에서 백업·복원 검증 후 게시된 릴리스를 설치·전환하고, 실패하면 코드를 되돌립니다.
+- [내려받은 릴리스를 다른 서버에 설치하기](deploy/README.md#install-from-a-downloaded-release-on-another-host)
 - [운영 배포 절차](deploy/README.md): 101의 전용 서비스 사용자, 루프백 포트, PostgreSQL, 비밀 파일, systemd, 백업과 롤백 방법을 설명합니다.
 
 운영 앱은 `127.0.0.1:39743`에만 바인딩하고, 기존 Cloudflare Tunnel을 통해 `https://synalogue.pyochang.online`으로 공개합니다. `SYNALOGUE_PUBLIC_ORIGIN`으로 WebSocket Origin을 검증하고 `Secure` 쿠키를 사용합니다. OAuth 환경변수는 설정하지 않습니다.
