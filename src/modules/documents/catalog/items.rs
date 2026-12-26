@@ -7,6 +7,7 @@ use sqlx::{Postgres, Row, Transaction};
 use std::collections::HashSet;
 use uuid::Uuid;
 
+use super::super::files;
 use crate::platform::{App, Error, auth, bad, conflict, forbidden, missing};
 
 pub(super) fn de_opt_field<'de, T, D>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
@@ -685,7 +686,10 @@ pub(super) async fn reset_note_catalog(
     Ok(Json(item))
 }
 
-fn validate_vault_rel_path(raw: &str, allow_empty: bool) -> Result<String, Error> {
+pub(in crate::modules::documents) fn validate_vault_rel_path(
+    raw: &str,
+    allow_empty: bool,
+) -> Result<String, Error> {
     let cleaned = raw.trim().replace('\\', "/").trim_matches('/').to_string();
     if cleaned.is_empty() {
         if allow_empty {
@@ -843,9 +847,11 @@ pub(super) async fn rename_folder(
         return Err(bad("폴더를 자기 자신의 하위 폴더로 이동할 수 없습니다."));
     }
 
+    let moved_files = files::move_folder(&mut tx, &from_folder, &to_folder).await?;
+
     if !has_couch_links_table(&mut tx).await? {
         tx.commit().await?;
-        return Ok(Json(json!({ "moved_count": 0 })));
+        return Ok(Json(json!({ "moved_count": moved_files })));
     }
 
     let prefix = format!("{from_folder}/");
@@ -917,7 +923,7 @@ pub(super) async fn rename_folder(
     .execute(&mut *tx)
     .await?;
 
-    let moved_count = updates.len();
+    let moved_count = updates.len() + moved_files;
     tx.commit().await?;
     Ok(Json(json!({ "moved_count": moved_count })))
 }

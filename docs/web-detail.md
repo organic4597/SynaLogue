@@ -178,8 +178,22 @@ tags: [synalogue, public-note, 상세설계]
 | `/api/v1/me/workspaces/{wid}/servers/{sid}` | 내 분류에 서버 배치·정렬·제거. 서버 멤버십과 별개 |
 | `/api/v1/me/home`, `/friends`, `/conversations`, `/shared`, `/drafts`, `/notifications` | 계정 단위 홈·친구·대화·공유함·초안·알림 |
 | `/api/v1/servers/{sid}/...` | 서버·멤버·역할·프로젝트·채널·문서·작업·첨부·검색·감사·용량 |
+| `/api/v1/files...` | 개인 문서함의 정적 파일(아래) |
 | `/api/v1/shared/{grant_id}/...` | 공유받은 항목에서 허용된 동작만 원본 서비스로 전달 |
 | `/api/v1/operator/...` | 서비스 운영자의 초대·계정·지원 열람·운영 기록 |
+
+**문서함 파일 API** (개인 전용, LiveSync 미발행). `File = {id, folder, name, size, content_type, created_at, updated_at, trashed}`
+
+| 요청 | 동작 |
+|---|---|
+| `GET /files?trashed=bool` | `{files, quota: {quota_bytes, used_bytes, remaining_bytes, max_file_bytes, reserved_bytes}}` |
+| `POST /files` | multipart `folder`(선택, `""` = 루트) 다음 `file`. 같은 폴더·이름(대소문자 무시)은 409 |
+| `GET /files/{id}/content` | 원본 바이트, `attachment` + `nosniff` + 서버가 정한 `Content-Type` |
+| `PATCH /files/{id}` | `{folder?, name?}`. 확장자 변경 불가, 휴지통 항목은 409 |
+| `POST /files/{id}/trash`, `/restore` | 휴지통 이동·복원 |
+| `DELETE /files/{id}` | 휴지통 항목만 영구 삭제, 용량 반환 |
+
+허용: pdf, png, jpg/jpeg, gif, webp, hwp(5.x), hwpx, docx, xlsx, pptx. 확장자와 내용이 모두 맞아야 하며 파일당 100 MiB, 개인 저장 용량에 합산한다. 매크로(`vbaProject.bin` 등)가 있거나 ZIP 항목 10,000개·압축 해제 512 MiB를 넘으면 거부한다. 휴지통 파일은 자동 삭제하지 않는다. 카탈로그 폴더 이름 변경은 파일도 함께 옮기며 `moved_count`에 포함한다. 뷰어를 위해 CSP에 `script-src 'wasm-unsafe-eval'`과 `worker-src 'self' blob:`를 둔다.
 
 변경 요청은 요청자·경로·중복 방지 키를 검사한다. 같은 키·같은 입력이면 기존 결과를 반환하고 다른 입력이면 `409`다. 서버 자료는 본문의 `server_id`를 신뢰하지 않고 경로·대상·상위 소속을 대조한다. 홈은 여러 서버의 조회 결과를 나란히 표시하며 서버 간 종합 문서를 만들지 않는다.
 
