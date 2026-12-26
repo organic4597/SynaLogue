@@ -16,4 +16,5 @@ sha2 = "0.10"
 uuid = { version = "1", features = ["v7"] }
 
 [dev-dependencies]
+base64 = "0.22"
 tempfile = "3"

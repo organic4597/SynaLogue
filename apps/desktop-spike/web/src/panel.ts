@@ -102,6 +102,15 @@ const STYLES = `
   .error { color: #b91c1c; margin: 6px 0 0; }
 `;
 
+// The shared editor does not reload on outside changes (it would keep the old text and version),
+// so leave the notes page and come back to it.
+function reloadNotes() {
+  const back = location.hash;
+  if (!decodeURIComponent(back).startsWith('#문서')) return;
+  location.hash = '#홈';
+  setTimeout(() => (location.hash = back), 50);
+}
+
 export function mountPanel(runtime: SpikeRuntime): void {
   const host = document.createElement('div');
   host.id = 'spike-panel-root';
@@ -252,6 +261,7 @@ export function mountPanel(runtime: SpikeRuntime): void {
               noteId: item.noteId,
               choice,
             });
+            reloadNotes();
             await Promise.all([loadConflicts(), loadRecoveries()]);
           } catch (error) {
             setConflictError(message(error));
@@ -416,6 +426,7 @@ export function mountPanel(runtime: SpikeRuntime): void {
     createBtn.disabled = true;
     try {
       await runtime.invoke('conflict_create');
+      reloadNotes();
       await Promise.all([loadConflicts(), loadRecoveries()]);
     } catch (error) {
       setConflictError(message(error));

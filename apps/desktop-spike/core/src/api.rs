@@ -539,6 +539,30 @@ fn route(tx: &Transaction, parts: &[&str], req: &Request) -> Result<Option<Respo
         }),
         ("GET", ["workspace", "folders"]) => json!({"folders": []}),
         ("GET", ["workspace", "tasks"]) => json!({"tasks": []}),
+        (
+            "GET",
+            [
+                "servers",
+                SERVER,
+                "channels",
+                CHANNEL,
+                "messages",
+                _,
+                "files",
+            ],
+        ) => {
+            json!({"files": [], "can_upload": false})
+        }
+        ("GET", ["servers", SERVER, "agent-settings"]) => json!({
+            "server_id": SERVER, "max_agents_per_user": 0, "rate_limit_per_min": 0,
+            "max_consecutive_agent_turns": 0, "max_handoff_depth": 0, "kill_switch": false,
+        }),
+        ("GET", ["me", "settings"]) => {
+            let profile = me(tx)?;
+            json!({"preferences": profile["preferences"], "profile": profile, "sessions": []})
+        }
+        ("GET", ["support", "grants"]) => json!({"grants": []}),
+        ("GET", ["support", "operators"]) => json!({"operators": []}),
         ("GET", ["search", "scopes"]) => json!({"servers": []}),
         ("GET", ["search" | "bookmarks"]) => json!({"items": [], "has_more": false}),
         _ => return Ok(None),
