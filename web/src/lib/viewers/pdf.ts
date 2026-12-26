@@ -26,7 +26,7 @@ export async function mountPdf(root: HTMLElement, name: string, data: Uint8Array
     canvas.height = Math.floor(viewport.height);
     canvas.className = 'viewer-canvas';
     canvas.setAttribute('role', 'img');
-    canvas.setAttribute('aria-label', `${name} ${number + 1}쪽`);
+    canvas.setAttribute('aria-label', `${name} ${number}쪽`);
     await page.render({ canvas, viewport }).promise;
     if (disposed) return;
     body.replaceChildren(canvas);

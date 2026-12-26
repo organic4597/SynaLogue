@@ -38,13 +38,9 @@ export async function mountDocx(root: HTMLElement, name: string, data: ArrayBuff
     canvas.setAttribute('role', 'img');
     canvas.setAttribute('aria-label', `${name} 1쪽`);
     pager.set(viewer.currentPage, viewer.pageCount);
-    const owned = viewer;
-    viewer = null;
-    let disposed = false;
     return () => {
-      if (disposed) return;
-      disposed = true;
-      owned.destroy();
+      viewer?.destroy();
+      viewer = null;
     };
   } catch {
     viewer?.destroy();
@@ -76,13 +72,9 @@ export async function mountPptx(root: HTMLElement, name: string, data: ArrayBuff
     canvas.setAttribute('role', 'img');
     canvas.setAttribute('aria-label', `${name} 1쪽`);
     pager.set(viewer.slideIndex, viewer.slideCount);
-    const owned = viewer;
-    viewer = null;
-    let disposed = false;
     return () => {
-      if (disposed) return;
-      disposed = true;
-      owned.destroy();
+      viewer?.destroy();
+      viewer = null;
     };
   } catch {
     viewer?.destroy();
@@ -100,13 +92,9 @@ export async function mountXlsx(root: HTMLElement, data: ArrayBuffer): Promise<(
   try {
     viewer = new XlsxViewer(host, { ...BASE, showZoomSlider: false });
     await viewer.load(data);
-    const owned = viewer;
-    viewer = null;
-    let disposed = false;
     return () => {
-      if (disposed) return;
-      disposed = true;
-      owned.destroy();
+      viewer?.destroy();
+      viewer = null;
     };
   } catch {
     viewer?.destroy();

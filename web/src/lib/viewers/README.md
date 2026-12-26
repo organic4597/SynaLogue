@@ -17,7 +17,8 @@
 
 빌드 산출물 기준 크기(공개 진입점이 뷰어를 import할 때): HWP wasm 29 MB, docx 2.3 MB,
 xlsx 1.9 MB, pptx 2.0 MB, `@silurus/ooxml` 공용 렌더 청크 약 5 MB. 모두 첫 사용 시 Lazy-load된다.
-`vite.config.ts` 변경은 필요 없었다. `@silurus/ooxml`은 `new URL('*_parser_bg.wasm', import.meta.url)`을
+빌드 때 두 라이브러리의 라이선스 고지를 `dist/licenses/`에 함께 담는다(`vite.config.ts`).
+뷰어 자산에는 `vite.config.ts` 설정이 필요 없다. `@silurus/ooxml`은 `new URL('*_parser_bg.wasm', import.meta.url)`을
 사용하고(Vite 8 지원), `@rhwp/core` wasm은 `?url` 자산으로 내보낸다.
 
 ### 보안 경계

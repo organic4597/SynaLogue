@@ -400,6 +400,21 @@ export default function Catalog({ me }: { me: Me }) {
     void loadFiles(filters.includeTrashed);
   }, [filters.includeTrashed, loadFiles]);
 
+  // 놓을 자리를 벗어난 파일 끌어놓기가 브라우저에서 파일을 열어 화면을 떠나지 않게 한다.
+  useEffect(() => {
+    const guard = (e: globalThis.DragEvent) => {
+      if (!e.dataTransfer?.types.includes('Files')) return;
+      if (e.type === 'dragover' && !e.defaultPrevented) e.dataTransfer.dropEffect = 'none';
+      e.preventDefault();
+    };
+    window.addEventListener('dragover', guard);
+    window.addEventListener('drop', guard);
+    return () => {
+      window.removeEventListener('dragover', guard);
+      window.removeEventListener('drop', guard);
+    };
+  }, []);
+
   // Close context menu on outside click or Escape
   useEffect(() => {
     if (!ctxMenu) return;
@@ -821,8 +836,8 @@ export default function Catalog({ me }: { me: Me }) {
       }
       setNotice(
         cleanTo
-          ? `폴더 "${cleanFrom}" → "${cleanTo}" (${res.moved_count}개 문서 이동)`
-          : `폴더 "${cleanFrom}"의 문서 ${res.moved_count}개를 루트로 이동했습니다.`,
+          ? `폴더 "${cleanFrom}" → "${cleanTo}" (${res.moved_count}개 항목 이동)`
+          : `폴더 "${cleanFrom}"의 항목 ${res.moved_count}개를 루트로 이동했습니다.`,
       );
       await Promise.all([loadAll(filters), loadFiles(filters.includeTrashed)]);
     } catch (err) {
@@ -1169,8 +1184,6 @@ export default function Catalog({ me }: { me: Me }) {
       })),
     ]);
     let currentQuota = fileQuota;
-    let uploadedAnything = false;
-    let importedNote = false;
     for (const { id, file } of entries) {
       const validation = validateUpload(file, currentQuota);
       if (validation) {
@@ -1182,7 +1195,6 @@ export default function Catalog({ me }: { me: Me }) {
         if (isNoteImportFile(file.name)) {
           updateUploadItem(id, { progress: 50 });
           await importNoteFromFile(file, folder);
-          importedNote = true;
           updateUploadItem(id, { progress: 100 });
         } else {
           const maxBytes = currentQuota?.max_file_bytes ?? MAX_LIBRARY_FILE_BYTES;
@@ -1203,7 +1215,6 @@ export default function Catalog({ me }: { me: Me }) {
             };
           }
         }
-        uploadedAnything = true;
         updateUploadItem(id, { status: 'done', progress: 100 });
       } catch (err) {
         updateUploadItem(id, {
@@ -1212,10 +1223,8 @@ export default function Catalog({ me }: { me: Me }) {
         });
       }
     }
-    if (uploadedAnything) {
-      await loadFiles(filters.includeTrashed);
-      if (importedNote) await loadAll(filters);
-    }
+    await loadFiles(filters.includeTrashed);
+    if (entries.some(({ file }) => isNoteImportFile(file.name))) await loadAll(filters);
   };
 
   const openUploadPicker = (folder: string) => {
@@ -1968,34 +1977,38 @@ export default function Catalog({ me }: { me: Me }) {
                       <Download size={13} aria-hidden="true" />{' '}
                       {downloadingFileId === selectedFile.id ? '내려받는 중…' : '다운로드'}
                     </button>
-                    <button
-                      type="button"
-                      className="cat-toolbar-btn"
-                      onClick={() => {
-                        modalReturnFocusRef.current = null;
-                        setModal({
-                          kind: 'rename-library-file',
-                          file: selectedFile,
-                          value: selectedFile.name,
-                        });
-                      }}
-                    >
-                      <Pencil size={13} aria-hidden="true" /> 이름 변경
-                    </button>
-                    <button
-                      type="button"
-                      className="cat-toolbar-btn"
-                      onClick={() => {
-                        modalReturnFocusRef.current = null;
-                        setModal({
-                          kind: 'move-library-file',
-                          file: selectedFile,
-                          value: selectedFile.folder,
-                        });
-                      }}
-                    >
-                      <FolderInput size={13} aria-hidden="true" /> 폴더 이동
-                    </button>
+                    {!selectedFile.trashed && (
+                      <>
+                      <button
+                        type="button"
+                        className="cat-toolbar-btn"
+                        onClick={() => {
+                          modalReturnFocusRef.current = null;
+                          setModal({
+                            kind: 'rename-library-file',
+                            file: selectedFile,
+                            value: selectedFile.name,
+                          });
+                        }}
+                      >
+                        <Pencil size={13} aria-hidden="true" /> 이름 변경
+                      </button>
+                      <button
+                        type="button"
+                        className="cat-toolbar-btn"
+                        onClick={() => {
+                          modalReturnFocusRef.current = null;
+                          setModal({
+                            kind: 'move-library-file',
+                            file: selectedFile,
+                            value: selectedFile.folder,
+                          });
+                        }}
+                      >
+                        <FolderInput size={13} aria-hidden="true" /> 폴더 이동
+                      </button>
+                      </>
+                    )}
                     <button
                       type="button"
                       className="cat-toolbar-btn"
@@ -2268,32 +2281,36 @@ export default function Catalog({ me }: { me: Me }) {
               >
                 <Download size={14} aria-hidden="true" /> 다운로드
               </button>
-              <button
-                type="button"
-                role="menuitem"
-                className="cat-ctx-item"
-                onClick={() => {
-                  const file = ctxMenu.file;
-                  setCtxMenu(null);
-                  modalReturnFocusRef.current = ctxMenuReturnFocusRef.current;
-                  setModal({ kind: 'rename-library-file', file, value: file.name });
-                }}
-              >
-                <Pencil size={14} aria-hidden="true" /> 이름 변경
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                className="cat-ctx-item"
-                onClick={() => {
-                  const file = ctxMenu.file;
-                  setCtxMenu(null);
-                  modalReturnFocusRef.current = ctxMenuReturnFocusRef.current;
-                  setModal({ kind: 'move-library-file', file, value: file.folder });
-                }}
-              >
-                <FolderInput size={14} aria-hidden="true" /> 폴더 이동
-              </button>
+              {!ctxMenu.file.trashed && (
+                <>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="cat-ctx-item"
+                  onClick={() => {
+                    const file = ctxMenu.file;
+                    setCtxMenu(null);
+                    modalReturnFocusRef.current = ctxMenuReturnFocusRef.current;
+                    setModal({ kind: 'rename-library-file', file, value: file.name });
+                  }}
+                >
+                  <Pencil size={14} aria-hidden="true" /> 이름 변경
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="cat-ctx-item"
+                  onClick={() => {
+                    const file = ctxMenu.file;
+                    setCtxMenu(null);
+                    modalReturnFocusRef.current = ctxMenuReturnFocusRef.current;
+                    setModal({ kind: 'move-library-file', file, value: file.folder });
+                  }}
+                >
+                  <FolderInput size={14} aria-hidden="true" /> 폴더 이동
+                </button>
+                </>
+              )}
               <div className="cat-ctx-sep" />
               {ctxMenu.file.trashed ? (
                 <>

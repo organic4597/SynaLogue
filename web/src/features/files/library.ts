@@ -161,29 +161,25 @@ export function uploadLibraryFile(
   });
 }
 
-function decodeImportedBytes(bytes: Uint8Array): {
-  text: string;
-  hasBom: boolean;
-  lineEnding: 'crlf' | 'lf';
-} {
-  const hasBom = bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf;
-  const slice = hasBom ? bytes.subarray(3) : bytes;
-  const decoded = new TextDecoder('utf-8', { fatal: false }).decode(slice);
-  const lineEnding: 'crlf' | 'lf' = decoded.includes('\r\n') ? 'crlf' : 'lf';
-  return { text: decoded.replace(/\r\n/g, '\n'), hasBom, lineEnding };
+// 읽을 수 없는 바이트를 U+FFFD로 바꾸면 내용이 조용히 깨지므로, 해독에 실패하면 가져오지 않는다.
+function decodeImportedBytes(bytes: Uint8Array): string {
+  for (const encoding of ['utf-8', 'euc-kr']) {
+    try {
+      // ignoreBOM: 원본의 BOM과 줄바꿈을 그대로 보존한다.
+      return new TextDecoder(encoding, { fatal: true, ignoreBOM: true }).decode(bytes);
+    } catch {}
+  }
+  throw new Error('글자 인코딩을 알 수 없어 가져오지 않았습니다. UTF-8로 저장한 뒤 다시 올려 주세요.');
 }
 
 /** .md/.txt는 파일이 아니라 기존 마크다운 가져오기와 같은 방식으로 노트를 만든다. */
 export async function importNoteFromFile(file: File, folder: string): Promise<void> {
-  const rawBytes = new Uint8Array(await file.arrayBuffer());
-  const decoded = decodeImportedBytes(rawBytes);
-  const baseName = file.name.replace(/\.(md|markdown|txt)$/i, '').trim() || '가져온 문서';
-  const storageBody =
-    (decoded.hasBom ? '\uFEFF' : '') +
-    (decoded.lineEnding === 'crlf' ? decoded.text.replace(/\n/g, '\r\n') : decoded.text);
+  const body = decodeImportedBytes(new Uint8Array(await file.arrayBuffer()));
+  const stem = file.name.replace(/\.(md|markdown|txt)$/i, '').trim();
+  const baseName = Array.from(stem || '가져온 문서').slice(0, 200).join('');
   const created = await api<{ id: string }>('/notes', 'POST', {
     title: baseName,
-    body: storageBody,
+    body,
     approval_required: false,
   });
   const cleanFolder = normalizeFolder(folder);
@@ -192,9 +188,14 @@ export async function importNoteFromFile(file: File, folder: string): Promise<vo
       baseName
         .replace(/[\\/]/g, '_')
         .replace(/\.md$/i, '') || 'document';
-    await api(`/catalog/notes/${encodeURIComponent(created.id)}/move`, 'POST', {
-      vault_path: `${cleanFolder}/${fileBase}.md`,
-    });
+    try {
+      await api(`/catalog/notes/${encodeURIComponent(created.id)}/move`, 'POST', {
+        vault_path: `${cleanFolder}/${fileBase}.md`,
+      });
+    } catch (error) {
+      const reason = error instanceof Error ? ` (${error.message})` : '';
+      throw new Error(`노트는 만들었지만 폴더로 옮기지 못해 루트에 있습니다.${reason}`);
+    }
   }
 }
 

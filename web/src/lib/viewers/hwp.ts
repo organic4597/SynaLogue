@@ -65,13 +65,9 @@ export async function mountHwp(root: HTMLElement, name: string, data: Uint8Array
     });
     root.append(pager.nav, body);
     show(0);
-    const owned = doc;
-    doc = null;
-    let disposed = false;
     return () => {
-      if (disposed) return;
-      disposed = true;
-      owned.free();
+      doc?.free();
+      doc = null;
     };
   } catch (error) {
     doc?.free();

@@ -76,6 +76,8 @@ jobs:
         run: bash tests/note-limits.sh
       - name: Vault file/folder byte contract
         run: bash tests/vault-files.sh
+      - name: 문서함 static file upload, access, quota and folder rename
+        run: bash tests/library-files.sh
       - name: Note projection contract
         run: bash tests/note-projection.sh
       - name: CouchDB revision store and scoped credentials

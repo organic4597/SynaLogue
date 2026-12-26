@@ -5,6 +5,20 @@ import { defineConfig } from 'vite';
 export default defineConfig({
   plugins: [
     {
+      name: 'viewer-licenses',
+      apply: 'build',
+      closeBundle() {
+        for (const [name, entries] of [
+          ['@rhwp/core', ['LICENSE', 'notices']],
+          ['@silurus/ooxml', ['LICENSE', 'THIRD_PARTY_NOTICES.md']],
+        ] as const) {
+          for (const entry of entries) {
+            cpSync(`node_modules/${name}/${entry}`, `dist/licenses/${name}/${entry}`, { recursive: true });
+          }
+        }
+      },
+    },
+    {
       name: 'pdfjs-assets',
       apply: 'build',
       closeBundle() {
