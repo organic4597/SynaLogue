@@ -6,7 +6,7 @@
 
 ## 선택한 라이브러리
 
-| 형식 | 라이브러리 (정확한 버전) | 라이선스 | GPL-2.0-only 호환 | 비고 |
+| 형식 | 라이브러리 (정확한 버전) | 라이선스 | GPL-3.0-only 호환 | 비고 |
 | --- | --- | --- | --- | --- |
 | hwp, hwpx | `@rhwp/core` **0.9.3** | MIT | 예 | Rust→WASM 파서/렌더러. `renderPageToCanvas`로 Canvas에만 그린다. 2026-12 유지보수 중, OSV 취약점 없음. 배포된 wasm 29.0 MB는 HWP를 처음 열 때만 내려받는다. |
 | docx | `@silurus/ooxml/docx` **0.91.2** | MIT | 예 | Rust→WASM 파서 + Canvas 2D 렌더러. wasm 2.3 MB(해당 형식만 로드), 2026-09 유지보수 중, OSV 취약점 없음. |
@@ -52,12 +52,10 @@ xlsx 1.9 MB, pptx 2.0 MB, `@silurus/ooxml` 공용 렌더 청크 약 5 MB. 모두
 ## 기각한 후보
 
 - **`xlsx` (SheetJS npm) 0.18.5**: npm판이 오래되었고 알려진 미패치 취약점 2건
-  (`GHSA-4r6h-8v6p-xvw6` 프로토타입 오염, `GHSA-5pgg-2g8v-p4x9` ReDoS)이 있다. 또한 Apache-2.0은
-  GPL-2.0-only와 호환되지 않는다.
+  (`GHSA-4r6h-8v6p-xvw6` 프로토타입 오염, `GHSA-5pgg-2g8v-p4x9` ReDoS)이 있다.
 - **`exceljs` 4.4.0**: MIT, 알려진 취약점 없음. 하지만 Node 중심 의존성(`tmp`, `archiver`, `unzipper`,
   `fast-csv`)과 21.8 MB 패키지 크기, 브라우저 Canvas 렌더러 부재로 부적합. 마지막 배포 2024-12.
-- **`docx-preview` 0.4.1**: Apache-2.0이라 GPL-2.0-only와 호환되지 않고, HTML DOM으로 렌더해
-  살균 계층이 추가로 필요하다. `@silurus/ooxml`이 Canvas 렌더로 더 안전하고 MIT다.
+- **`docx-preview` 0.4.1**: HTML DOM으로 렌더해 살균 계층이 추가로 필요하다. `@silurus/ooxml`이 Canvas 렌더로 더 안전하고 MIT다.
 - **`pptx-preview` 1.0.7**: `license` 필드는 ISC지만 README가 소스 비공개·개인 학습 외 사용 금지를
   명시해 자유 라이선스가 아니다. `echarts`/`lodash` 의존성과 2025-10 이후 정체도 이유.
 - **`@rhwp/editor` 0.9.3**: 편집기 전체를 iframe으로 임베드한다. 보기 전용 요구에 과하고 iframe 경계가

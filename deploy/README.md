@@ -106,6 +106,127 @@ packaging run the build without publishing.
    step-up, call `/api/v1/probe/operator`, verify an authenticated WebSocket
    upgrade through the public URL, and run one backup and retention pass.
 
+## Install from a downloaded release (on another host)
+
+The sections above and `scripts/deploy.py` describe the maintainer's host
+(`192.168.1.101`). Elsewhere, install a release by hand as follows. The
+commands run as root and keep the `/home1/synalogue` layout, because the unit
+files use it.
+
+Requirements: x86-64 Linux with systemd and glibc 2.34 or later (Debian 12,
+Ubuntu 22.04, RHEL 9 or newer), Docker, Python 3, `openssl`, `curl`, and an
+HTTPS reverse proxy on your own domain.
+
+1. Download and verify the three release assets in an empty directory:
+
+   ```sh
+   VERSION=vX.Y.Z
+   mkdir synalogue-download && cd synalogue-download
+   for f in "synalogue-$VERSION-linux-x86_64.tar.gz" BUILD-PROVENANCE.txt SHA256SUMS; do
+     curl -fLO "https://github.com/organic4597/SynaLogue/releases/download/$VERSION/$f"
+   done
+   sha256sum -c SHA256SUMS
+   ```
+
+2. Create the service user and install the files:
+
+   ```sh
+   useradd --system --no-create-home --shell /usr/sbin/nologin synalogue
+   install -d -m 0755 /home1/synalogue /home1/synalogue/releases /home1/synalogue/bin
+   install -d -m 0750 -g synalogue /home1/synalogue/config
+   install -d -m 0750 -o synalogue -g synalogue /home1/synalogue/data
+   install -d -m 0700 /home1/synalogue/postgres
+   tar -xzf "synalogue-$VERSION-linux-x86_64.tar.gz"
+   (cd synalogue && sha256sum -c --quiet SHA256SUMS)
+   mv synalogue "/home1/synalogue/releases/$VERSION"
+   chown -R root:synalogue "/home1/synalogue/releases/$VERSION"
+   chmod -R u=rwX,g=rX,o= "/home1/synalogue/releases/$VERSION"
+   ln -s "releases/$VERSION" /home1/synalogue/current
+   cd /home1/synalogue/current
+   install -m 0755 deploy/pg_dump deploy/pg_restore /home1/synalogue/bin/
+   install -m 0600 deploy/postgres.env.example /home1/synalogue/config/postgres.env
+   install -m 0640 -g synalogue deploy/app.env.example /home1/synalogue/config/app.env
+   install -m 0600 deploy/backup.env.example /home1/synalogue/config/backup.env
+   ```
+
+3. Choose where backups go (preferably another disk), and install the units:
+
+   ```sh
+   BACKUP_DIR=/srv/backup/synalogue   # its parent must exist
+   install -d -m 0700 "$BACKUP_DIR"
+   cp deploy/*.service deploy/*.timer /etc/systemd/system/
+   sed -i "s#/srv/nas/wd-1tb/service-backups/synalogue#$BACKUP_DIR#g; s#^RequiresMountsFor=.*#RequiresMountsFor=$BACKUP_DIR#" \
+     /etc/systemd/system/synalogue-backup.service
+   systemctl daemon-reload
+   ```
+
+4. Create the database. Put a random password in `config/postgres.env` first.
+
+   ```sh
+   sed -i "s/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=$(openssl rand -hex 24)/" /home1/synalogue/config/postgres.env
+   docker pull postgres:18.7-alpine
+   docker create --name synalogue-postgres \
+     --env-file /home1/synalogue/config/postgres.env \
+     --publish 127.0.0.1:55432:5432 \
+     --volume /home1/synalogue/postgres:/var/lib/postgresql/data \
+     postgres:18.7-alpine
+   systemctl enable --now synalogue-postgres
+   until docker exec synalogue-postgres pg_isready -h 127.0.0.1 -d synalogue; do sleep 1; done
+
+   psql_db() { docker exec -i -u postgres synalogue-postgres psql -XqAt -v ON_ERROR_STOP=1 -d synalogue "$@"; }
+   APP_DB_PASSWORD=$(openssl rand -hex 24)
+   SERVER_SECRET=$(openssl rand -hex 32)
+   psql_db -v app_password="$APP_DB_PASSWORD" -f - < deploy/bootstrap-roles.sql
+   for f in migrations/*.sql; do
+     psql_db -1 -c 'SET ROLE synalogue_owner' -f - < "$f" || break
+   done
+   psql_db -f - < deploy/bootstrap-maintenance.sql
+   psql_db -c "SET ROLE synalogue_owner; SELECT app.set_server_secret('$SERVER_SECRET')"
+   ```
+
+5. Configure and start the app. `DOMAIN` is the name people type in the browser.
+
+   ```sh
+   DOMAIN=notes.example.org
+   sed -i "s#REPLACE_ME@#$APP_DB_PASSWORD@#; s#REPLACE_WITH_64_HEX_CHARACTERS#$SERVER_SECRET#; s#^SYNALOGUE_PUBLIC_ORIGIN=.*#SYNALOGUE_PUBLIC_ORIGIN=https://$DOMAIN#" \
+     /home1/synalogue/config/app.env
+   systemctl enable --now synalogue synalogue-backup.timer synalogue-retention.timer
+   ```
+
+6. Point your HTTPS reverse proxy for that domain at `127.0.0.1:39743`. It must
+   pass WebSocket upgrades and allow request bodies of 100 MiB.
+
+7. Create the first account: make a one-time invite, then sign up with it in
+   the web UI within a day.
+
+   ```sh
+   INVITE_CODE=$(openssl rand -hex 16); echo "$INVITE_CODE"
+   psql_db -v invite_code="$INVITE_CODE" -f - < deploy/bootstrap-operator.sql
+   ```
+
+   Making that account an operator is step 7 of the first-install section above.
+
+8. Run one backup and check that it succeeded:
+   `systemctl start synalogue-backup && systemctl status synalogue-backup`.
+
+### Updating such an install
+
+`scripts/deploy.py` does not work outside the maintainer's host. To update:
+
+1. Run a backup (step 8) and keep the old release directory.
+2. Download, verify and unpack the new release as in steps 1 and 2, up to the
+   `chmod`. Do not move the `current` link yet.
+3. List the new migrations:
+   `diff <(ls /home1/synalogue/current/migrations) <(ls /home1/synalogue/releases/$VERSION/migrations)`.
+   Read them and the release notes.
+4. `systemctl stop synalogue`, apply only the new files, in order, with the
+   `psql_db` command from step 4 (one `-1` transaction each), then
+   `ln -sfn "releases/$VERSION" /home1/synalogue/current` and
+   `systemctl start synalogue`.
+
+Migrations are forward-only. Repointing `current` rolls back the code, not the
+database.
+
 ## Access and verification
 
 Open `https://synalogue.pyochang.online`. The initial operator credentials and

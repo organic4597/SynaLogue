@@ -41,5 +41,6 @@
     "vite": "^8.4.4"
   },
   "type": "module",
-  "private": true
+  "private": true,
+  "license": "GPL-3.0-only"
 }

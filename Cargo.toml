@@ -2,6 +2,7 @@
 name = "synalogue"
 version = "0.1.0"
 edition = "2024"
+license = "GPL-3.0-only"
 
 [workspace]
 members = ["crates/synalogue-vault-core", "crates/synalogue-livesync-codec"]
