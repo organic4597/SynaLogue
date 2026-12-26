@@ -171,6 +171,7 @@ HTTPS reverse proxy on your own domain.
      --volume /home1/synalogue/postgres:/var/lib/postgresql/data \
      postgres:18.7-alpine
    systemctl enable --now synalogue-postgres
+   until docker exec synalogue-postgres pg_isready -h 127.0.0.1 -d synalogue; do sleep 1; done
 
    psql_db() { docker exec -i -u postgres synalogue-postgres psql -XqAt -v ON_ERROR_STOP=1 -d synalogue "$@"; }
    APP_DB_PASSWORD=$(openssl rand -hex 24)
