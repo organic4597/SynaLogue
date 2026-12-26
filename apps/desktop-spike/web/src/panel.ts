@@ -315,7 +315,7 @@ export function mountPanel(runtime: SpikeRuntime): void {
       try {
         const started = performance.now();
         const put = (await runtime.invoke('file_put', data, {
-          headers: { 'x-name': FILE_NAME },
+          headers: { 'x-name': encodeURIComponent(FILE_NAME) },
         })) as { sha256: string; size: number };
         const raw = await runtime.invoke('file_get', { name: FILE_NAME });
         const read = toBytes(raw);

@@ -118,11 +118,11 @@ export function createMockRuntime(originalFetch: typeof fetch): SpikeRuntime {
       case 'recovery_list':
         return recoveries.map((item) => ({ ...item }));
       case 'file_put': {
-        const name =
+        const encoded =
           Object.entries(options.headers ?? {}).find(
             ([key]) => key.toLowerCase() === 'x-name',
           )?.[1] ?? '';
-        return storeFile(name, toBytes(rawArgs));
+        return storeFile(decodeURIComponent(encoded), toBytes(rawArgs));
       }
       case 'file_get': {
         const { name } = rawArgs as { name: string };
@@ -139,6 +139,13 @@ export function createMockRuntime(originalFetch: typeof fetch): SpikeRuntime {
     const rawUrl =
       input instanceof Request ? input.url : input instanceof URL ? input.href : input;
     const url = new URL(rawUrl, location.href);
+    const isIpc = url.protocol === 'ipc:' || url.hostname === 'ipc.localhost';
+    if (isIpc) {
+      return new Response(JSON.stringify({ passthrough: true, url: url.href }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    }
     const isSpikefile =
       url.protocol === 'spikefile:' ||
       url.hostname === 'spikefile.localhost' ||

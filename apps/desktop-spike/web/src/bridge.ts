@@ -12,7 +12,7 @@ function abortError(): DOMException {
 }
 
 export function installFetchBridge(runtime: SpikeRuntime): void {
-  const originalFetch = window.fetch.bind(window);
+  const originalFetch = runtime.nativeFetch;
 
   async function readBody(
     input: RequestInfo | URL,
@@ -46,6 +46,14 @@ export function installFetchBridge(runtime: SpikeRuntime): void {
           ? input.href
           : input;
     const url = new URL(rawUrl, location.href);
+
+    // Tauri's IPC and custom protocol fetches must reach the original fetch untouched.
+    const isPassthrough =
+      url.protocol === 'ipc:' ||
+      url.hostname === 'ipc.localhost' ||
+      url.protocol === 'spikefile:' ||
+      url.hostname === 'spikefile.localhost';
+    if (isPassthrough) return originalFetch(input, init);
 
     if (url.protocol !== location.protocol || url.host !== location.host) {
       throw new TypeError('다른 출처로의 요청은 허용되지 않습니다.');
