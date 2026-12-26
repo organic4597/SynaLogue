@@ -103,7 +103,7 @@ export default function MyAgentsPage({ me }: { me: Me }) {
 
       <section className="panel stack" aria-label="내 계정 연결 에이전트 요약">
         <div className="row" style={{ justifyContent: 'space-between' }}>
-          <strong>내 계정에 연결된 전체 에이전트 ({list.length})</strong>
+          <strong>내 에이전트 ({list.length})</strong>
           {myAgents?.server_instance_id && (
             <small className="muted" style={{ fontFamily: 'var(--mono)' }}>
               인스턴스 {myAgents.server_instance_id.slice(0, 8)}

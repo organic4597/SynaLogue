@@ -41,6 +41,7 @@ import { homedir, hostname } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 
 const HTTP_TIMEOUT_MS = 20_000;
 const LOCK_STALE_MS = 60_000; // must stay above HTTP_TIMEOUT_MS
@@ -411,6 +412,146 @@ async function runAdapter() {
   });
 }
 
+// ------------------------------------------------------------------- JSONC
+// Comments and trailing commas are normal in OpenCode's config. It is edited in place, one
+// member at a time, so everything else (comments, layout) stays byte for byte.
+
+const JSONC_TRIVIA = /(?:\s|\/\/[^\n]*|\/\*[\s\S]*?\*\/)*/y;
+const JSONC_SCALAR = /"(?:[^"\\\u0000-\u001f]|\\.)*"|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null/y;
+
+/** Value tree with source positions; anything but comments and trailing commas is an error. */
+function parseJsonc(text) {
+  let pos = text.startsWith('\uFEFF') ? 1 : 0;
+  const fail = (at = pos) => {
+    throw Object.assign(new SyntaxError('JSONC'), { line: text.slice(0, at).split('\n').length });
+  };
+  const match = (pattern) => {
+    pattern.lastIndex = pos;
+    const found = pattern.exec(text)?.[0];
+    if (found !== undefined) pos = pattern.lastIndex;
+    return found;
+  };
+  const skip = () => match(JSONC_TRIVIA);
+  const eat = (char) => (text[pos] === char ? (pos++, true) : false);
+  function value(depth) {
+    if (depth > 100) fail();
+    skip();
+    const start = pos;
+    const close = { '{': '}', '[': ']' }[text[pos]];
+    if (!close) {
+      const raw = match(JSONC_SCALAR) ?? fail();
+      return { start, end: pos, value: JSON.parse(raw) };
+    }
+    pos++;
+    const object = close === '}';
+    const members = [];
+    const entries = [];
+    for (;;) {
+      skip();
+      if (eat(close)) break;
+      const at = pos;
+      let key = members.length;
+      if (object) {
+        const raw = text[pos] === '"' ? match(JSONC_SCALAR) : undefined;
+        key = JSON.parse(raw ?? fail());
+        if (members.some((m) => m.key === key)) fail(at);
+        skip();
+        if (!eat(':')) fail();
+      }
+      const node = value(depth + 1);
+      entries.push([key, node.value]);
+      skip();
+      const comma = text[pos] === ',' ? pos++ : -1;
+      members.push({ key, start: at, node, comma });
+      if (comma < 0) {
+        skip();
+        if (!eat(close)) fail();
+        break;
+      }
+    }
+    const result = object ? Object.fromEntries(entries) : entries.map(([, v]) => v);
+    return { start, end: pos, members, value: result };
+  }
+  skip();
+  if (pos === text.length) return null; // nothing but comments
+  const root = value(0);
+  skip();
+  if (pos !== text.length) fail();
+  return root;
+}
+
+/** Add, replace (value) or delete (undefined) the member at `path`, creating missing parents. */
+function editJsonc(text, path, next) {
+  const root = parseJsonc(text);
+  const eol = text.includes('\r\n') ? '\r\n' : '\n';
+  const unit = /^([ \t]+)"/m.exec(text)?.[1] ?? '  ';
+  const indentAt = (at) => /^[ \t]*/.exec(text.slice(text.lastIndexOf('\n', at - 1) + 1, at))[0];
+  const format = (value, indent) =>
+    JSON.stringify(value, null, unit).replaceAll('\n', eol + indent);
+  const splice = (from, to, insert) => text.slice(0, from) + insert + text.slice(to);
+  const wrap = (keys) => keys.reduceRight((inner, key) => ({ [key]: inner }), next);
+  if (!root) return `${text}${text.endsWith('\n') ? '' : eol}${format(wrap(path), '')}${eol}`;
+
+  let node = root;
+  let depth = 0;
+  let member;
+  for (; depth < path.length; depth++) {
+    member = node.members.find((m) => m.key === path[depth]);
+    if (!member || depth === path.length - 1) break;
+    node = member.node;
+  }
+
+  if (member && next !== undefined) {
+    return splice(member.node.start, member.node.end, format(next, indentAt(member.start)));
+  }
+  if (next === undefined) {
+    if (!member) return text;
+    const index = node.members.indexOf(member);
+    let from = member.start;
+    let to = member.comma < 0 ? member.node.end : member.comma + 1;
+    // The member had its own line(s): take the line break and indentation with it.
+    const lineStart = text.lastIndexOf('\n', from - 1) + 1;
+    const rest = /^[ \t]*(\r?\n)/.exec(text.slice(to));
+    if (!text.slice(lineStart, from).trim() && rest) {
+      from = lineStart;
+      to += rest[0].length;
+    } else to += /^[ \t]*/.exec(text.slice(to))[0].length;
+    let out = splice(from, to, '');
+    const previous = node.members[index - 1];
+    // It was last and had no comma of its own, so the one before it has to go.
+    if (member.comma < 0 && previous) {
+      out = out.slice(0, previous.comma) + out.slice(previous.comma + 1);
+    }
+    const emptied = parseJsonc(out);
+    let target = emptied;
+    for (const key of path.slice(0, depth)) target = target.members.find((m) => m.key === key).node;
+    if (!target.members.length && !out.slice(target.start + 1, target.end - 1).trim()) {
+      out = out.slice(0, target.start) + '{}' + out.slice(target.end);
+    }
+    return out;
+  }
+
+  // Insert into the deepest object that exists.
+  const key = path[depth];
+  const last = node.members.at(-1);
+  const close = node.end - 1;
+  const outer = indentAt(node.start);
+  const indent = last ? indentAt(last.start) || outer + unit : outer + unit;
+  const entry = `${JSON.stringify(key)}: ${format(path.length > depth + 1 ? wrap(path.slice(depth + 1)) : next, indent)}`;
+  if (!last) {
+    const inner = text.slice(node.start + 1, close).trimEnd();
+    return splice(node.start + 1, close, `${inner}${eol}${indent}${entry}${eol}${outer}`);
+  }
+  // After the last member and whatever comment shares its line.
+  let at = last.comma < 0 ? last.node.end : last.comma + 1;
+  at += /^(?:[ \t]|\/\*[^\r\n]*?\*\/|\/\/[^\r\n]*)*/.exec(text.slice(at))[0].length;
+  const newLine = /^\r?\n/.test(text.slice(at));
+  const added = `${eol}${indent}${entry}${last.comma < 0 ? '' : ','}${newLine ? '' : eol + outer}`;
+  let out = splice(at, at, added);
+  if (last.comma < 0) out = out.slice(0, last.node.end) + ',' + out.slice(last.node.end);
+  return out;
+}
+
 // ----------------------------------------------------------- client settings
 
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -429,12 +570,12 @@ const CLIENTS = {
         skill: join(dir, 'skills/synalogue/SKILL.md'),
       };
     },
-    servers(doc) {
-      const mcp = (doc.mcp ??= {});
+    root: ['mcp', 'servers'],
+    check(doc) {
+      const mcp = doc.mcp ?? {};
       if (!isObject(mcp) || Object.keys(mcp).some((k) => k !== 'servers' && k !== 'timeout')) {
-        throw new UserError('OpenCode V2 형식(mcp.servers)이 아닌 설정입니다.');
+        throw new UserError('OpenCode V2 형식(mcp.servers)이 아닌 설정이라 수정하지 않았습니다.');
       }
-      return (mcp.servers ??= {});
     },
     envKey: 'environment',
     entry: (script, environment) => ({
@@ -450,7 +591,7 @@ const CLIENTS = {
       configs: [join(homedir(), '.gemini/config/mcp_config.json')],
       skill: join(homedir(), '.gemini/config/skills/synalogue/SKILL.md'),
     }),
-    servers: (doc) => (doc.mcpServers ??= {}),
+    root: ['mcpServers'],
     envKey: 'env',
     entry: (script, env) => ({ command: process.execPath, args: [script], env }),
   },
@@ -465,20 +606,23 @@ function loadConfig(client, explicit) {
   if (existsSync(path)) path = realpathSync(path); // keep symlinked dotfiles linked
   const raw = readText(path);
   let doc = {};
-  if (raw?.trim()) {
-    try {
-      doc = JSON.parse(raw);
-    } catch {
-      throw new UserError(
-        `${path}을(를) 해석할 수 없어 수정하지 않습니다 (주석·후행 쉼표가 있는 JSONC 포함).`,
-      );
-    }
+  try {
+    doc = parseJsonc(raw ?? '')?.value ?? {};
+  } catch (err) {
+    throw new UserError(
+      `${path}의 ${err.line}번째 줄 근처를 해석할 수 없어 수정하지 않았습니다.`,
+    );
   }
-  const original = JSON.stringify(doc);
-  const servers = isObject(doc) ? client.servers(doc) : null;
-  if (!isObject(servers)) throw new UserError(`${path}의 형식이 예상과 달라 수정하지 않습니다.`);
+  const unexpected = () => new UserError(`${path}의 형식이 예상과 달라 수정하지 않았습니다.`);
+  if (!isObject(doc)) throw unexpected();
+  client.check?.(doc);
+  let servers = doc;
+  for (const key of client.root) {
+    servers = Object.hasOwn(servers, key) ? servers[key] : {};
+    if (!isObject(servers)) throw unexpected();
+  }
   if (raw !== null) accessSync(path, constants.W_OK);
-  return { path, raw, doc, servers, original };
+  return { path, raw, doc, servers, root: client.root };
 }
 
 const isOurs = (entry) => JSON.stringify(entry ?? null).includes('"SYNALOGUE_TOKEN_FILE"');
@@ -489,12 +633,23 @@ function backup(path, raw) {
   return copy;
 }
 
-function saveConfig({ path, raw, doc, original }) {
-  if (raw !== null && JSON.stringify(doc) === original) return null;
+/** Write one server entry (or delete it with undefined). Returns the backup path. */
+function saveEntry({ path, raw, doc, servers, root }, name, entry) {
+  if (raw !== null && isDeepStrictEqual(servers[name], entry)) return null;
+  const text = raw?.trim() ? editJsonc(raw, [...root, name], entry) : null;
+  // The result must be the old settings with exactly this entry changed.
+  const expected = structuredClone(doc);
+  let target = expected;
+  for (const key of root) target = target[key] ??= {};
+  if (entry === undefined) delete target[name];
+  else target[name] = entry;
+  const next = text ?? `${JSON.stringify(expected, null, 2)}\n`;
+  if (!isDeepStrictEqual(parseJsonc(next)?.value, expected)) {
+    throw new UserError(`${path}의 구조를 안전하게 고칠 수 없어 수정하지 않았습니다.`);
+  }
   const copy = raw === null ? null : backup(path, raw);
-  const indent = /^([ \t]+)"/m.exec(raw ?? '')?.[1] ?? 2;
   const mode = raw === null ? 0o600 : statSync(path).mode & 0o777;
-  writeAtomic(path, `${JSON.stringify(doc, null, indent)}\n`, mode);
+  writeAtomic(path, next, mode);
   return copy;
 }
 
@@ -614,9 +769,12 @@ async function connect(argv) {
   const tokenFile = expandHome(options['token-file'] ?? defaultTokenFile(options.name));
   const environment = { SYNALOGUE_URL: url, SYNALOGUE_TOKEN_FILE: tokenFile };
   const client = CLIENTS[options.client];
-  const snippet = () =>
+  // The settings to paste by hand, in that client's own shape.
+  const snippet = ({ root, entry }) =>
     JSON.stringify(
-      { mcpServers: { [options.name]: CLIENTS.antigravity.entry(script, environment) } },
+      root.reduceRight((inner, key) => ({ [key]: inner }), {
+        [options.name]: entry(script, environment),
+      }),
       null,
       2,
     );
@@ -638,9 +796,17 @@ async function connect(argv) {
         assertSameTarget(options, url, { url: configured });
       }
     } catch (err) {
-      console.error(`직접 넣을 설정(형식은 클라이언트에 맞게):\n${snippet()}`);
-      console.error('--client print로 토큰만 발급받을 수 있습니다.');
-      throw err;
+      const path = config?.path ?? options.config ?? client.paths().configs.join(' 또는 ');
+      throw new UserError(
+        `${err.message}
+등록 코드는 사용되지 않았습니다. 다음 중 하나를 하세요.
+
+  1) ${path} 를 고친 뒤, 같은 연결 명령을 다시 실행합니다.
+  2) 직접 넣으려면 명령의 --client ${options.client} 를 --client print 로 바꿔 실행해 토큰을 받고,
+     아래 내용을 ${path} 의 ${client.root.join('.')} 에 합칩니다.
+
+${snippet(client)}`,
+      );
     }
   }
   const skill = client ? await fetchSkill(url, options['skill-sha256']) : null;
@@ -680,7 +846,11 @@ async function connect(argv) {
   console.log(`토큰 저장(0600): ${tokenFile}`);
 
   if (!client) {
-    console.log(`MCP 클라이언트 설정에 추가하세요 (${hostname()}):\n${snippet()}`);
+    console.log(
+      `MCP 클라이언트 설정에 추가하세요 (${hostname()}).\n` +
+        `Claude Code·Cursor 등:\n${snippet(CLIENTS.antigravity)}\n` +
+        `OpenCode:\n${snippet(CLIENTS.opencode)}`,
+    );
     return;
   }
   // Re-read: the client may have changed the file while we were waiting for input.
@@ -691,8 +861,8 @@ async function connect(argv) {
   delete env.SYNALOGUE_AGENT_TOKEN;
   delete env.SYNALOGUE_AGENT_REFRESH_TOKEN;
   delete env.SYNALOGUE_ENROLLMENT_CODE;
-  config.servers[options.name] = { ...(isOurs(existing) && existing), ...entry, [client.envKey]: env };
-  const copy = saveConfig(config);
+  const merged = { ...(isOurs(existing) && existing), ...entry, [client.envKey]: env };
+  const copy = saveEntry(config, options.name, merged);
   if (copy) console.log(`설정 백업: ${copy}`);
   console.log(`설정 완료: ${config.path} → ${options.name}`);
   if (skill !== null) installSkill(client.paths().skill, skill);
@@ -711,8 +881,7 @@ async function remove(argv) {
   let tokenFile = options['token-file'] ?? entry?.[client.envKey]?.SYNALOGUE_TOKEN_FILE;
   tokenFile = expandHome(tokenFile ?? defaultTokenFile(options.name));
   if (entry) {
-    delete config.servers[options.name];
-    const copy = saveConfig(config);
+    const copy = saveEntry(config, options.name, undefined);
     console.log(`설정에서 제거: ${config.path} (백업: ${copy})`);
   }
   if (existsSync(tokenFile)) {

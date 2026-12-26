@@ -241,7 +241,11 @@ test('스킬 해시가 다르면 코드를 소비하기 전에 중단한다', as
 });
 
 for (const [label, text] of [
-  ['주석이 있는 jsonc', '{\n  // keep me\n  "mcp": {}\n}\n'],
+  ['닫히지 않은 설정', '{\n  // keep me\n  "mcp": {\n}\n'],
+  ['작은따옴표', "{ 'model': 'x' }"],
+  ['중복 키', '{"mcp":{"servers":{}},"mcp":{"servers":{}}}'],
+  ['닫히지 않은 주석', '{ /* oops }'],
+  ['쉼표 두 개', '{"a":1,,}'],
   ['V1 형식', '{"mcp":{"old":{"type":"local","command":["x"]}}}'],
   [
     '남의 동일 이름 항목',
@@ -515,3 +519,107 @@ test('같은 서버라도 다른 에이전트의 토큰 파일은 --replace 없�
   expect(replaced.code, replaced.err).toBe(0);
   expect(json(tokenFile).agent_id).toBe('agent-b');
 });
+
+// OpenCode의 정상 형식인 JSONC: 주석과 후행 쉼표를 읽고, 서버 항목만 고친다.
+const JSONC = `// 내 OpenCode 설정
+{
+  "$schema": "https://opencode.ai/config.json", // 스키마
+  /* 모델 */
+  "model": "x/y",
+  "mcp": {
+    "servers": {
+      // 다른 서버는 그대로
+      "other": { "type": "remote", "url": "https://o/a//b}", }, // 끝 주석
+    },
+  },
+}
+`;
+/** 테스트의 기대값 확인용: 문자열 밖의 주석과 후행 쉼표를 걷어낸다. */
+const jsonc = (path: string) =>
+  JSON.parse(
+    readFileSync(path, 'utf8')
+      .replace(/^\uFEFF/, '')
+      .replace(/("(?:\\.|[^"\\])*")|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, (_, str) => str ?? '')
+      .replace(/("(?:\\.|[^"\\])*")|,(?=\s*[}\]])/g, (_, str) => str ?? ''),
+  );
+const remove = () => cli(home, ['remove', '--client', 'opencode', '--name', 'synalogue-bot']);
+
+for (const [label, text] of [
+  ['주석·후행 쉼표', JSONC],
+  ['CRLF', JSONC.replaceAll('\n', '\r\n')],
+  ['BOM·탭', `\uFEFF${JSONC.replaceAll('  ', '\t')}`],
+  ['빈 servers', '{\n  // a\n  "mcp": {\n    "servers": {}\n  }\n}\n'],
+  ['후행 쉼표 없음', '{\n  "mcp": {\n    "servers": {\n      "other": {} // c\n    }\n  }\n}\n'],
+  ['한 줄', '{"mcp":{"servers":{"other":{}}}} // c\n'],
+]) {
+  test(`OpenCode JSONC(${label}): 원문을 보존하며 연결하고, remove는 원문으로 되돌린다`, async () => {
+    const path = `${opencode}c`;
+    put(path, text);
+    const before = jsonc(path);
+    const run = await connect('opencode', `${code()}\n`);
+    expect(run.code, run.err).toBe(0);
+    const after = readFileSync(path, 'utf8');
+    const config = jsonc(path);
+    expect(config.mcp.servers['synalogue-bot'].command).toEqual([process.execPath, SCRIPT]);
+    delete config.mcp.servers['synalogue-bot'];
+    expect(config).toEqual(before);
+    for (const comment of text.match(/\/\/ [^\r\n]*|\/\*.*?\*\//g) ?? [])
+      expect(after).toContain(comment);
+    if (text.includes('\r\n')) expect(after.replaceAll('\r\n', '')).not.toContain('\n');
+    expect(backups(path)).toHaveLength(1);
+    expect(readFileSync(join(dirname(path), backups(path)[0]), 'utf8')).toBe(text);
+    expect(existsSync(opencode)).toBe(false);
+
+    const removed = await remove();
+    expect(removed.code, removed.err).toBe(0);
+    if (label !== '한 줄') expect(readFileSync(path, 'utf8')).toBe(text);
+    expect(jsonc(path)).toEqual(before);
+  });
+}
+
+for (const [label, text] of [
+  ['mcp 없음', '{\n  // a\n  "model": "x/y",\n}\n'],
+  ['빈 객체', '{\n  // 아직 비어 있음\n}\n'],
+  ['주석만', '// 비어 있는 설정\n'],
+  ['servers 없음', '{ "mcp": { "timeout": { "startup": 1 } } }'],
+]) {
+  test(`OpenCode JSONC(${label}): mcp.servers를 만들어 넣는다`, async () => {
+    put(opencode, text);
+    const run = await connect('opencode', `${code()}\n`);
+    expect(run.code, run.err).toBe(0);
+    expect(jsonc(opencode).mcp.servers['synalogue-bot'].type).toBe('local');
+    for (const comment of text.match(/\/\/ [^\n]*/g) ?? [])
+      expect(readFileSync(opencode, 'utf8')).toContain(comment);
+    expect((await remove()).code).toBe(0);
+    expect(jsonc(opencode).mcp.servers).toEqual({});
+  });
+}
+
+test('JSONC 재연결은 우리 항목만 바꾼다', async () => {
+  put(opencode, JSONC);
+  expect((await connect('opencode', `${code()}\n`)).code).toBe(0);
+  writeFileSync(opencode, readFileSync(opencode, 'utf8').replace('"pool": true', '"pool": false'));
+  const run = await connect('opencode', `${code()}\n`);
+  expect(run.code, run.err).toBe(0);
+  expect(jsonc(opencode).mcp.servers['synalogue-bot'].pool).toBe(true);
+  expect(readFileSync(opencode, 'utf8')).toContain('// 다른 서버는 그대로');
+  expect((await remove()).code).toBe(0);
+  expect(readFileSync(opencode, 'utf8')).toBe(JSONC);
+});
+
+for (const [client, has, hasNot] of [
+  ['opencode', ['"servers"', '"type": "local"', '"command": [', '"environment"'], 'mcpServers'],
+  ['antigravity', ['"mcpServers"', '"args"', '"env"'], '"environment"'],
+] as const) {
+  test(`${client}: 설정을 못 고치면 그 클라이언트 형식과 다음 할 일을 보여 준다`, async () => {
+    put(client === 'opencode' ? opencode : antigravity, '{\n  "a": \n');
+    const run = await connect(client, `${code()}\n`);
+    expect(run.code).not.toBe(0);
+    for (const part of has) expect(run.err).toContain(part);
+    expect(run.err).not.toContain(hasNot);
+    expect(run.err).toContain('3번째 줄');
+    expect(run.err).toContain('등록 코드는 사용되지 않았습니다');
+    expect(run.err).toContain('--client print');
+    expect(fake.exchanges).toBe(0);
+  });
+}

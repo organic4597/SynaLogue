@@ -341,7 +341,7 @@ export default function Search({ me }: { me: Me }) {
         검색 결과로 건너뛰기
       </a>
       <ContextTray inlineWhenNoTray>
-      <aside className="stack scroll" aria-label="검색 필터">
+      <aside className="stack" aria-label="검색 필터">
         <div className="panel stack">
           <div className="stack">
             <h2 style={{ margin: 0 }}>통합 검색</h2>
