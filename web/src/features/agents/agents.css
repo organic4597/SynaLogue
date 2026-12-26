@@ -415,10 +415,6 @@
   justify-self: start;
 }
 
-.agent-tasks .agent-snippet {
-  max-height: 160px;
-  overflow-y: auto;
-}
 
 .agent-help {
   margin-top: 16px;
@@ -431,6 +427,25 @@
 .agent-help .agent-code-row,
 .agent-help .row {
   justify-content: flex-start;
+}
+
+.agent-help details > :not(summary) {
+  margin: 8px 0 0;
+}
+
+.agent-connect-dialog form > label {
+  display: grid;
+  gap: 6px;
+}
+
+.agent-connect-dialog form > label > select {
+  width: 100%;
+  max-width: none;
+}
+
+/* 어두운 테마의 강조색은 배경과 가까워 선택 표시가 보이지 않는다. */
+.agent-connect-dialog input:is([type='radio'], [type='checkbox']) {
+  accent-color: var(--syna-ink);
 }
 
 @media (max-width: 560px) {
