@@ -4814,6 +4814,7 @@ dependencies = [
 name = "synalogue-desktop"
 version = "0.7.0-beta.1"
 dependencies = [
+ "embed-resource",
  "gpui",
  "gpui_platform",
  "serde_json",
