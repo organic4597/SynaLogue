@@ -1245,7 +1245,7 @@ export default function Social({ me }: { me: Me }) {
                 <span className="muted">@{f.username}</span>
                 <button
                   type="button"
-                  className="primary"
+                  style={{ alignSelf: 'flex-start' }}
                   disabled={busyAction === `direct-${f.user_id}`}
                   onClick={() => void handleOpenDirect(f.user_id)}
                 >
@@ -1547,7 +1547,7 @@ export default function Social({ me }: { me: Me }) {
                         <article
                           key={m.id}
                           data-seq={m.seq}
-                          className={`panel stack message-bubble ${mine ? 'selected mine' : 'other'}`}
+                          className={`panel stack message-bubble ${mine ? 'mine' : 'other'}`}
                           aria-label={`${m.sender_display_name}님의 메시지`}
                         >
                           <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>

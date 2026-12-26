@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { Bot, ShieldCheck } from 'lucide-react';
+import { ShieldCheck } from 'lucide-react';
 import { Badge } from '@astryxdesign/core/Badge';
 import { api, type Me } from '../../lib/api';
 import { LIFETIMES, UNLIMITED_NOTE } from './connection';
@@ -174,7 +174,7 @@ export default function AgentOAuthConsent({ me }: { me: Me }) {
                 {lifetime === 0 && <p className="muted">{UNLIMITED_NOTE}</p>}
 
                 <p className="muted" style={{ fontSize: '0.84rem' }}>
-                  <Bot size={13} aria-hidden="true" /> 승인하면 이 에이전트의 기존 연결은 끊깁니다(에이전트당 연결 하나). 이 클라이언트는 해당 에이전트의 권한 범위와 내 현재 계정 권한의 교집합 안에서만 동작하며, 서버 설정에서 언제든 즉시 회수할 수 있습니다.
+                  승인하면 이 에이전트의 기존 연결은 끊깁니다(에이전트당 연결 하나). 이 클라이언트는 해당 에이전트의 권한 범위와 내 현재 계정 권한의 교집합 안에서만 동작하며, 서버 설정에서 언제든 즉시 회수할 수 있습니다.
                 </p>
 
                 <div className="row" style={{ justifyContent: 'flex-end' }}>

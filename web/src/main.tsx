@@ -255,6 +255,7 @@ function App() {
     <AppShellFrame
       me={me}
       page={activePage}
+      title={isAgentConsent ? "에이전트 승인" : undefined}
       routeKey={routeKey}
       pageKeys={Object.keys(pages)}
       wsConnected={wsConnected}

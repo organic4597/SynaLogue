@@ -36,7 +36,7 @@ node index.mjs remove --client opencode|antigravity --name synalogue-bot
 | `antigravity` | `~/.gemini/config/mcp_config.json` → `mcpServers` | `~/.gemini/config/skills/synalogue/` |
 | `print` | prints a generic `mcpServers` snippet | download it from the web UI |
 
-- A config that does not parse as plain JSON (comments, trailing commas) or is not V2-shaped is left untouched, and the code is not consumed.
+- JSONC (comments, trailing commas) is read, and only this server's entry is inserted, replaced or removed; the rest of the file stays byte for byte. A file that cannot be parsed, has duplicate keys or is not V2-shaped is left untouched, the code is not consumed, and the entry to paste is printed in that client's own format.
 - Reconnect: issue a new code (재발급) and run the command again. Pressing Enter at the prompt keeps the existing tokens and only repairs the config.
 - The prompt also reads standard input for automation; a code passed as an argument is refused.
 - `remove` deletes the config entry and token file. Revoke the agent in the web UI as well.
