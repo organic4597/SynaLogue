@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 're
 import { Check, Copy, Download, X } from 'lucide-react';
 import { api } from '../../lib/api';
 import { confirmDialog } from '../../lib/confirmDialog';
+import { FolderPicker } from './FolderPicker';
 import { connectionLabel, LIFETIMES, UNLIMITED_NOTE } from './connection';
 import type { ServerAgent } from './ServerAgentsPanel';
 import './agents.css';
@@ -174,6 +175,7 @@ export function AgentConnectDialog({
   const [originLabel, setOriginLabel] = useState('');
   const [wakePolicy, setWakePolicy] = useState<ServerAgent['wake_policy']>('handoff_only');
   const [scopes, setScopes] = useState<string[]>(['notes:write']);
+  const [folders, setFolders] = useState<string[]>([]);
   const [selectedProjects, setSelectedProjects] = useState<string[]>([]);
   const [limitProjects, setLimitProjects] = useState(false);
 
@@ -267,6 +269,7 @@ export function AgentConnectDialog({
             origin_label: originLabel.trim() || 'local',
             wake_policy: wakePolicy,
             scopes,
+            allowed_folders: scopes.some((s) => s.startsWith('files:')) ? folders : [],
             allowed_project_ids: limitProjects ? selectedProjects : null,
             ...choice,
           },
@@ -434,6 +437,9 @@ export function AgentConnectDialog({
                   ))}
                 </div>
               </fieldset>
+              {scopes.some((s) => s.startsWith('files:')) && (
+                <FolderPicker value={folders} onChange={setFolders} />
+              )}
               <label>
                 큐 수신 정책
                 <select

@@ -1,21 +1,22 @@
 //! Agent file tools: `.md` upload, list and read.
 //!
-//! The scope model has no 문서함 folder grants, so an agent gets the narrowest
-//! reach: it writes new notes only below `에이전트/<slug>/`, and lists or reads
-//! only those uploads plus the notes its owner allowed. Channel attachments
-//! follow the channel/project scope. There is no delete.
+//! An agent creates notes only inside 문서함 folders its owner granted, and
+//! reaches notes by those folders or explicitly allowed IDs. Nothing creates a
+//! folder. Channel attachments follow the channel/project scope. No delete.
 
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::queue::enqueue_message_events;
-use super::registry::{enforce_agent_channel_scope, enforce_agent_rate_limit};
+use super::registry::{
+    agent_note_predicate, enforce_agent_channel_scope, enforce_agent_note_scope,
+    enforce_agent_rate_limit,
+};
 use crate::modules::documents::catalog::validate_vault_rel_path;
 use crate::modules::team::files::attach_channel_file;
 use crate::platform::{Actor, AgentContext, Error, Tx, bad, conflict, forbidden, missing};
 
 pub(super) const MAX_AGENT_FILE_BYTES: usize = 1024 * 1024;
-const FOLDER_ROOT: &str = "에이전트";
 
 fn require(agent: &AgentContext, scope: &str) -> Result<(), Error> {
     if agent.has_scope(scope) {
@@ -165,7 +166,7 @@ pub(super) async fn upload(
         Some(_) if folder.is_some() => Err(bad("folder와 channel_id 중 하나만 지정하세요.")),
         Some(cid) => attach(tx, actor, agent, cid, name, content, args).await,
         None => {
-            let note = save_note(tx, actor, agent, folder.unwrap_or(""), stem, content).await?;
+            let note = save_note(tx, actor, folder, stem, content, false).await?;
             Ok((note, Vec::new()))
         }
     }
@@ -243,22 +244,73 @@ async fn attach(
     ))
 }
 
-async fn save_note(
+/// The requested folder, which must be an existing one inside a grant.
+async fn granted_folder(
+    tx: &mut Tx,
+    agent: &AgentContext,
+    owner: Uuid,
+    requested: Option<&str>,
+) -> Result<String, Error> {
+    let grants: Vec<String> =
+        sqlx::query_scalar("SELECT allowed_folders FROM app.agent_sessions WHERE id = $1")
+            .bind(agent.session_id)
+            .fetch_one(&mut **tx)
+            .await?;
+    if grants.is_empty() {
+        return Err(bad(
+            "소유자가 이 에이전트에 지정한 문서함 폴더가 없어 문서를 만들 수 없습니다. 웹의 에이전트 설정에서 폴더를 지정해 달라고 요청하세요.",
+        ));
+    }
+    let requested = requested
+        .filter(|f| !f.trim().is_empty())
+        .ok_or_else(|| bad("문서를 만들 folder를 지정하세요(list_files의 folders 참고)."))?;
+    let folder = validate_vault_rel_path(requested, false)?;
+    let inside = grants.iter().any(|g| {
+        folder
+            .strip_prefix(g.as_str())
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    });
+    if !inside {
+        return Err(bad(
+            "소유자가 지정한 폴더 안에서만 문서를 만들 수 있습니다.",
+        ));
+    }
+    let exists: bool = sqlx::query_scalar("SELECT app.library_folder_has_content($1, $2, '')")
+        .bind(owner)
+        .bind(&folder)
+        .fetch_one(&mut **tx)
+        .await?;
+    if !exists {
+        return Err(bad(
+            "문서함에 없는 폴더입니다. 폴더는 자동으로 만들지 않습니다.",
+        ));
+    }
+    Ok(folder)
+}
+
+/// Create a note inside a granted folder (`upload_file` and `create_note`).
+pub(super) async fn save_note(
     tx: &mut Tx,
     actor: &Actor,
-    agent: &AgentContext,
-    folder: &str,
+    folder: Option<&str>,
     title: &str,
     content: &str,
+    approval_required: bool,
 ) -> Result<Value, Error> {
+    let agent = actor.agent.as_ref().ok_or_else(forbidden)?;
+    require(agent, "files:write")?;
     let uid = actor.user_id;
-    let folder = validate_vault_rel_path(folder, true)?;
-    let path = [FOLDER_ROOT, &agent.slug, &folder, &format!("{title}.md")]
-        .into_iter()
-        .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>()
-        .join("/");
-    if path.len() > 1024 || synalogue_vault_core::VaultPath::parse(&path).is_err() {
+    let folder = granted_folder(tx, agent, uid, folder).await?;
+    let file_name = format!("{title}.md");
+    let path = format!("{folder}/{file_name}");
+    if title.trim().is_empty()
+        || title.starts_with('.')
+        || title.contains(['/', '\\'])
+        || title.chars().count() > 200
+        || synalogue_vault_core::validate_name(&file_name).is_err()
+        || path.len() > 1024
+        || synalogue_vault_core::VaultPath::parse(&path).is_err()
+    {
         return Err(bad("올바른 폴더/파일 경로 형식이 아닙니다."));
     }
     enforce_agent_rate_limit(tx, actor).await?;
@@ -291,13 +343,14 @@ async fn save_note(
     .await?
     .ok_or_else(missing)?;
     let nid: Uuid = sqlx::query_scalar(
-        "INSERT INTO app.notes (vault_id, owner_id, title, body, version)
-         VALUES ($1, $2, $3, $4, 1) RETURNING id",
+        "INSERT INTO app.notes (vault_id, owner_id, title, body, version, approval_required)
+         VALUES ($1, $2, $3, $4, 1, $5) RETURNING id",
     )
     .bind(vault_id)
     .bind(uid)
     .bind(title)
     .bind(content)
+    .bind(approval_required)
     .fetch_one(&mut **tx)
     .await?;
     sqlx::query(
@@ -328,14 +381,6 @@ async fn save_note(
         }
         _ => e.into(),
     })?;
-    sqlx::query(
-        "UPDATE app.agent_sessions SET allowed_note_ids = array_append(allowed_note_ids, $2)
-         WHERE id = $1 AND NOT ($2 = ANY(allowed_note_ids))",
-    )
-    .bind(agent.session_id)
-    .bind(nid)
-    .execute(&mut **tx)
-    .await?;
     sqlx::query("INSERT INTO app.audit_logs (actor_id, action, target_id) VALUES ($1, 'agent.file.upload', $2)")
         .bind(uid)
         .bind(nid)
@@ -343,20 +388,14 @@ async fn save_note(
         .await?;
     crate::modules::couchdb::projection::publish_native_note_if_synced(tx, uid, nid).await?;
     Ok(json!({
+        "id": nid,
         "note_id": nid,
-        "filename": format!("{title}.md"),
+        "title": title,
+        "version": 1,
+        "filename": file_name,
         "vault_path": path,
         "link": format!("#문서/{nid}"),
     }))
-}
-
-/// Own uploads and owner-allowed notes; `$1` allowed IDs, `$2` this agent.
-macro_rules! visible_note {
-    () => {
-        "n.trashed_at IS NULL AND (n.id = ANY($1::uuid[]) OR EXISTS (
-           SELECT 1 FROM app.note_versions v
-           WHERE v.note_id = n.id AND v.version = 1 AND v.agent_session_id = $2))"
-    };
 }
 
 pub(super) async fn list(tx: &mut Tx, actor: &Actor, args: &Value) -> Result<Value, Error> {
@@ -385,15 +424,23 @@ pub(super) async fn list(tx: &mut Tx, actor: &Actor, args: &Value) -> Result<Val
                   octet_length(n.body) AS size_bytes, n.updated_at
            FROM app.notes n
            LEFT JOIN app.couch_note_links l ON l.note_id = n.id AND l.owner_id = n.owner_id
-           WHERE ",
-        visible_note!(),
+           WHERE n.trashed_at IS NULL AND ",
+        agent_note_predicate!(),
         " ORDER BY n.updated_at DESC LIMIT 200) x"
     ))
     .bind(&agent.allowed_note_ids)
+    .bind(false)
+    .bind(true)
+    .bind(actor.user_id)
     .bind(agent.session_id)
     .fetch_one(&mut **tx)
     .await?;
-    Ok(json!({ "files": files }))
+    let folders: Vec<String> =
+        sqlx::query_scalar("SELECT allowed_folders FROM app.agent_sessions WHERE id = $1")
+            .bind(agent.session_id)
+            .fetch_one(&mut **tx)
+            .await?;
+    Ok(json!({ "files": files, "folders": folders }))
 }
 
 pub(super) async fn read(tx: &mut Tx, actor: &Actor, args: &Value) -> Result<Value, Error> {
@@ -417,17 +464,17 @@ pub(super) async fn read(tx: &mut Tx, actor: &Actor, args: &Value) -> Result<Val
         .await?
         .ok_or_else(missing)?
     } else {
-        let note: Option<(String, String)> = sqlx::query_as(concat!(
-            "SELECT n.title || '.md', n.body FROM app.notes n WHERE n.id = $3 AND ",
-            visible_note!()
-        ))
-        .bind(&agent.allowed_note_ids)
-        .bind(agent.session_id)
+        // Not there and not allowed look the same.
+        enforce_agent_note_scope(tx, actor, id, false)
+            .await
+            .map_err(|_| missing())?;
+        let (name, body): (String, String) = sqlx::query_as(
+            "SELECT title || '.md', body FROM app.notes WHERE id = $1 AND trashed_at IS NULL",
+        )
         .bind(id)
         .fetch_optional(&mut **tx)
-        .await?;
-        // Not listed and not allowed look the same.
-        let (name, body) = note.ok_or_else(missing)?;
+        .await?
+        .ok_or_else(missing)?;
         (name, body.into_bytes())
     };
     let text = String::from_utf8(data)

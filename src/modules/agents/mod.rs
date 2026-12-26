@@ -17,11 +17,12 @@ pub(crate) mod registry;
 pub(crate) use queue::{enqueue_message_events, enqueue_proposal_decision};
 pub(crate) use registry::{
     enforce_agent_channel_scope, enforce_agent_note_scope, enforce_agent_rate_limit,
-    enforce_agent_turn_limit, is_protected_note_body,
+    enforce_agent_turn_limit, is_protected_note_body, rename_folder_grants,
 };
 
 pub(crate) fn api_routes() -> Router<App> {
     Router::new()
+        .route("/me/library-folders", get(registry::list_library_folders))
         .route(
             "/servers/{sid}/agent-settings",
             get(registry::get_settings).patch(registry::update_settings),

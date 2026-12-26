@@ -221,9 +221,21 @@ test('실서버: upload_file은 지정한 작업 폴더 안의 .md만 읽는다'
     const srv = (await (await ctx.post('servers', { data: { name: '파일 테스트' } })).json()) as {
       id: string;
     };
+    const seeded = (await (
+      await ctx.post('notes', { data: { title: 'seed', body: 'seed' } })
+    ).json()) as { id: string };
+    const moved = await ctx.post(`catalog/notes/${seeded.id}/move`, {
+      data: { vault_path: '자료/seed.md' },
+    });
+    expect(moved.ok(), await moved.text()).toBe(true);
     const created = (await (
       await ctx.post(`servers/${srv.id}/agents`, {
-        data: { name: '파일 봇', slug: 'file_bot', scopes: ['files:read', 'files:write'] },
+        data: {
+          name: '파일 봇',
+          slug: 'file_bot',
+          scopes: ['files:read', 'files:write'],
+          allowed_folders: ['자료'],
+        },
       })
     ).json()) as { enrollment_code: string };
     const env = {
@@ -254,7 +266,7 @@ test('실서버: upload_file은 지정한 작업 폴더 안의 .md만 읽는다'
       'missing.md',
     ];
     const first = await sendJsonRpcOverStdio(adapterPath, env, [
-      upload(1, { path: 'ok.md' }),
+      upload(1, { path: 'ok.md', folder: '자료' }),
     ]);
     expect((first[0].result as Result).isError).toBe(false);
     const replies = await sendJsonRpcOverStdio(
@@ -278,9 +290,39 @@ test('실서버: upload_file은 지정한 작업 폴더 안의 .md만 읽는다'
       { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'list_files', arguments: {} } },
     ]);
     const files = (list.result as { structuredContent: { files: unknown[] } }).structuredContent;
-    expect(files.files).toHaveLength(1);
+    expect(files.files).toHaveLength(2);
   } finally {
     await ctx.dispose();
     rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+test('에이전트 편집에서 소유자가 문서함 폴더를 고른다', async ({ page }) => {
+  const id = randomUUID().slice(0, 8);
+  const post = (path: string, data: unknown) =>
+    page.request.post(`${BASE_URL}${path}`, { headers: HEADERS, data });
+  await post('signup', {
+    email: `pick${id}@example.test`,
+    username: `pick${id}`,
+    display_name: '폴더 선택',
+    password: 'test-pass-long-password',
+    invite: 'dev-only',
+  });
+  const note = (await (await post('notes', { title: 'a', body: 'a' })).json()) as { id: string };
+  await post(`catalog/notes/${note.id}/move`, { vault_path: '기획/a.md' });
+  const srv = (await (await post('servers', { name: '폴더 서버' })).json()) as { id: string };
+  await post(`servers/${srv.id}/agents`, {
+    name: '폴더 봇',
+    slug: 'folder_bot',
+    scopes: ['files:read'],
+  });
+  const agents = async () =>
+    (await (await page.request.get(`${BASE_URL}servers/${srv.id}/agents`)).json()) as Array<{
+      allowed_folders: string[];
+    }>;
+  await page.goto(`${ORIGIN}/#에이전트`);
+  await page.getByRole('button', { name: '편집', exact: true }).click();
+  await page.getByRole('group', { name: '에이전트가 작업할 문서함 폴더' }).getByLabel('기획').check();
+  await page.getByRole('button', { name: '저장', exact: true }).last().click();
+  await expect.poll(async () => (await agents())[0].allowed_folders).toEqual(['기획']);
 });

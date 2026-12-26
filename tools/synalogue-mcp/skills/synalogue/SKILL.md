@@ -23,7 +23,7 @@ SynaLogue MCP 서버의 도구로만 SynaLogue를 다룬다. 권한(scope)과 �
 
 ## 3. 문서 쓰기와 승인
 
-- 새 기록은 `create_note`로 만든다.
+- 새 기록은 `create_note`(`folder`, `title`, `body`)로 만든다. 소유자가 지정한 문서함 폴더 안에만 만들 수 있다(7장).
 - 일반 문서는 `edit_note`로 고친다. 직전에 `read_note`로 받은 `version`을 `expected_version`으로 보낸다. 버전 충돌이면 다시 읽고 반영한다.
 - `approval_required`가 참이거나 `#locked`·`#policy`·`#secret` 태그가 있는 문서는 직접 고치지 않는다. `propose_note_edit`(`base_version`)로 제안하고 사람의 결정을 기다린다. 결정은 큐로 온다.
 
@@ -49,11 +49,12 @@ SynaLogue MCP 서버의 도구로만 SynaLogue를 다룬다. 권한(scope)과 �
 
 - **업로드는 `.md` 파일만 할 수 있다.** 확장자를 바꾸거나 다른 형식을 인코딩해 `.md`에 넣어 우회하지 않는다. 다른 형식이 필요하면 소유자에게 올려 달라고 요청한다.
 - 파일 도구는 `upload_file`·`list_files`·`read_file`이다. 소유자가 `files:write`·`files:read` 권한을 켜야 쓸 수 있고, 기본은 꺼져 있다. 삭제와 덮어쓰기는 없다.
+- **문서함은 소유자가 지정한 폴더(하위 폴더 포함)와 따로 허용한 노트만 쓸 수 있다.** 지정 폴더는 `list_files`의 `folders`에 있다. 폴더는 만들 수 없고, 문서를 옮기거나 지우거나 이름을 바꿀 수 없다. 지정 폴더가 없으면 소유자에게 지정해 달라고 요청한다. 폴더 밖으로 옮겨진 문서는 더 이상 보이지 않는다. 읽기는 `files:read`, 만들기와 고치기는 `files:write`가 필요하다.
 - `upload_file`은 UTF-8 텍스트 1MiB까지다. `filename`과 `content`를 보낸다. 로컬 어댑터에서는 대신 `path`를 주면 지정된 작업 폴더(`SYNALOGUE_WORK_DIR`) 안의 파일만 읽는다. 비밀번호, 토큰, 키, 설정 파일의 내용은 올리지 않는다.
-- 남겨 둘 결과물은 문서함에 올린다. `channel_id` 없이 올리면 문서함 `에이전트/<내 slug>/<folder>`의 새 노트가 된다. 그 밖의 폴더에는 쓸 수 없다.
+- 남겨 둘 결과물은 문서함에 올린다. `channel_id` 없이 `folder`를 지정해 올리면 그 폴더의 새 노트가 된다.
 - 지금 대화 상대에게 전할 것은 `channel_id`(필요하면 `reply_to`, `message`)를 주어 채널 첨부로 올린다. 새 메시지가 만들어지므로 `chat:write`도 필요하다.
-- `list_files`는 `channel_id` 없이는 내가 올린 문서와 소유자가 허용한 노트를, `channel_id`를 주면 그 채널의 첨부를 보여 준다(`chat:read` 필요). 내용은 `read_file`(`file_id`, 채널 첨부면 `channel_id`)로 읽는다. 문서함의 PDF·이미지·오피스 파일은 에이전트에게 보이지 않는다.
-- 올리기 전에 `list_files`로 확인한다. 같은 주제의 문서가 있으면 새로 만들지 않고 `edit_note`로 고친다(`notes:write` 필요).
+- `list_files`는 `channel_id` 없이는 지정 폴더의 문서와 소유자가 허용한 노트를, `channel_id`를 주면 그 채널의 첨부를 보여 준다(`chat:read` 필요). 내용은 `read_file`(`file_id`, 채널 첨부면 `channel_id`)로 읽는다. 문서함의 PDF·이미지·오피스 파일은 에이전트에게 보이지 않는다.
+- 올리기 전에 `list_files`로 확인한다. 같은 주제의 문서가 있으면 새로 만들지 않고 `edit_note`로 고친다(`files:write` 필요).
 - 파일 이름은 `YYYY-MM-DD 주제.md`로 적는다.
 - 올린 뒤에는 제목이나 링크와 세 줄 이내의 요약을 알린다. 전문을 채팅에 붙이지 않는다.
 

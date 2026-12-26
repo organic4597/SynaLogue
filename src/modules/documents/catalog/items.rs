@@ -844,6 +844,7 @@ pub(super) async fn rename_folder(
         return Err(bad("폴더를 자기 자신의 하위 폴더로 이동할 수 없습니다."));
     }
 
+    crate::modules::agents::rename_folder_grants(&mut tx, uid, &from_folder, &to_folder).await?;
     let moved_files = files::move_folder(&mut tx, &from_folder, &to_folder).await?;
 
     if !has_couch_links_table(&mut tx).await? {

@@ -90,6 +90,24 @@ def agent(user, slug, scopes, **extra):
     return created["agent"], Client(token["access_token"])
 
 
+
+
+def folder_note(user, path, body="seed"):
+    nid = user.ok("POST", "/api/v1/notes", {"title": path.rsplit("/", 1)[-1][:-3], "body": body})["id"]
+    user.ok("POST", f"/api/v1/catalog/notes/{nid}/move", {"vault_path": path})
+    return nid
+
+
+def folders(aid_):
+    return sql(f"SELECT array_to_string(allowed_folders, ',') FROM app.agent_sessions WHERE id='{aid_}'")
+
+
+seed = folder_note(owner, "계획/seed.md", "plan seed")
+sibling = folder_note(owner, "계획2/other.md", "sibling")
+deep = folder_note(owner, "계획/주간/w.md", "weekly")
+outside = folder_note(owner, "비밀/s.md", "hidden")
+folder_note(member, "남의/m.md", "member")
+
 secret_pid, secret_channel = restricted(owner, "secret")
 tiny_pid, tiny_channel = restricted(owner, "tiny")
 owner.ok("PATCH", base + "/agent-settings", {"max_agents_per_user": 50, "rate_limit_per_min": 600})
@@ -104,7 +122,8 @@ for name, args in [("upload_file", {"filename": "a.md", "content": "a"}), ("list
     assert not plain.tool(name, **args)[0], name
 print("PASS: file scopes off by default")
 
-bot_row, bot = agent(owner, "writer", ALL, allowed_project_ids=[tiny_pid])
+bot_row, bot = agent(owner, "writer", ALL, allowed_project_ids=[tiny_pid],
+                     allowed_folders=["계획"])
 aid = bot_row["id"]
 
 # Only .md names with plain text get in, for both destinations.
@@ -131,44 +150,117 @@ message = owner.ok("POST", base + f"/channels/{general}/messages",
 for path in ("/api/v1/files", base + f"/channels/{general}/messages/{message}/files"):
     status, out = bot.call("POST", path, raw=form, headers=multipart)
     assert status == 401, (path, status, out)
-assert sql("SELECT count(*) FROM app.notes") == "0" and sql("SELECT count(*) FROM app.team_files") == "0"
+assert sql("SELECT count(*) FROM app.notes") == "5" and sql("SELECT count(*) FROM app.team_files") == "0"
 print("PASS: non-.md and binary rejected by the tool and over HTTP")
 
-# A note upload lands in the agent's own folder and records the agent.
-good, note = bot.tool("upload_file", filename="2026-12-26 보고.md", content="# 결과\r\n본문\t끝\n",
-                      folder="주간")
-assert good and note["vault_path"] == "에이전트/writer/주간/2026-12-26 보고.md", note
-nid = note["note_id"]
-assert owner.ok("GET", f"/api/v1/catalog/notes/{nid}")["vault_path"] == note["vault_path"]
-assert sql(f"SELECT agent_session_id FROM app.note_versions WHERE note_id='{nid}'") == aid
-for folder in ("..", "a/../..", "../../x"):
-    assert not bot.tool("upload_file", filename="x.md", content="x", folder=folder)[0], folder
-assert not bot.tool("upload_file", filename="x.md", content="x", folder="f", channel_id=general)[0]
-# Duplicates never overwrite, whatever the case.
-for name in ("2026-12-26 보고.md", "2026-12-26 보고.MD"):
-    good, out = bot.tool("upload_file", filename=name, content="other", folder="주간")
-    assert not good, out
-assert bot.tool("read_file", file_id=nid)[1]["content"] == "# 결과\r\n본문\t끝\n"
-assert [f["file_id"] for f in bot.tool("list_files")[1]["files"]] == [nid]
-print("PASS: note upload, list, read and duplicates")
+# Only the owner grants folders, only existing ones; nothing is created without one.
+offered = owner.ok("GET", "/api/v1/me/library-folders")["folders"]
+assert offered == ["계획", "계획/주간", "계획2", "비밀"], offered
+for bad_folder in ("없음", "남의", "", "..", "계획/../비밀", "계"):
+    status, out = owner.call("PATCH", base + f"/agents/{aid}", {"allowed_folders": [bad_folder]})
+    assert status == 400, (bad_folder, status, out)
+none_row, none = agent(owner, "nofolder", ALL + ["notes:write"])
+for name, args in [("create_note", {"folder": "계획", "title": "x", "body": "x"}),
+                   ("upload_file", {"folder": "계획", "filename": "x.md", "content": "x"})]:
+    good, out = none.tool(name, **args)
+    assert not good and "지정한 문서함 폴더가 없어" in json.dumps(out, ensure_ascii=False), out
+assert not none.tool("read_note", note_id=seed)[0] and none.tool("list_files")[1]["files"] == []
+print("PASS: no folder, no access")
 
-# The owner's other notes, and another owner's, stay out of reach until allowed.
+listed = bot.tool("list_files")[1]
+assert listed["folders"] == ["계획"]
+assert {f["file_id"] for f in listed["files"]} == {seed, deep}, listed
+for hidden in (sibling, outside):
+    assert not bot.tool("read_file", file_id=hidden)[0]
+    assert not bot.tool("read_note", note_id=hidden)[0]
+    assert not bot.tool("edit_note", note_id=hidden, expected_version=1, title="x", body="x")[0]
+assert bot.tool("read_note", note_id=deep)[1]["body"] == "weekly"
+
+# Create only inside the grant, only in folders that exist.
+before = sql("SELECT count(*) FROM app.notes")
+for folder in (None, "", "계획2", "비밀", "..", "계획/..", "계획/../비밀", "계획/새폴더", "남의", "계"):
+    where = {} if folder is None else {"folder": folder}
+    assert not bot.tool("upload_file", filename="x.md", content="x", **where)[0], folder
+    assert not bot.tool("create_note", title="x", body="x", **where)[0], folder
+for title in ("../x", "a/b", ".x"):
+    assert not bot.tool("create_note", folder="계획", title=title, body="x")[0], title
+assert sql("SELECT count(*) FROM app.notes") == before
+assert not bot.tool("upload_file", filename="x.md", content="x", folder="계획", channel_id=general)[0]
+good, note = bot.tool("upload_file", filename="2026-12-26 보고.md", content="# 결과\r\n본문\t끝\n",
+                      folder="계획/주간")
+assert good and note["vault_path"] == "계획/주간/2026-12-26 보고.md", note
+nid = note["note_id"]
+assert sql(f"SELECT agent_session_id FROM app.note_versions WHERE note_id='{nid}'") == aid
+good, made = bot.tool("create_note", folder="계획", title="초안", body="v1")
+assert good, made
+for name in ("2026-12-26 보고.md", "2026-12-26 보고.MD"):
+    assert not bot.tool("upload_file", filename=name, content="other", folder="계획/주간")[0]
+assert bot.tool("read_file", file_id=nid)[1]["content"] == "# 결과\r\n본문\t끝\n"
+assert bot.tool("edit_note", note_id=made["id"], expected_version=1, title="초안", body="v2")[0]
+assert not bot.tool("edit_note", note_id=made["id"], expected_version=1, title="초안", body="v3")[0]
+# A second agent may share the folder; reading needs files:read, writing files:write.
+_, reader = agent(owner, "reader", ["files:read"], allowed_folders=["계획"])
+assert reader.tool("read_note", note_id=nid)[0]
+assert not reader.tool("edit_note", note_id=made["id"], expected_version=2, title="초안", body="no")[0]
+assert not reader.tool("create_note", folder="계획", title="no", body="x")[0]
+print("PASS: create, edit and read inside the grant; sibling and traversal refused")
+
+# Moving a note out ends access at once, even for its own creator and editor.
+owner.ok("POST", f"/api/v1/catalog/notes/{made['id']}/move", {"vault_path": "비밀/초안.md"})
+for name, args in [("read_note", {"note_id": made["id"]}), ("read_file", {"file_id": made["id"]}),
+                   ("edit_note", {"note_id": made["id"], "expected_version": 2, "title": "t", "body": "b"}),
+                   ("propose_note_edit", {"note_id": made["id"], "base_version": 2, "title": "t", "body": "b"})]:
+    assert not bot.tool(name, **args)[0], name
+assert made["id"] not in json.dumps(bot.tool("list_notes")[1])
+
+# Explicitly allowed notes still work; another owner's stay out of reach.
 mine = owner.ok("POST", "/api/v1/notes", {"title": "private", "body": "owner only"})["id"]
-theirs = member.ok("POST", "/api/v1/notes", {"title": "theirs", "body": "member only"})["id"]
-peer_row, peer = agent(member, "peer", ALL)
-for stranger, hidden in [(bot, mine), (bot, theirs), (peer, nid), (peer, mine)]:
+peer_row, peer = agent(member, "peer", ALL, allowed_folders=["남의"])
+for stranger, hidden in [(bot, mine), (peer, nid), (peer, mine)]:
     assert not stranger.tool("read_file", file_id=hidden)[0], hidden
-    assert hidden not in [f["file_id"] for f in stranger.tool("list_files")[1]["files"]]
-owner.ok("PATCH", base + f"/agents/{aid}", {"allowed_note_ids": [mine, nid]})
+owner.ok("PATCH", base + f"/agents/{aid}", {"allowed_note_ids": [mine]})
 assert bot.tool("read_file", file_id=mine)[1]["content"] == "owner only"
-# A server owner cannot hand file access to someone else's agent.
+status, _ = member.call("PATCH", base + f"/agents/{peer_row['id']}", {"allowed_folders": ["계획"]})
+assert status == 400, status
+# A server owner cannot hand out, or see, someone else's folders or notes.
 limited, _ = agent(member, "limited", ["chat:read"])
-status, _ = owner.call("PATCH", base + f"/agents/{limited['id']}", {"scopes": ["chat:read", "files:read"]})
-assert status == 403, status
-status, _ = owner.call("PATCH", base + f"/agents/{limited['id']}", {"allowed_note_ids": [mine]})
-assert status == 403, status
-member.ok("PATCH", base + f"/agents/{limited['id']}", {"scopes": ["chat:read", "files:read"]})
-print("PASS: only own uploads and allowed notes")
+for change in ({"scopes": ["chat:read", "files:read"]}, {"allowed_note_ids": [mine]},
+               {"allowed_folders": ["계획"]}):
+    status, _ = owner.call("PATCH", base + f"/agents/{peer_row['id'] if 'allowed_folders' in change else limited['id']}", change)
+    assert status == 403, (change, status)
+rows = {r["id"]: r for r in owner.ok("GET", base + "/agents")}
+assert rows[peer_row["id"]]["allowed_folders"] is None and rows[aid]["allowed_folders"] == ["계획"]
+print("PASS: moved-out notes, other owners and the server owner")
+
+
+def rename(source, target):
+    owner.ok("POST", "/api/v1/catalog/folders/rename", {"from_folder": source, "to_folder": target})
+
+
+# A rename keeps the grant; merging, emptying or trashing drops it for good.
+rename("계획", "로드맵")
+assert folders(aid) == "로드맵" and bot.tool("read_note", note_id=seed)[0]
+rename("로드맵", "비밀")
+assert folders(aid) == "", "merging into an existing folder must not widen the grant"
+assert not bot.tool("read_note", note_id=outside)[0] and not bot.tool("read_note", note_id=seed)[0]
+solo = folder_note(owner, "임시/a.md")
+grant = {"allowed_folders": ["임시"]}
+owner.ok("PATCH", base + f"/agents/{aid}", grant)
+owner.ok("POST", f"/api/v1/catalog/notes/{solo}/move", {"vault_path": "비밀/a.md"})
+assert folders(aid) == ""
+folder_note(owner, "임시/new.md")
+assert folders(aid) == "" and bot.tool("list_files")[1]["folders"] == []
+owner.ok("PATCH", base + f"/agents/{aid}", grant)
+for n in bot.tool("list_files")[1]["files"]:
+    if (n["vault_path"] or "").startswith("임시/"):
+        version = owner.ok("GET", f"/api/v1/notes/{n['file_id']}")["version"]
+        owner.ok("POST", f"/api/v1/notes/{n['file_id']}/trash", {"trashed": True, "version": version})
+assert folders(aid) == "", "trashing the last document drops the grant"
+folder_note(owner, "계획/again.md")
+owner.ok("PATCH", base + f"/agents/{aid}", {"allowed_folders": ["계획"]})
+rename("계획", "")
+assert folders(aid) == "", "a grant never becomes the root"
+print("PASS: rename keeps the grant; merge, empty and root drop it")
 
 # Channel attachments follow channel scope, quota and the agent column.
 good, sent = bot.tool("upload_file", filename="note.md", content="hello", channel_id=general,
@@ -203,7 +295,7 @@ assert bot.tool("upload_file", filename="small.md", content="x" * 50, channel_id
 _, filer = agent(owner, "filer", ["files:read", "files:write"])
 assert not filer.tool("upload_file", filename="f.md", content="x", channel_id=general)[0]
 assert not filer.tool("list_files", channel_id=general)[0]
-assert filer.tool("upload_file", filename="f.md", content="x")[0]
+assert not filer.tool("upload_file", filename="f.md", content="x")[0]
 print("PASS: channel scope, quota and duplicates")
 
 # No delete tool; rate limit and kill switch apply.
@@ -213,8 +305,8 @@ assert {"upload_file", "list_files", "read_file"} <= set(names)
 assert not [n for n in names if "delete" in n or "remove" in n], names
 owner.ok("PATCH", base + "/agent-settings", {"rate_limit_per_min": 1})
 _, slow = agent(owner, "slow", ALL)
-assert slow.tool("upload_file", filename="1.md", content="x")[0]
-assert not slow.tool("upload_file", filename="2.md", content="x")[0]
+assert slow.tool("upload_file", filename="1.md", content="x", channel_id=general)[0]
+assert not slow.tool("upload_file", filename="2.md", content="x", channel_id=general)[0]
 owner.ok("PATCH", base + "/agent-settings", {"rate_limit_per_min": 600, "kill_switch": True})
 good, out = bot.tool("list_files")
 assert not good and out[0] == 503, out
