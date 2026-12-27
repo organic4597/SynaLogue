@@ -23,6 +23,14 @@ import { claimLocalText, dropLocalText } from "./lib/localText";
 import { secureBeforeLogout } from "./features/notes/logout";
 import { confirmDialog } from "./lib/confirmDialog";
 import { LoginView } from "./app/LoginView";
+import { REAUTH_DONE } from "./features/central/texts";
+import {
+  BlockedView,
+  CentralNotices,
+  fetchBlocked,
+  LinkConfirm,
+  type Blocked,
+} from "./features/central/Screens";
 import { HomeView } from "./app/HomeView";
 import { AdminView } from "./app/AdminView";
 
@@ -39,6 +47,7 @@ const Stepup = lazy(() => import("./features/security/Stepup"));
 const AgentOAuthConsent = lazy(() => import("./features/agents/AgentOAuthConsent"));
 const MyAgentsPage = lazy(() => import("./features/agents/MyAgentsPage"));
 const UserSettings = lazy(() => import("./features/settings/UserSettings"));
+const JoinView = lazy(() => import("./features/central/JoinView"));
 
 function route() {
   const key = safeDecode(location.hash.slice(1).split(/[/?]/)[0]) || "홈";
@@ -52,7 +61,15 @@ function App() {
   const [page, nav] = useState(route);
   const [routeKey, setRouteKey] = useState(() => location.hash);
   const [error, fail] = useState("");
+  const [blocked, setBlocked] = useState<Blocked | null>(null);
   const [wsConnected, setWsConnected] = useState(false);
+
+  // Back from confirming the central account: return to where it was needed.
+  useEffect(() => {
+    if (page !== "reauth-done") return;
+    sessionStorage.setItem(REAUTH_DONE, String(Date.now()));
+    location.replace("#설정/security");
+  }, [page]);
   const [networkOnline, setNetworkOnline] = useState(() => navigator.onLine);
 
   useEffect(() => {
@@ -89,7 +106,19 @@ function App() {
         setRouteKey(`#${target}`);
       }
     }
+    setBlocked(null);
     set(u);
+  }
+
+  /** Signed in but not allowed in: show why, and what can be done. */
+  function showBlocked() {
+    const since = logouts.current;
+    return fetchBlocked().then((status) => {
+      if (since !== logouts.current || !status) return false;
+      setBlocked(status);
+      set(null);
+      return true;
+    });
   }
 
   function load() {
@@ -99,9 +128,17 @@ function App() {
       .then((u) => {
         if (since !== logouts.current) return;
         if (u) applyUserPrefs(u);
-        else set(null);
+        else {
+          setBlocked(null);
+          set(null);
+        }
       })
-      .catch((e) => {
+      .catch(async (e) => {
+        if (
+          (e as { status?: number }).status === 403 &&
+          (await showBlocked().catch(() => false))
+        )
+          return;
         fail((e as Error).message);
         set(null);
       });
@@ -112,7 +149,10 @@ function App() {
       nav(route());
       setRouteKey(location.hash);
     };
-    const expired = () => set(null);
+    const expired = () => {
+      setBlocked(null);
+      set(null);
+    };
     window.addEventListener("hashchange", hash);
     const onProfile = () => load();
     window.addEventListener("expired", expired);
@@ -141,7 +181,11 @@ function App() {
       ws.onmessage = () => window.dispatchEvent(new Event("sync"));
       ws.onclose = () => {
         setWsConnected(false);
-        if (!ended) timeout = window.setTimeout(connect, 5000);
+        if (!ended) {
+          // The server closes the connection of an account it no longer lets in.
+          showBlocked().catch(() => {});
+          timeout = window.setTimeout(connect, 5000);
+        }
       };
     }
 
@@ -216,7 +260,38 @@ function App() {
     );
   }
 
+  if (blocked) {
+    return (
+      <BlockedView
+        status={blocked}
+        retry={load}
+        logout={async () => {
+          await api("/logout", "POST");
+          logouts.current += 1;
+          dropLocalText();
+          location.hash = "";
+          setBlocked(null);
+        }}
+      />
+    );
+  }
+
   if (!me) {
+    if (page === "join") {
+      return (
+        <Suspense fallback={<SkeletonPage label="화면을 여는 중…" />}>
+          <JoinView
+            done={() => {
+              location.hash = "";
+              load();
+            }}
+            leave={() => {
+              location.hash = "";
+            }}
+          />
+        </Suspense>
+      );
+    }
     return <LoginView done={load} externalError={error} />;
   }
 
@@ -248,14 +323,25 @@ function App() {
   };
 
   const isAgentConsent = page === "agent-oauth" || page === "에이전트인증";
-  const activePage = isAgentConsent ? "홈" : (Object.hasOwn(pages, page) ? page : "홈");
-  const Page = isAgentConsent ? AgentOAuthConsent : pages[activePage];
+  const isLink = page === "link";
+  const activePage = isAgentConsent || isLink ? "홈" : (Object.hasOwn(pages, page) ? page : "홈");
+  const Page = isAgentConsent
+    ? AgentOAuthConsent
+    : isLink
+      ? LinkConfirm
+      : pages[activePage];
 
   return (
     <AppShellFrame
       me={me}
       page={activePage}
-      title={isAgentConsent ? "에이전트 승인" : undefined}
+      title={
+        isAgentConsent
+          ? "에이전트 승인"
+          : isLink
+            ? "SynaLogue 계정 연결"
+            : undefined
+      }
       routeKey={routeKey}
       pageKeys={Object.keys(pages)}
       wsConnected={wsConnected}
@@ -267,6 +353,7 @@ function App() {
         key={activePage}
         message="화면을 표시하지 못했습니다. 새로고침하거나 다른 메뉴를 선택해 주세요."
       >
+        <CentralNotices me={me} />
         <Suspense fallback={<SkeletonPage label="화면을 여는 중…" />}>
           <Page key={me.id} me={me} />
         </Suspense>

@@ -27,6 +27,7 @@ import { api, type Me, type UserPreferences } from '../../lib/api';
 import { useColorMode } from '../../app/ThemeContext';
 import { SkeletonPanel } from '../../app/Skeleton';
 import './UserSettings.css';
+import { CentralAccountSection } from '../central/Screens';
 
 const AccountDelete = lazy(() => import('../security/AccountDelete'));
 const MyAgentsPage = lazy(() => import('../agents/MyAgentsPage'));
@@ -92,7 +93,17 @@ function formatBytes(n: number) {
 
 export default function UserSettings({ me }: { me: Me }) {
   const { setPreference } = useColorMode();
-  const [tab, setTab] = useState<TabKey>('profile');
+  const [tab, setTab] = useState<TabKey>(() =>
+    location.hash.endsWith('/security') ? 'security' : 'profile',
+  );
+  useEffect(() => {
+    // `#설정/security`, used by the central account notices.
+    const open = () => {
+      if (location.hash.endsWith('/security')) setTab('security');
+    };
+    window.addEventListener('hashchange', open);
+    return () => window.removeEventListener('hashchange', open);
+  }, []);
   const [data, setData] = useState<SettingsPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -501,7 +512,9 @@ export default function UserSettings({ me }: { me: Me }) {
                   <div>
                     <strong>{displayName || me.display_name}</strong>{' '}
                     <small className="muted">
-                      @{data?.profile.username ?? me.username} · {data?.profile.email ?? me.email}
+                      {[`@${data?.profile.username ?? me.username}`, data?.profile.email ?? me.email]
+                        .filter(Boolean)
+                        .join(' · ')}
                     </small>
                   </div>
                   <div className="row" style={{ gap: 8 }}>
@@ -894,6 +907,8 @@ export default function UserSettings({ me }: { me: Me }) {
                   ))}
                 </div>
               </section>
+
+              <CentralAccountSection me={me} />
 
               <section className="panel stack user-settings-card" aria-label="계정 삭제">
                 <strong>위험 구역</strong>

@@ -1,0 +1,50 @@
+/* Central sign-in: only what the existing screens do not already style. */
+@layer app {
+  .central-signin { display: flex; flex-direction: column; gap: 10px; }
+  .central-signin summary,
+  .central-invite summary { cursor: pointer; font-size: 0.875rem; padding: 6px 0; }
+  .central-signin label,
+  .central-invite label { display: flex; flex-direction: column; gap: 6px; }
+  .central-hint { font-size: 0.875rem; margin-top: 12px; }
+  .central-rules {
+    max-height: 12rem;
+    overflow: auto;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    padding: 10px 12px;
+    border: 1px solid var(--syna-border);
+    border-radius: 8px;
+    font-size: 0.875rem;
+  }
+  label.central-check,
+  .login-card label.central-check {
+    display: flex;
+    flex-direction: row;
+    align-items: flex-start;
+    gap: 8px;
+  }
+  /* The login card stretches its inputs; a checkbox keeps its own size. */
+  label.central-check input,
+  .login-card label.central-check input {
+    width: 17px;
+    height: 17px;
+    min-height: 0;
+    flex: none;
+    margin-top: 2px;
+  }
+  .central-rules-title { font-size: 0.875rem; font-weight: 600; margin-bottom: -4px; }
+  .central-notice { overflow-wrap: anywhere; }
+  .login-card .central-message { margin-bottom: 12px; }
+  .login-card p { overflow-wrap: anywhere; }
+  .login-card textarea { width: 100%; }
+  .central-id { overflow-wrap: anywhere; font-size: 0.8rem; }
+  .central-request { border-top: 1px solid var(--syna-border); padding-top: 10px; }
+  .central-answer { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .central-confirm { border: 1px solid var(--syna-border); border-radius: 8px; padding: 12px; }
+  .admin-grid fieldset {
+    border: 1px solid var(--syna-border);
+    border-radius: 8px;
+    padding: 10px 12px;
+    min-width: 0;
+  }
+}
