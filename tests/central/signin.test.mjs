@@ -74,22 +74,26 @@ describe('SRV-1 a token that is not exactly right makes no session', () => {
   }
 
   test('SRV-1 a new signing key is fetched, but not as often as someone likes', async () => {
-    await app.member('rotating');
-    app.central.rotateSigningKey();
-    await sleep(100);
-    const before = app.central.jwksFetches;
-    const again = app.client();
-    const r = await again.centralLogin('rotating');
-    if (r.location !== '/') {
-      // The refetch is limited; it may have just happened.
-      assert.equal(r.location, failedAt('failed'));
-    } else assert.ok(app.central.jwksFetches > before);
-    // Many tokens signed by unknown keys cause at most one more fetch.
-    const start = app.central.jwksFetches;
-    app.central.tamper = (_, header) => void (header.kid = crypto.randomUUID());
-    for (let i = 0; i < 5; i++) await app.client().centralLogin('rotating');
-    app.central.tamper = null;
-    assert.ok(app.central.jwksFetches - start <= 1, `${app.central.jwksFetches - start} fetches`);
+    // Separate server so prior invalid-key tests have not consumed the 30s refetch budget.
+    const fresh = await App.start();
+    try {
+      await fresh.register('owner');
+      await fresh.activate();
+      await fresh.member('rotating');
+      fresh.central.rotateSigningKey();
+      const before = fresh.central.jwksFetches;
+      const again = fresh.client();
+      assert.equal((await again.centralLogin('rotating')).location, '/');
+      assert.ok(fresh.central.jwksFetches > before, 'refetched JWKS for new kid');
+      // Many tokens signed by unknown keys cause no further fetch within 30 seconds.
+      const start = fresh.central.jwksFetches;
+      fresh.central.tamper = (_, header) => void (header.kid = crypto.randomUUID());
+      for (let i = 0; i < 5; i++) await fresh.client().centralLogin('rotating');
+      fresh.central.tamper = null;
+      assert.equal(fresh.central.jwksFetches - start, 0, 'rate-limited after recent refetch');
+    } finally {
+      await fresh.stop();
+    }
   });
 });
 
@@ -244,8 +248,17 @@ test('MIG-4/5/6 linking takes four steps and changes nothing else', async () => 
 test('MIG-4 an unanswered or cancelled link stays unlinked', async () => {
   const user = old.gina;
   await startLink(user, 'gina_c');
+  // SEC-1: forged origin is refused on link cancellation.
+  assert.equal((await user.call('DELETE', '/api/v1/central/link', undefined, { headers: { origin: 'https://evil.example.test' } })).status, 403);
   await user.ok('DELETE', '/api/v1/central/link');
   assert.equal((await user.call('POST', '/api/v1/central/link', {})).status, 400);
+  // ENT-11: banning the central account between step 3 and step 4 refuses step 4.
+  await startLink(user, 'gina_banned');
+  const bannedSub = app.central.account('gina_banned').sub;
+  app.sql(`INSERT INTO app.central_bans(sub,username) VALUES('${bannedSub}','gina_banned')`);
+  assert.equal((await user.call('POST', '/api/v1/central/link', {})).status, 403);
+  app.sql(`DELETE FROM app.central_bans WHERE sub='${bannedSub}'`);
+  await user.ok('DELETE', '/api/v1/central/link');
   await startLink(user, 'gina_c');
   app.sql("UPDATE app.central_link_pending SET expires_at=now()-interval '1 second'");
   assert.equal((await user.call('POST', '/api/v1/central/link', {})).status, 400);
@@ -268,13 +281,19 @@ test('MIG-7 central only needs everyone linked, an administrator among them', as
   app.central.account('boss_c');
   assert.equal((await startLink(boss, 'boss_c')).location, '/#link');
   await boss.ok('POST', '/api/v1/central/link', {});
+  // MIG-7: an operator whose central account is disabled cannot satisfy the active-admin requirement.
+  app.sql(`UPDATE app.central_accounts SET state='disabled' WHERE user_id='${boss.id}'`);
+  assert.notEqual((await app.cli('mode', 'central')).code, 0, 'disabled central operator blocked');
+  app.sql(`UPDATE app.central_accounts SET state='active' WHERE user_id='${boss.id}'`);
   await app.cliOk('mode', 'central');
   // Should an account ever be without a central one then, it stays out.
   const lone = (await app.client().call('POST', '/api/v1/central/login', {})).status;
   assert.equal(lone, 200);
   app.sql(`DELETE FROM app.central_accounts WHERE user_id='${old.carol.id}'`);
   assert.equal((await old.carol.me()).status, 403);
-  assert.equal((await old.carol.ok('GET', '/api/v1/auth/status')).code, 'not_linked');
+  const notLinkedStatus = await old.carol.ok('GET', '/api/v1/auth/status');
+  assert.equal(notLinkedStatus.code, 'not_linked');
+  assert.equal(notLinkedStatus.local_username, 'carol');
   // The old sign-in is closed and the screens say which way is left.
   assert.equal((await app.localLogin('erin')).status, 403);
   assert.equal((await app.client().ok('GET', '/api/v1/central/config')).mode, 'central');

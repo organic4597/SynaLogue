@@ -98,6 +98,12 @@ used_bytes=$(sql -c "SET ROLE synalogue_owner; SELECT used_bytes FROM app.user_s
   exit 1
 }
 
+# Finish migrating to current schema before booting the current server binary.
+for file in migrations/*.sql; do
+  num=$(basename "$file" | cut -d_ -f1); (( 10#$num <= 23 )) && continue
+  sql -1 -c 'SET ROLE synalogue_owner' -f - < "$file" >/dev/null
+done
+
 sql <<'SQL' >/dev/null
 WITH issuer AS (INSERT INTO app.users DEFAULT VALUES RETURNING id)
 INSERT INTO app.signup_invites(code_hash,max_uses,expires_at,created_by)

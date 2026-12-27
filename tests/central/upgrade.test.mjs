@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { App, PASSWORD, psql } from './harness.mjs';
+import { App, PASSWORD, psql, totp } from './harness.mjs';
 
 const VERSION = 'v0.15.0';
 const RELEASE = `https://github.com/organic4597/SynaLogue/releases/download/${VERSION}`;
@@ -50,6 +50,10 @@ test(`MIG-2/6 updating from ${VERSION} keeps logins, data, agents and LiveSync`,
   const app = await App.start({ db, binary: `${old}/synalogue`, cwd: old });
   try {
     const user = await app.localUser('veteran');
+    const op = await app.localUser('oldadmin');
+    const opSecret = 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP';
+    psql(db, `UPDATE app.user_profiles SET operator=true WHERE user_id='${op.id}';`);
+    app.env[`SYNALOGUE_TOTP_${op.id.replaceAll('-', '')}`] = opSecret;
     const server = (await user.ok('POST', '/api/v1/servers', { name: '오래된 팀' })).id;
     const channel = (await user.ok('GET', `/api/v1/servers/${server}`)).channels[0].id;
     await user.ok('POST', `/api/v1/servers/${server}/channels/${channel}/messages`, { body: '업데이트 전 대화', client_id: crypto.randomUUID() });
@@ -92,6 +96,26 @@ test(`MIG-2/6 updating from ${VERSION} keeps logins, data, agents and LiveSync`,
     const couch = () => program().call('GET', `/${sync.db_name}/`, undefined,
       { base: app.couch, headers: { authorization: `Bearer ${sync.token}` } });
     assert.equal((await couch()).status, 200);
+
+    // Operator TOTP step-up and invite management still work unchanged.
+    await op.ok('POST', '/api/v1/stepup/verify', { code: totp(opSecret) });
+    const createdInvite = await op.ok('POST', '/api/v1/operator/invites', { uses: 2 });
+    assert.ok(createdInvite.code);
+    const opState = await op.ok('GET', '/api/v1/operator');
+    const invRow = opState.invites.find((i) => i.max_uses === 2);
+    assert.ok(invRow, 'created invite listed');
+    await op.ok('DELETE', `/api/v1/operator/invites/${invRow.id}`);
+
+    // Code rollback check: v0.15.0 binary can still open the additive 0040 database.
+    await app.halt();
+    Object.assign(app, { binary: `${old}/synalogue`, cwd: old });
+    await app.boot();
+    assert.equal((await user.me()).status, 200, 'v0.15.0 reads session after 0040');
+    assert.equal((await app.localLogin('veteran')).status, 200, 'v0.15.0 local login after 0040');
+    assert.equal((await couch()).status, 200, 'v0.15.0 LiveSync after 0040');
+    await app.halt();
+    Object.assign(app, { binary: process.env.BINARY, cwd: undefined });
+    await app.boot();
 
     // Then the operator registers: a transition, everything still works.
     await app.register('owner');

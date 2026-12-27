@@ -307,6 +307,32 @@ test('SRV-8 "unknown" does not count as a successful check', async () => {
   assert.equal((await user.web.me()).status, 200);
 });
 
+test('STA-7 unknown server state in account-states is a failed check', async () => {
+  const user = await everything('badserverstate');
+  app.sql(`UPDATE app.central_accounts SET checked_at=now()-interval '8 days' WHERE user_id='${user.web.id}'`);
+  app.central.statesServerState = 'future_unknown_state';
+  try {
+    const res = await app.cli('check');
+    assert.notEqual(res.code, 0, 'unknown server state must fail check');
+    assert.equal((await user.web.me()).status, 403);
+  } finally {
+    app.central.statesServerState = null;
+  }
+  await app.check();
+  assert.equal((await user.web.me()).status, 200);
+});
+
+test('SRV-6 a disabled account cannot read or accept rules via session_only', async () => {
+  const user = await everything('rulesblocked');
+  user.account.state = 'disabled';
+  await app.check();
+  assert.equal((await user.web.call('GET', '/api/v1/central/rules')).status, 403);
+  assert.equal((await user.web.call('POST', '/api/v1/central/rules', { version: 0 })).status, 403);
+  user.account.state = 'active';
+  await app.check();
+  assert.equal((await user.web.me()).status, 200);
+});
+
 test('SRV-4 a new login number ends the sessions made with the old one', { timeout: 60000 }, async () => {
   const user = await everything('numbers');
   const open = await sockets(user);
@@ -319,7 +345,14 @@ test('SRV-4 a new login number ends the sessions made with the old one', { timeo
   assert.deepEqual(await probe(user, MACHINE), all(MACHINE, 'open'));
   assert.equal(open.agent.closed, false);
   open.agent.socket.close();
-  assert.equal((await app.client().centralLogin('numbers')).location, '/');
+  const relogged = app.client();
+  assert.equal((await relogged.centralLogin('numbers')).location, '/');
+  // A lower sgen from a lagging registry must not end the newer session (STA-10).
+  const currentSgen = user.account.sgen;
+  user.account.sgen = currentSgen - 1;
+  await app.check();
+  assert.equal((await relogged.me()).status, 200, 'lagging sgen keeps the newer session');
+  user.account.sgen = currentSgen;
 });
 
 test('SRV-5 a higher connection number revokes agents and LiveSync', { timeout: 60000 }, async () => {
@@ -389,15 +422,26 @@ test('SRV-12 rejected and removed servers end the same way', async () => {
 });
 
 test('SRV-8/MIG-2 none of this applies while the server signs in locally', async () => {
-  const user = await everything('localmode');
-  app.sql(`UPDATE app.central_accounts SET checked_at=now()-interval '30 days'`);
-  const out = await app.cli('mode', 'local');
-  if (out.code === 0) {
-    assert.deepEqual(await probe(user, MACHINE), all(MACHINE, 'open'));
-    await app.cliOk('mode', 'transition');
-  } else {
-    // Members who joined centrally have no local sign-in.
-    assert.match(out.out, /기존 로그인 수단/);
+  const isolated = await App.start();
+  try {
+    const local = await isolated.localUser('localonly');
+    const server = (await local.ok('POST', '/api/v1/servers', { name: '로컬팀' })).id;
+    const sync = await local.ok('POST', '/api/v1/me/sync-credentials', { label: 'dev' });
+    await isolated.register('owner');
+    await isolated.activate();
+    // Link the existing local user so they still have a local password.
+    isolated.central.account('localonly_c');
+    const { url } = await local.ok('POST', '/api/v1/central/link/start', { password: 'test-pass-long-password' });
+    assert.equal((await local.follow(url, 'localonly_c')).location, '/#link');
+    await local.ok('POST', '/api/v1/central/link', {});
+    isolated.sql(`UPDATE app.central_accounts SET checked_at=now()-interval '30 days'`);
+    assert.equal((await local.me()).status, 403, 'blocked in transition mode after 7 days');
+    await isolated.cliOk('mode', 'local');
+    assert.equal((await local.me()).status, 200, 'open again in local mode');
+    const couch = await isolated.client({ program: true }).call('GET', `/${sync.db_name}/`, undefined,
+      { base: isolated.couch, headers: { authorization: `Bearer ${sync.token}` } });
+    assert.equal(couch.status, 200, 'LiveSync open in local mode');
+  } finally {
+    await isolated.stop();
   }
-  app.sql(`UPDATE app.central_accounts SET checked_at=now()`);
 });

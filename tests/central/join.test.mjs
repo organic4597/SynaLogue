@@ -83,10 +83,11 @@ test('ENT-2 a private server is entered by invitation only', async () => {
   assert.equal((await user.join()).status, 403);
   assert.equal((await user.join({ invite: 'no-such-code' })).status, 403);
   const code = await invite();
+  const membersBefore = members();
   const seen = await user.ok('POST', '/api/v1/central/join/invite', { invite: code });
   assert.equal(seen.state, 'open');
   assert.equal(seen.invited, true);
-  assert.equal(members(), members(), 'looking does not join');
+  assert.equal(members(), membersBefore, 'looking does not join');
   joined(await user.join());
   // An invite given at the start of the sign-in counts too.
   const early = await arrive('private_two', await invite());
@@ -202,6 +203,10 @@ test('ENT-8 an invite used by many at once never exceeds its uses', { timeout: 6
   const list = (await boss.ok('GET', '/api/v1/operator')).invites;
   for (const i of list) await boss.ok('DELETE', `/api/v1/operator/invites/${i.id}`);
   assert.equal(await state(await arrive('revoked_one', revoked)), 'invite_required');
+  // Exhausted invite also does not unlock the join screen.
+  const oneUse = await invite(1);
+  joined(await (await arrive('used_once', oneUse)).join());
+  assert.equal(await state(await arrive('used_twice', oneUse)), 'invite_required');
   const old = await invite();
   app.sql("UPDATE app.signup_invites SET expires_at=now()-interval '1 second'");
   assert.equal(await state(await arrive('expired_one', old)), 'invite_required');
@@ -276,8 +281,15 @@ test('ENT-9 changed rules: members stay, and agree again when asked', async () =
   const current = await member.ok('GET', '/api/v1/central/rules');
   assert.equal(current.text, '다시 바뀐 규칙');
   assert.equal((await member.call('POST', '/api/v1/central/rules', { version: current.version - 1 })).status, 409);
+  // SEC-1: forged origin is refused on rule acceptance.
+  assert.equal((await member.call('POST', '/api/v1/central/rules', { version: current.version }, { headers: { origin: 'https://evil.example.test' } })).status, 403);
   await member.ok('POST', '/api/v1/central/rules', { version: current.version });
   assert.equal((await member.me()).status, 200);
+  // ENT-9: turning rules off and later back on without reconsent must not block members who joined while rules were off.
+  await conditions({});
+  const joinedWhileOff = await app.member('joined_while_rules_off');
+  await conditions({ rules_enabled: true, rules_text: '새로 켠 규칙', reconsent: false });
+  assert.equal((await joinedWhileOff.me()).status, 200, 'no reconsent unless operator asks');
   await conditions({});
 });
 

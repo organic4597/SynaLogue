@@ -337,7 +337,7 @@ export class FakeCentral {
       only(input, ['ids'], ['ids']);
       if (input.ids.length > 500) refuse(400, 'bad_request');
       const view = this.view(server);
-      const block = { state: view.state, ends_at: view.ends_at, ended: view.ended, end_mode: view.end_mode, reason: view.reason };
+      const block = { state: this.statesServerState ?? view.state, ends_at: view.ends_at, ended: view.ended, end_mode: view.end_mode, reason: view.reason };
       const status = view.ended ? 'ended' : this.statesStatus;
       const bySub = new Map([...this.accounts.values()].map((a) => [a.sub, a]));
       return send(200, {

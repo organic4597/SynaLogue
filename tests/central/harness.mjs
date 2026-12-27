@@ -247,7 +247,7 @@ export class App {
   /** `central register`, approved by `owner`, answered "예". */
   async register(owner = 'owner', args = []) {
     this.central.autoApprove = owner;
-    const { code, out } = await this.command(['register', '--name', '우리 연구실', ...args], { input: '예\n' }).done;
+    const { code, out } = await this.command(['register', '--name', '테스트 작업실', ...args], { input: '예\n' }).done;
     this.central.autoApprove = null;
     assert.equal(code, 0, out);
     return out;
