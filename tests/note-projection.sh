@@ -71,6 +71,12 @@ quota=$(sql -c "SET ROLE synalogue_owner; SELECT quota_bytes FROM app.user_stora
 audit=$(sql -c "SET ROLE synalogue_owner; SELECT previous_quota_bytes||'/'||new_quota_bytes||'/'||previous_used_bytes||'/'||new_used_bytes||'/'||projected_bytes FROM app.note_projection_quota_audit WHERE user_id='$legacy_user';")
 [ "$audit" = "1000/$expected_quota/200/$expected_used/$projected" ] || { echo "FAIL: audit $audit" >&2; exit 1; }
 
+# Finish migrating to current schema before booting the current server binary.
+for file in migrations/*.sql; do
+  num=$(basename "$file" | cut -d_ -f1); (( 10#$num <= 25 )) && continue
+  sql -1 -c 'SET ROLE synalogue_owner' -f - < "$file" >/dev/null
+done
+
 sql -c "SET ROLE synalogue_owner; SELECT app.set_server_secret('$server_secret')" >/dev/null
 sql <<'SQL' >/dev/null
 WITH issuer AS (INSERT INTO app.users DEFAULT VALUES RETURNING id)

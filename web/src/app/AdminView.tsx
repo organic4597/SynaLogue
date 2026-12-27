@@ -3,6 +3,7 @@ import { KeyRound, RefreshCw, ShieldAlert, Trash2, Users } from "lucide-react";
 import { Badge } from "@astryxdesign/core/Badge";
 import { api, type Me } from "../lib/api";
 import { confirmDialog } from '../lib/confirmDialog';
+import CentralAdmin from "../features/central/CentralAdmin";
 
 interface AdminUser {
   id: string;
@@ -102,6 +103,8 @@ export function AdminView({ me }: { me: Me }) {
       </div>
 
       {error && <p role="alert">{error}</p>}
+
+      <CentralAdmin myId={me.id} />
 
       <div className="panel stack">
         <h2 className="row" style={{ gap: 8 }}>

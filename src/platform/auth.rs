@@ -7,6 +7,7 @@ use axum::{
 use uuid::Uuid;
 
 use super::{
+    access,
     app::App,
     db::Tx,
     error::{Error, forbidden, unauthorized},
@@ -62,6 +63,7 @@ type AgentSessionRow = (
     Vec<String>,
     Option<Vec<Uuid>>,
     Vec<Uuid>,
+    Option<String>,
 );
 
 /// What a token may do: the agent session scopes, narrowed to the consented ones.
@@ -100,15 +102,21 @@ pub(crate) fn resolve_public_origin(a: &App, h: &HeaderMap) -> String {
     format!("{proto}://{host}")
 }
 
-pub(crate) async fn auth(a: &App, h: &HeaderMap) -> Result<(Tx, Uuid), Error> {
+/// The signed-in session, without the access check. Only for what a blocked
+/// user must still be able to do: see why, accept new rules, and sign out.
+/// Returns the transaction, user, session, session kind and the denial.
+pub(crate) async fn session_only(
+    a: &App,
+    h: &HeaderMap,
+) -> Result<(Tx, Uuid, Uuid, String, Option<String>), Error> {
     let token = h
         .get("cookie")
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.split(';').find_map(|s| s.trim().strip_prefix("syna=")))
         .ok_or_else(unauthorized)?;
     let mut tx = a.pool.begin().await?;
-    let (uid, sid): (Uuid, Uuid) = sqlx::query_as(
-        "SELECT u.id,s.id FROM app.users u JOIN app.auth_sessions s ON u.id=s.user_id WHERE s.token_hash=$1 AND s.expires_at>now() AND u.state='active'",
+    let (uid, sid, kind, denied): (Uuid, Uuid, String, Option<String>) = sqlx::query_as(
+        "SELECT u.id,s.id,s.kind,app.access_denial(u.id,s.id) FROM app.users u JOIN app.auth_sessions s ON u.id=s.user_id WHERE s.token_hash=$1 AND s.expires_at>now() AND u.state='active'",
     )
     .bind(digest(token))
     .fetch_optional(&mut *tx)
@@ -119,6 +127,23 @@ pub(crate) async fn auth(a: &App, h: &HeaderMap) -> Result<(Tx, Uuid), Error> {
         .bind(sid.to_string())
         .execute(&mut *tx)
         .await?;
+    Ok((tx, uid, sid, kind, denied))
+}
+
+pub(crate) async fn auth(a: &App, h: &HeaderMap) -> Result<(Tx, Uuid), Error> {
+    let (tx, uid, sid, kind, denied) = session_only(a, h).await?;
+    access::enforce(denied)?;
+    // An app session lives 30 days from its last use. Written outside `tx`,
+    // which most reads never commit.
+    if kind == "app" {
+        sqlx::query(
+            "UPDATE app.auth_sessions SET expires_at=now()+interval '30 days'
+              WHERE id=$1 AND expires_at<now()+interval '30 days'-interval '1 minute'",
+        )
+        .bind(sid)
+        .execute(&a.pool)
+        .await?;
+    }
     Ok((tx, uid))
 }
 
@@ -154,7 +179,8 @@ pub(crate) async fn auth_agent(a: &App, h: &HeaderMap) -> Result<(Tx, Actor), Er
     // Step 3: Load agent session & verify owner account is active.
     let session_row: Option<AgentSessionRow> = sqlx::query_as(
         "SELECT s.server_id, s.slug, s.name, s.role, s.origin_label,
-                s.scopes, s.allowed_project_ids, s.allowed_note_ids
+                s.scopes, s.allowed_project_ids, s.allowed_note_ids,
+                app.access_denial(s.owner_user_id)
          FROM app.agent_sessions s
          JOIN app.users u ON u.id = s.owner_user_id
          WHERE s.id = $1
@@ -167,8 +193,18 @@ pub(crate) async fn auth_agent(a: &App, h: &HeaderMap) -> Result<(Tx, Actor), Er
     .fetch_optional(&mut *tx)
     .await?;
 
-    let (server_id, slug, name, role, origin_label, scopes, allowed_project_ids, allowed_note_ids) =
-        session_row.ok_or_else(unauthorized)?;
+    let (
+        server_id,
+        slug,
+        name,
+        role,
+        origin_label,
+        scopes,
+        allowed_project_ids,
+        allowed_note_ids,
+        denied,
+    ) = session_row.ok_or_else(unauthorized)?;
+    access::enforce(denied)?;
 
     // Re-check owner live server membership (intersection with owner current RLS)
     let is_member: bool = sqlx::query_scalar(

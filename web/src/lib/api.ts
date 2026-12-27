@@ -19,9 +19,24 @@ export type UserPreferences = {
   default_daily_hours?: number;
 };
 
+/** Present only on a server that uses central sign-in. */
+export type CentralInfo = {
+  mode: "local" | "transition" | "central";
+  linked: boolean;
+  username: string | null;
+  id: string | null;
+  owner: boolean;
+  has_password: boolean;
+  server_state: string | null;
+  reason: string | null;
+  ends_at: number | null;
+  unverified_since: number | null;
+};
+
 export type Me = {
   id: string;
-  email?: string;
+  central?: CentralInfo;
+  email?: string | null;
   username: string;
   display_name: string;
   bio?: string;
@@ -51,11 +66,14 @@ export async function api<T = any>(
   if (response.status === 401 && path != "/login")
     window.dispatchEvent(new Event("expired"));
   if (!response.ok)
-    throw new Error(
-      path === "/login" && response.status === 401
-        ? "이메일과 비밀번호를 확인하세요."
-        : data?.error ||
-            "요청을 처리하지 못했습니다. 입력 내용을 확인해 주세요.",
+    throw Object.assign(
+      new Error(
+        path === "/login" && response.status === 401
+          ? "이메일과 비밀번호를 확인하세요."
+          : data?.error ||
+              "요청을 처리하지 못했습니다. 입력 내용을 확인해 주세요.",
+      ),
+      { status: response.status },
     );
   return data;
 }

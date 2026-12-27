@@ -303,6 +303,13 @@ rolled back but the database is not; after fixing the cause, rerun with
 `--migrations-already-applied` naming the same files. Do not restore a backup
 automatically during a code rollback.
 
+### SynaLogue account sign-in
+
+- New migration: `0040_central_login.sql`. **Apply it before starting the new
+  binary**; every sign-in check calls a function it creates.
+- Updating changes nothing for users. Sign-in stays as it was until the server
+  owner registers (see below).
+
 ### v0.11.1
 
 - New migrations: `0033_authz_fixes.sql`, then `0034_couch_projection_sweep.sql`.
@@ -314,6 +321,71 @@ automatically during a code rollback.
 - Listing and reading notes now requires the `notes:write` agent scope.
 - A rollback to v0.11.0 issues agent tokens without the consented scope limit.
   Revoke agent tokens after rolling back and again after re-applying v0.11.1.
+
+## SynaLogue account sign-in (optional)
+
+A server can let people sign in with a SynaLogue account from the central
+service (`https://synalogue.site` unless you choose another). It is off until
+you register from the terminal. The central service is not open to the public
+yet, so there is nothing to register with for now.
+
+**Before registering**, the server must be running and reachable over HTTPS at
+`SYNALOGUE_PUBLIC_ORIGIN`, and allowed to make outbound HTTPS requests to the
+central service. Then, as root:
+
+```sh
+/home1/synalogue/current/synalogue central register --name "My server"
+```
+
+Open the printed link, compare the code, and approve. If the command is
+interrupted, run it again. It reads `/home1/synalogue/config/app.env`
+(`SYNALOGUE_ENV_FILE` names another file).
+
+- On a server with no users, only SynaLogue sign-in is offered, and the owner's
+  first sign-in makes them the operator. The operator screens still need a
+  `SYNALOGUE_TOTP_<uuid-without-dashes>` line in `app.env`; `central status`
+  prints the name to add.
+- On a server with users, both ways work. Each person signs in as before and
+  links their account under Settings. Their documents, agents and LiveSync
+  devices stay. New people join with a SynaLogue account. When everyone is
+  linked, `central mode central` turns the old sign-in off; `central mode local`
+  turns it back on.
+- Join conditions (rules, password, questions, approval, member limit),
+  applications and bans are on the operator screen.
+
+| Command (`synalogue central …`) | Use |
+| --- | --- |
+| `status` | Registration state, last successful check, what is left to do |
+| `check` | Ask the central service now instead of waiting up to five minutes |
+| `mode local\|transition\|central` | Which sign-in is offered |
+| `address https://…` | Move to another domain, then update `app.env` and restart |
+| `rotate-key`, `new-secret` | Replace the server key or the sign-in secret |
+| `recover-key` | The key file is lost; needs approval from the central service |
+| `reapply` | Ask again after a rejection |
+| `emergency-link <user>` | One-time, ten-minute sign-in link when the central service is down |
+| `relink <user> <account-id> [--disconnect]` | Attach a user to another SynaLogue account |
+| `export <new-folder>` | Write documents, files and conversations to a folder |
+| `unregister` | Leave the central service for good; no data is deleted |
+
+What to expect:
+
+- A linked user who is disabled or deleted centrally, or banned here, loses web,
+  app, agent, download and LiveSync access within about five minutes. A password
+  change or "sign out everywhere" on the central account ends their sessions.
+- If the central service cannot be reached, signed-in users keep working for
+  seven days. No new SynaLogue sign-ins are possible meanwhile; use
+  `emergency-link` if the owner is signed out. An emergency sign-in is under the
+  same seven-day limit.
+- If the central service suspends or removes the server, the web screens show
+  the date on which use ends. Export what you need.
+- The server key and sign-in secret are files in `SYNALOGUE_CENTRAL_DIR`
+  (default `/home1/synalogue/data/central`), readable only by the service user.
+  They are not in the database or its backups. If they are lost, use
+  `recover-key` and `new-secret`.
+- Behind a proxy on the same host, wrong entry passwords are counted per visitor
+  using the last `X-Forwarded-For` entry. Set `SYNALOGUE_CLIENT_IP_HEADER` (for
+  example `cf-connecting-ip` behind Cloudflare Tunnel) if your proxy reports the
+  visitor elsewhere.
 
 ## Backup and restore
 

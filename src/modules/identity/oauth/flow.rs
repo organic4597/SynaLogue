@@ -81,6 +81,11 @@ pub(super) async fn start_oauth(
     let provider = Provider::parse(&provider_raw).ok_or_else(missing)?;
     let config = load_active_config(provider)?;
     let validated = validate_start_input(input)?;
+    if validated.invite_hash.is_some() {
+        crate::modules::central::require_local_signup(&a.pool).await?;
+    } else {
+        crate::modules::central::require_local_login(&a.pool).await?;
+    }
 
     let state = generate_random_token()?;
     let pkce_verifier = generate_random_token()?;
@@ -164,6 +169,12 @@ pub(super) async fn callback_oauth(
         Provider::Google => exchange_google(&config, creds, code, &consumed.pkce_verifier).await?,
         Provider::Github => exchange_github(&config, creds, code, &consumed.pkce_verifier).await?,
     };
+
+    if consumed.invite_hash.is_some() {
+        crate::modules::central::require_local_signup(&a.pool).await?;
+    } else {
+        crate::modules::central::require_local_login(&a.pool).await?;
+    }
 
     let mut tx = a.pool.begin().await?;
     let existing_user_id: Option<Uuid> =
