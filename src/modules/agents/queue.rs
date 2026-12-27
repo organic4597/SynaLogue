@@ -400,8 +400,15 @@ pub(super) async fn agent_stream(
                     .into(),
             ))
             .await;
+        let mut recheck = crate::modules::delivery::events::recheck_timer();
         loop {
             let target = tokio::select! {
+                _ = recheck.tick() => {
+                    if auth_agent(&a, &h).await.is_err() {
+                        break;
+                    }
+                    continue;
+                },
                 msg = socket.recv() => match msg {
                     Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
                     _ => break,

@@ -1,4 +1,4 @@
-use crate::platform::{App, Error, auth, bad, session_cookie, unauthorized};
+use crate::platform::{App, Error, Tx, auth, bad, session_cookie, unauthorized};
 use argon2::{Argon2, PasswordVerifier, password_hash::PasswordHash};
 use axum::extract::State;
 use axum::http::HeaderMap;
@@ -15,6 +15,8 @@ pub(crate) fn routes() -> Router<App> {
 
 #[derive(Deserialize)]
 struct DeleteAccountInput {
+    /// Not needed after confirming the central account again.
+    #[serde(default)]
     password: String,
 }
 
@@ -24,6 +26,9 @@ async fn delete_account(
     Json(x): Json<DeleteAccountInput>,
 ) -> Result<Response, Error> {
     let (mut tx, uid) = auth(&a, &h).await?;
+    if crate::modules::central::require_fresh_reauth(&mut tx).await? {
+        return delete_now(tx).await;
+    }
     if x.password.is_empty() || x.password.len() > 256 {
         return Err(unauthorized());
     }
@@ -45,7 +50,10 @@ async fn delete_account(
     })
     .await
     .map_err(|_| unauthorized())??;
+    delete_now(tx).await
+}
 
+async fn delete_now(mut tx: Tx) -> Result<Response, Error> {
     sqlx::query("SELECT app.delete_own_account()")
         .execute(&mut *tx)
         .await?;
