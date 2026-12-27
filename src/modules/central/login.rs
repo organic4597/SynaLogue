@@ -596,11 +596,22 @@ async fn app_token(
 /// Why a signed-in user is blocked, and what they need to say to the operator.
 async fn status(State(a): State<App>, h: HeaderMap) -> Result<Json<Value>, Error> {
     let (mut tx, user, _, _, denied) = session_only(&a, &h).await?;
+    if let Some(code @ ("signed_out" | "account_removed")) = denied.as_deref() {
+        return Err(access::denial(code));
+    }
     let info = super::account_info(&mut tx, user).await?;
+    let local_username: Option<String> =
+        sqlx::query_scalar("SELECT username FROM app.user_profiles WHERE user_id=$1")
+            .bind(user)
+            .fetch_optional(&mut *tx)
+            .await?;
     let message = denied.as_deref().map(|c| access::denial(c).1);
-    Ok(Json(
-        json!({"code": denied, "message": message, "central": info}),
-    ))
+    Ok(Json(json!({
+        "code": denied,
+        "message": message,
+        "local_username": local_username,
+        "central": info,
+    })))
 }
 
 #[derive(Deserialize)]
@@ -797,6 +808,17 @@ async fn link_confirm(State(a): State<App>, h: HeaderMap) -> Result<Json<Value>,
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(|| bad("연결 요청이 만료되었습니다. 처음부터 다시 진행해 주세요."))?;
+    let banned: bool =
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM app.central_bans WHERE sub=$1)")
+            .bind(&sub)
+            .fetch_one(&mut *tx)
+            .await?;
+    if banned {
+        return Err(Error(
+            StatusCode::FORBIDDEN,
+            "이 서버의 운영자가 이 계정의 입장을 막았습니다.",
+        ));
+    }
     let added = sqlx::query(
         "INSERT INTO app.central_accounts(user_id,sub,username,sgen,cgen) VALUES($1,$2,$3,$4,$5)
          ON CONFLICT DO NOTHING",
@@ -825,6 +847,7 @@ async fn link_confirm(State(a): State<App>, h: HeaderMap) -> Result<Json<Value>,
 }
 
 async fn link_cancel(State(a): State<App>, h: HeaderMap) -> Result<Json<Value>, Error> {
+    same_origin(&a, &h)?;
     let (mut tx, _) = auth(&a, &h).await?;
     sqlx::query(
         "DELETE FROM app.central_link_pending WHERE session_id=current_setting('app.session_id')::uuid",
@@ -883,7 +906,10 @@ async fn confirm_reauth(
 }
 
 async fn rules(State(a): State<App>, h: HeaderMap) -> Result<Json<Value>, Error> {
-    let (mut tx, ..) = session_only(&a, &h).await?;
+    let (mut tx, _, _, _, denied) = session_only(&a, &h).await?;
+    if denied.is_some() && denied.as_deref() != Some("rules") {
+        access::enforce(denied)?;
+    }
     let v: Value = sqlx::query_scalar(
         "SELECT jsonb_build_object('version', rules_version, 'text', rules_text, 'enabled', rules_enabled)
            FROM app.entry_settings",
@@ -904,7 +930,11 @@ async fn accept_rules(
     h: HeaderMap,
     Json(x): Json<Accept>,
 ) -> Result<Json<Value>, Error> {
-    let (mut tx, user, ..) = session_only(&a, &h).await?;
+    same_origin(&a, &h)?;
+    let (mut tx, user, _, _, denied) = session_only(&a, &h).await?;
+    if denied.is_some() && denied.as_deref() != Some("rules") {
+        access::enforce(denied)?;
+    }
     let done = sqlx::query(
         "INSERT INTO app.rule_acceptances(user_id,version)
          SELECT $1, rules_version FROM app.entry_settings WHERE rules_version=$2

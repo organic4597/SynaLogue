@@ -187,13 +187,22 @@ pub(super) async fn check_accounts(pool: &PgPool, registry: &Registry) -> Result
             }
         }
         if let Some(server) = v.get("server") {
+            let state = text(server, "state").unwrap_or_default();
+            if !matches!(
+                state.as_str(),
+                "pending" | "active" | "suspended" | "rejected" | "removed"
+            ) {
+                return Err(Trouble::Local(
+                    "중앙이 알 수 없는 서버 상태를 보냈습니다. SynaLogue를 업데이트해 주세요."
+                        .into(),
+                ));
+            }
             sqlx::query(
                 "UPDATE app.central_settings SET
-                    server_state = CASE WHEN $1 IN ('pending','active','suspended','rejected','removed')
-                                        THEN $1 ELSE server_state END,
+                    server_state = $1,
                     ends_at = to_timestamp($2::bigint), end_mode = $3, ended = $4, state_reason = $5",
             )
-            .bind(text(server, "state"))
+            .bind(&state)
             .bind(server.get("ends_at").and_then(Value::as_i64))
             .bind(text(server, "end_mode"))
             .bind(server.get("ended").and_then(Value::as_bool) == Some(true))

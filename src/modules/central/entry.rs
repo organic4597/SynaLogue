@@ -801,7 +801,7 @@ async fn save_entry(
     let version = old.rules_version + i32::from(changed);
     sqlx::query(
         "UPDATE app.entry_settings SET rules_enabled=$1, rules_text=$2, rules_version=$3,
-            rules_required_version = CASE WHEN $4 THEN $3 ELSE rules_required_version END,
+            rules_required_version = CASE WHEN NOT $1 THEN 0 WHEN $4 THEN $3 ELSE rules_required_version END,
             password_enabled=$5, password_hash=$6, questions_enabled=$7, questions=$8,
             approval_enabled=$9, capacity_enabled=$10, capacity_max=$11, new_user_quota_bytes=$12",
     )

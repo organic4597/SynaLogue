@@ -269,9 +269,13 @@ pub(super) async fn finish(
         .and_then(|n| n.get(None))
         .map(|n| n.as_str().to_string())
         .unwrap_or_else(|| username.clone());
+    let sub = claims.subject().as_str();
+    if sub.is_empty() || sub.len() > 255 {
+        return Err(OidcError::Refused("invalid subject"));
+    }
     let numbers = claims.additional_claims();
     Ok(Identity {
-        sub: claims.subject().as_str().to_string(),
+        sub: sub.to_string(),
         username,
         name,
         sgen: numbers.sgen,

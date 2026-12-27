@@ -249,6 +249,7 @@ async fn manage(
     Json(x): Json<Manage>,
 ) -> Result<Json<Value>, Error> {
     let (mut tx, id) = super::access::operator(&a, &h).await?;
+    let suspended = x.state.as_deref() == Some("suspended");
     if let Some(state) = x.state {
         if target == id || !matches!(state.as_str(), "active" | "suspended") {
             return Err(forbidden());
@@ -276,5 +277,8 @@ async fn manage(
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
+    if suspended {
+        let _ = a.updates.send(Uuid::nil());
+    }
     Ok(Json(json!({})))
 }

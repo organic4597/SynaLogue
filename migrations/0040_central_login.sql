@@ -53,9 +53,11 @@ CREATE TABLE app.central_accounts (
 );
 
 ALTER TABLE app.auth_sessions
-    ADD COLUMN kind text NOT NULL DEFAULT 'web' CHECK (kind IN ('web', 'app', 'emergency')),
+    ADD COLUMN kind text NOT NULL DEFAULT 'web',
     ADD COLUMN central_sgen bigint,
-    ADD COLUMN central_reauth_at timestamptz;
+    ADD COLUMN central_reauth_at timestamptz,
+    ADD CONSTRAINT auth_sessions_kind_check CHECK (kind IN ('web', 'app', 'emergency')) NOT VALID;
+ALTER TABLE app.auth_sessions VALIDATE CONSTRAINT auth_sessions_kind_check;
 GRANT UPDATE (expires_at, central_reauth_at) ON app.auth_sessions TO synalogue_app;
 
 -- One sign-in attempt in flight. Single use, ten minutes (SRV-2).
@@ -289,6 +291,7 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, app AS $$
 DECLARE
     c app.central_accounts;
     v_changed boolean;
+    v_sgen bigint;
 BEGIN
     IF NOT app.server_authorized() THEN
         RAISE EXCEPTION 'server_authorization_required' USING ERRCODE = '42501';
@@ -298,18 +301,20 @@ BEGIN
         RETURN false;
     END IF;
     v_changed := c.state <> p_state;
+    v_sgen := greatest(c.sgen, p_sgen);
     -- 0 means not known yet (relinked from the terminal): nothing to compare.
     IF c.cgen > 0 AND p_cgen > c.cgen THEN
         PERFORM app.revoke_connections(c.user_id);
         v_changed := true;
     END IF;
+    -- STA-10: numbers only rise, so a lagging smaller sgen never ends a newer session.
     DELETE FROM app.auth_sessions
-     WHERE user_id = c.user_id AND central_sgen IS NOT NULL AND central_sgen <> p_sgen;
+     WHERE user_id = c.user_id AND central_sgen IS NOT NULL AND central_sgen <> v_sgen;
     IF FOUND THEN
         v_changed := true;
     END IF;
     UPDATE app.central_accounts
-       SET state = p_state, sgen = greatest(sgen, p_sgen), cgen = greatest(cgen, p_cgen), checked_at = now()
+       SET state = p_state, sgen = v_sgen, cgen = greatest(cgen, p_cgen), checked_at = now()
      WHERE user_id = c.user_id;
     RETURN v_changed;
 END;

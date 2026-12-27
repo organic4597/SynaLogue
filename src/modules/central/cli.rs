@@ -630,7 +630,8 @@ async fn set_mode(pool: &PgPool, mode: &str) -> Result<(), Trouble> {
                     "SELECT EXISTS(SELECT 1 FROM app.user_profiles p
                        JOIN app.users u ON u.id=p.user_id
                        JOIN app.central_accounts c ON c.user_id=u.id
-                      WHERE p.operator AND u.state='active')",
+                      WHERE p.operator AND u.state='active' AND c.state='active'
+                        AND NOT EXISTS(SELECT 1 FROM app.central_bans b WHERE b.sub=c.sub))",
                 )
                 .fetch_one(&mut *tx)
                 .await?;
@@ -805,7 +806,9 @@ async fn unregister(pool: &PgPool, files: &Files) -> Result<(), Trouble> {
     )
     .execute(pool)
     .await?;
+    clear_pending(pool).await?;
     files.remove(files::KEY)?;
+    files.remove(files::NEXT_KEY)?;
     files.remove(files::SECRET)?;
     println!(
         "해제했습니다. 기존 로그인으로 돌아가려면 `synalogue central mode local` 을 실행하세요."
