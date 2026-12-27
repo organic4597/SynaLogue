@@ -3,7 +3,8 @@ use tower_http::services::ServeDir;
 
 use crate::{
     modules::{
-        agents, couchdb, delivery, documents, identity, search, social, support, team, workspace,
+        agents, central, couchdb, delivery, documents, identity, search, social, support, team,
+        workspace,
     },
     platform::{App, guard, security_headers},
 };
@@ -29,10 +30,12 @@ pub(crate) fn router(a: App) -> Router {
         .merge(delivery::events::routes())
         .merge(agents::api_routes())
         .merge(couchdb::auth::management_routes())
+        .merge(central::routes())
         .layer(middleware::from_fn(guard));
     Router::new()
         .nest("/api/v1", api)
         .merge(agents::root_routes())
+        .merge(central::open_routes())
         .fallback_service(ServeDir::new("web/dist"))
         .layer(middleware::from_fn(security_headers))
         .with_state(a)

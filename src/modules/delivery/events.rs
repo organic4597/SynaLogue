@@ -11,6 +11,12 @@ use axum::{
 
 use crate::platform::{App, Error, auth, forbidden};
 
+/// How often an open WebSocket re-asks whether it may stay open.
+pub(crate) fn recheck_timer() -> tokio::time::Interval {
+    let every = std::time::Duration::from_secs(10);
+    tokio::time::interval_at(tokio::time::Instant::now() + every, every)
+}
+
 pub(crate) fn routes() -> Router<App> {
     Router::new().route("/events", get(events))
 }
@@ -40,8 +46,17 @@ async fn events(
     auth(&a, &h).await?.0.commit().await?;
     let mut rx = a.updates.subscribe();
     Ok(ws.on_upgrade(move |mut socket| async move {
+        // An open connection is checked again even when nothing happens, so a
+        // block that arrives quietly (the seven days running out) closes it.
+        let mut recheck = recheck_timer();
         loop {
             let channel = tokio::select! {
+                _=recheck.tick()=>{
+                    if auth(&a, &h).await.is_err() {
+                        break;
+                    }
+                    continue;
+                },
                 msg=socket.recv()=>match msg {
                     Some(Ok(Message::Pong(_)|Message::Ping(_)))=>continue,
                     _=>break,

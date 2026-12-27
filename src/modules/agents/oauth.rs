@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::platform::{
-    App, Error, Tx, auth, bad, conflict, digest, effective_scopes, forbidden, missing,
+    App, Error, Tx, access, auth, bad, conflict, digest, effective_scopes, forbidden, missing,
     resolve_public_origin, unauthorized,
 };
 
@@ -416,6 +416,7 @@ pub(super) async fn exchange_enrollment(
     let Some((server_id, name, slug, role)) = agent_row else {
         return Err(unauthorized());
     };
+    access::require(&mut tx, owner_uid).await?;
 
     let is_member: bool = sqlx::query_scalar(
         "SELECT EXISTS (
@@ -577,6 +578,8 @@ async fn do_refresh_token(a: &App, raw_refresh: &str) -> Result<Value, Error> {
     let Some((server_id, scopes)) = sess else {
         return Err(unauthorized());
     };
+    // Before rotating: a blocked owner keeps the token for when it is lifted.
+    access::require(&mut tx, owner_uid).await?;
 
     let is_member: bool = sqlx::query_scalar(
         "SELECT EXISTS (
@@ -805,6 +808,7 @@ pub(super) async fn oauth_token(
             let Some((server_id, session_scopes)) = active else {
                 return Err(unauthorized());
             };
+            access::require(&mut tx, owner_uid).await?;
 
             let is_member: bool = sqlx::query_scalar(
                 "SELECT EXISTS (

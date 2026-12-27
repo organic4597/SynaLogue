@@ -1,4 +1,6 @@
-use crate::platform::{App, Error, auth, bad, digest, forbidden, session_cookie, unauthorized};
+use crate::platform::{
+    App, Error, auth, bad, digest, forbidden, session_cookie, session_only, unauthorized,
+};
 use argon2::{
     Argon2, PasswordHasher, PasswordVerifier,
     password_hash::{PasswordHash, SaltString, rand_core::OsRng},
@@ -82,6 +84,7 @@ async fn signup(
             "이메일, 초대 코드와 12자 이상의 비밀번호를 확인하세요.",
         ));
     }
+    crate::modules::central::require_local_signup(&a.pool).await?;
     let hash = password(p, None).await?;
     let mut tx = a.pool.begin().await?;
     let id: Uuid =
@@ -127,6 +130,7 @@ async fn login(
     h: HeaderMap,
     Json(x): Json<Credentials>,
 ) -> Result<Response, Error> {
+    crate::modules::central::require_local_login(&a.pool).await?;
     if x.password.len() > 256 {
         return Err(unauthorized());
     }
@@ -143,7 +147,8 @@ async fn login(
     super::session::create_with_label(a.pool.begin().await?, id, lbl).await
 }
 async fn logout(State(a): State<App>, h: HeaderMap) -> Result<Response, Error> {
-    let (mut tx, _) = auth(&a, &h).await?;
+    // Signing out must work for a blocked user too.
+    let (mut tx, ..) = session_only(&a, &h).await?;
     sqlx::query("DELETE FROM app.auth_sessions WHERE id=current_setting('app.session_id')::uuid")
         .execute(&mut *tx)
         .await?;
@@ -158,10 +163,12 @@ async fn me(
     let optional = params.get("optional").is_some_and(|value| value == "1");
     let (mut tx, id) = match auth(&a, &h).await {
         Ok(session) => session,
-        Err(_) if optional => return Ok(Json(Value::Null)),
+        // A blocked account (403) is told why instead of looking signed out.
+        Err(err) if optional && err.0 != StatusCode::FORBIDDEN => return Ok(Json(Value::Null)),
         Err(err) => return Err(err),
     };
     let prefs = super::settings::load_preferences_json(&mut tx, id).await?;
+    let central = crate::modules::central::account_info(&mut tx, id).await?;
     let v: Value = sqlx::query_scalar(
         "SELECT to_jsonb(p)||jsonb_build_object(
            'id', p.user_id,
@@ -182,6 +189,11 @@ async fn me(
     .fetch_one(&mut *tx)
     .await?;
     tx.commit().await?;
+    let mut v = v;
+    // Absent on a server that does not use central sign-in.
+    if let Some(central) = central {
+        v["central"] = central;
+    }
     Ok(Json(v))
 }
 async fn admin(State(a): State<App>, h: HeaderMap) -> Result<Json<Value>, Error> {
@@ -206,6 +218,7 @@ async fn invite(
     Json(x): Json<Invite>,
 ) -> Result<Json<Value>, Error> {
     let (mut tx, id) = super::access::operator(&a, &h).await?;
+    crate::modules::central::require_invites_open(&mut tx).await?;
     if !(1..=100).contains(&x.uses) {
         return Err(bad("1~100명을 지정하세요."));
     }
@@ -236,6 +249,7 @@ async fn manage(
     Json(x): Json<Manage>,
 ) -> Result<Json<Value>, Error> {
     let (mut tx, id) = super::access::operator(&a, &h).await?;
+    let suspended = x.state.as_deref() == Some("suspended");
     if let Some(state) = x.state {
         if target == id || !matches!(state.as_str(), "active" | "suspended") {
             return Err(forbidden());
@@ -263,5 +277,8 @@ async fn manage(
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
+    if suspended {
+        let _ = a.updates.send(Uuid::nil());
+    }
     Ok(Json(json!({})))
 }

@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use crate::platform::{App, Error, Tx, auth, bad, forbidden, missing, unauthorized};
+use crate::platform::{App, Error, Tx, access, auth, bad, forbidden, missing, unauthorized};
 
 const TOKEN_PREFIX_TAG: &str = "sls_";
 
@@ -115,6 +115,8 @@ pub(crate) async fn authenticate_sync_token(
     {
         return Err(forbidden());
     }
+
+    access::require(&mut tx, user_id).await?;
 
     sqlx::query(
         "SELECT set_config('app.user_id', $1::text, true),
