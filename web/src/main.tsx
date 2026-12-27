@@ -55,6 +55,22 @@ function route() {
   return key === "대화" ? "소통" : key;
 }
 
+function OperatorAdminPage({ me }: { me: Me }) {
+  return (
+    <Stepup me={me}>
+      <AdminView me={me} />
+    </Stepup>
+  );
+}
+
+function OperatorSupportPage({ me }: { me: Me }) {
+  return (
+    <Stepup me={me}>
+      <Support me={me} />
+    </Stepup>
+  );
+}
+
 function App() {
   const { setPreference } = useColorMode();
   const [me, set] = useState<Me | null | undefined>(undefined);
@@ -308,16 +324,8 @@ function App() {
     소통: Social,
     ...(me.operator
       ? {
-          운영: () => (
-            <Stepup me={me}>
-              <AdminView me={me} />
-            </Stepup>
-          ),
-          지원: () => (
-            <Stepup me={me}>
-              <Support me={me} />
-            </Stepup>
-          ),
+          운영: OperatorAdminPage,
+          지원: OperatorSupportPage,
         }
       : {}),
   };

@@ -65,6 +65,7 @@ export default function CentralAdmin({ myId }: { myId: string }) {
   const [data, set] = useState<Overview | null>(null);
   const [error, fail] = useState("");
   const [busy, setBusy] = useState(false);
+  const [serverSaved, setServerSaved] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -188,6 +189,8 @@ export default function CentralAdmin({ myId }: { myId: string }) {
         server={s}
         busy={busy}
         run={run}
+        saved={serverSaved}
+        setSaved={setServerSaved}
       />
       <EntryForm entry={data.entry} members={data.members} busy={busy} run={run} />
 
@@ -204,8 +207,8 @@ export default function CentralAdmin({ myId }: { myId: string }) {
                 {new Date(r.created_at).toLocaleString("ko-KR")}
               </small>
             </p>
-            {r.answers.map((a) => (
-              <p key={a.question} className="central-answer">
+            {r.answers.map((a, i) => (
+              <p key={i} className="central-answer">
                 <span className="muted">{a.question}</span>
                 <br />
                 {a.answer}
@@ -347,17 +350,20 @@ function ServerForm({
   server,
   busy,
   run,
+  saved,
+  setSaved,
 }: {
   server: Overview["server"];
   busy: boolean;
   run: Run;
+  saved: boolean;
+  setSaved: (v: boolean) => void;
 }) {
   const [confirm, setConfirm] = useState<{
     conditions: string[];
     quota: number;
     body: Record<string, unknown>;
   } | null>(null);
-  const [saved, setSaved] = useState(false);
 
   async function send(body: Record<string, unknown>) {
     const r = await api<{
@@ -377,16 +383,27 @@ function ServerForm({
     }
   }
 
-  function save(e: FormEvent<HTMLFormElement>) {
+  async function save(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const f = new FormData(e.currentTarget);
+    const nextListed = f.get("listed") === "on";
+    if (server.listed && !nextListed) {
+      const ok = await confirmDialog({
+        title: "비공개 서버로 전환",
+        message:
+          "서버를 중앙 목록에서 내리고 비공개로 바꿀까요? 기존 회원은 유지되지만, 새 참여자는 초대 코드가 있어야 들어올 수 있습니다.",
+        confirmLabel: "비공개로 전환",
+        danger: true,
+      });
+      if (!ok) return;
+    }
     setSaved(false);
     void run(() =>
       send({
         name: f.get("name"),
         description: f.get("description"),
         language: f.get("language"),
-        listed: f.get("listed") === "on",
+        listed: nextListed,
       }),
     );
   }
@@ -405,7 +422,8 @@ function ServerForm({
           <input
             name="name"
             required
-            maxLength={60}
+            minLength={2}
+            maxLength={40}
             defaultValue={server.name ?? ""}
           />
         </label>
@@ -423,6 +441,11 @@ function ServerForm({
           <select name="language" defaultValue={server.language ?? "ko"}>
             <option value="ko">한국어</option>
             <option value="en">English</option>
+            {server.language &&
+              server.language !== "ko" &&
+              server.language !== "en" && (
+                <option value={server.language}>{server.language}</option>
+              )}
           </select>
         </label>
         <label className="central-check">
@@ -496,6 +519,7 @@ function EntryForm({
   const [questions, setQuestions] = useState(entry.questions_enabled);
   const [approval, setApproval] = useState(entry.approval_enabled);
   const [capacity, setCapacity] = useState(entry.capacity_enabled);
+  const [reconsent, setReconsent] = useState(false);
   const [result, setResult] = useState("");
 
   function save(e: FormEvent<HTMLFormElement>) {
@@ -510,7 +534,7 @@ function EntryForm({
         {
           rules_enabled: rules,
           rules_text: String(f.get("rules_text") ?? entry.rules_text),
-          reconsent: f.get("reconsent") === "on",
+          reconsent,
           password_enabled: password,
           password: String(f.get("password") ?? ""),
           questions_enabled: questions,
@@ -523,6 +547,7 @@ function EntryForm({
           new_user_quota_bytes: Number(f.get("quota")) * 1e6,
         },
       );
+      setReconsent(false);
       setResult(r.warning ?? "저장했습니다.");
     });
   }
@@ -566,7 +591,12 @@ function EntryForm({
                 />
               </label>
               <label className="central-check">
-                <input type="checkbox" name="reconsent" />
+                <input
+                  type="checkbox"
+                  name="reconsent"
+                  checked={reconsent}
+                  onChange={(e) => setReconsent(e.target.checked)}
+                />
                 바뀐 규칙을 기존 회원에게도 다시 동의받기
               </label>
             </>

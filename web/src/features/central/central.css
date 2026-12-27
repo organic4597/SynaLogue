@@ -33,7 +33,7 @@
     margin-top: 2px;
   }
   .central-rules-title { font-size: 0.875rem; font-weight: 600; margin-bottom: -4px; }
-  .central-notice { overflow-wrap: anywhere; }
+  .central-notice { overflow-wrap: anywhere; margin-bottom: 14px; }
   .login-card .central-message { margin-bottom: 12px; }
   .login-card p { overflow-wrap: anywhere; }
   .login-card textarea { width: 100%; }

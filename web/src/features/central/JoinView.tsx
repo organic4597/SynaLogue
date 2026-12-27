@@ -224,18 +224,6 @@ export default function JoinView({
               ‘{gate.username}’은 이미 쓰는 이름입니다. 다른 이름을 적어 주세요.
             </p>
           )}
-          {gate.password && (
-            <label>
-              입장 비밀번호
-              <input name="password" type="password" autoComplete="off" required />
-            </label>
-          )}
-          {gate.questions.map((question, i) => (
-            <label key={question}>
-              {question}
-              <textarea name={`q${i}`} maxLength={500} rows={3} required />
-            </label>
-          ))}
           {gate.rules && (
             <>
               <p className="central-rules-title">서버 규칙</p>
@@ -253,6 +241,18 @@ export default function JoinView({
               </label>
             </>
           )}
+          {gate.password && (
+            <label>
+              입장 비밀번호
+              <input name="password" type="password" autoComplete="off" required />
+            </label>
+          )}
+          {gate.questions.map((question, i) => (
+            <label key={i}>
+              {question}
+              <textarea name={`q${i}`} maxLength={500} rows={3} required />
+            </label>
+          ))}
           {gate.approval && (
             <p className="muted">
               운영자가 신청을 승인한 뒤에 들어올 수 있습니다.

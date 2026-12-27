@@ -9,6 +9,7 @@ import "./central.css";
 export type Blocked = {
   code: string;
   message: string;
+  local_username?: string | null;
   central: CentralInfo | null;
 };
 
@@ -24,7 +25,7 @@ const NEXT_STEP: Record<string, string> = {
   central_unverified:
     "작성해 둔 글과 문서는 지워지지 않습니다. 확인이 다시 되면 이 화면에서 ‘다시 확인’을 눌러 주세요.",
   not_linked:
-    "서버 운영자에게 아래 사용자에게 SynaLogue 계정을 연결해 달라고 요청해 주세요.",
+    "서버 운영자에게 이 계정의 SynaLogue 계정 연결을 요청해 주세요.",
   server_pending: "서버가 승인되면 ‘다시 확인’을 눌러 주세요.",
 };
 
@@ -63,6 +64,9 @@ export function BlockedView({
       )}
       {NEXT_STEP[status.code] && (
         <p className="central-message">{NEXT_STEP[status.code]}</p>
+      )}
+      {status.code === "not_linked" && status.local_username && (
+        <p className="muted">이 서버의 계정 @{status.local_username}</p>
       )}
       {info?.username && (
         <p className="muted">SynaLogue 계정 @{info.username}</p>

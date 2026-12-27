@@ -29,7 +29,7 @@ export function LoginView({
   const [signup, toggle] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, fail] = useState("");
-  const [returned] = useState(() => takeHash("central-error"));
+  const [returned, setReturned] = useState(() => takeHash("central-error"));
   const [emergency, setEmergency] = useState(() => takeHash("emergency"));
   const config = useCentralConfig();
 
@@ -44,6 +44,8 @@ export function LoginView({
     const changed = () => {
       const token = takeHash("emergency");
       if (token) setEmergency(token);
+      const errCode = takeHash("central-error");
+      if (errCode) setReturned(errCode);
     };
     window.addEventListener("hashchange", changed);
     return () => window.removeEventListener("hashchange", changed);
